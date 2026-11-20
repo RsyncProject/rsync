@@ -40,6 +40,10 @@
   storage tests for encrypted volumes, mount boundaries, space exhaustion,
   device transfers and `--copy-as`.
 
+### Pending 3.5.3 backports
+
+- Preserve complete logfile records and escape undecodable bytes (#1162).
+
 # NEWS for rsync 3.5.2 (4 Nov 2026)
 
 ## Changes in this version:
