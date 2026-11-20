@@ -1,0 +1,58 @@
+#!/bin/sh
+
+# Some filesystems refuse chmod. That is only an error when the user asked for
+# permissions to be copied.
+
+. "$suitedir/rsync.fns"
+
+case `uname -s` in
+Linux) ;;
+*) test_skipped "Needs Linux" ;;
+esac
+case "$RSYNC" in
+*valgrind*) test_skipped "Can't be used with valgrind" ;;
+esac
+
+cat >"$scratchdir/hook.c" <<'EOT'
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+int fchmod(int fd, mode_t mode)
+{
+	(void)fd;
+	(void)mode;
+	errno = atoi(getenv("TEST_CHMOD_ERRNO"));
+	return -1;
+}
+EOT
+${CC:-cc} -shared -fPIC -o "$scratchdir/hook.so" "$scratchdir/hook.c" 2>/dev/null \
+    || test_skipped "Can't build a preload library"
+
+mkdir "$fromdir"
+echo data >"$fromdir/file"
+chmod 640 "$fromdir/file"
+
+attempt() {
+    expected="$1"
+    TEST_CHMOD_ERRNO="$2"
+    export TEST_CHMOD_ERRNO
+    shift 2
+    rm -rf "$todir"
+    status=0
+    LD_PRELOAD="$scratchdir/hook.so" $RSYNC -r "$@" "$fromdir/" "$todir/" >"$outfile" 2>&1 || status=$?
+    cat "$outfile"
+    [ $status = $expected ] || test_fail "$* (errno $TEST_CHMOD_ERRNO): expected exit $expected, got $status"
+    if [ $expected = 0 ]; then
+	cmp "$fromdir/file" "$todir/file" || test_fail "$*: the file was not copied"
+    fi
+}
+
+# EPERM, EACCES and EIO
+attempt 0 1 --no-perms
+attempt 0 13 --no-perms
+attempt 23 5 --no-perms
+attempt 23 1 --perms
+attempt 23 13 --executability
+
+exit 0
