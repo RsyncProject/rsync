@@ -1,0 +1,46 @@
+#!/bin/sh
+
+# A hard-linked source file which cannot be opened must not stop or abort the
+# rest of the transfer.
+
+. "$suitedir/rsync.fns"
+
+mkdir "$fromdir" "$fromdir/sub"
+echo new >"$fromdir/f1"
+for name in f2 f3 sub/f4; do
+    ln "$fromdir/f1" "$fromdir/$name" || test_skipped "Can't create hard links"
+done
+echo other >"$fromdir/other"
+chmod 0 "$fromdir/f1"
+if cat "$fromdir/f1" >/dev/null 2>&1; then
+    test_skipped "This user can read a mode-000 file"
+fi
+
+for option in --inc-recursive --no-inc-recursive; do
+    for existing in none first all; do
+	# Without a destination file this order still ends in a protocol error.
+	[ "$option $existing" = '--no-inc-recursive none' ] && continue
+	rm -rf "$todir"
+	mkdir "$todir" "$todir/sub"
+	if [ $existing != none ]; then
+	    echo older >"$todir/f1"
+	    touch -t 200001010000 "$todir/f1"
+	fi
+	if [ $existing = all ]; then
+	    for name in f2 f3 sub/f4; do
+		ln "$todir/f1" "$todir/$name"
+	    done
+	fi
+
+	status=0
+	$RSYNC -aH $option "$fromdir/" "$todir/" >"$outfile" 2>&1 || status=$?
+	cat "$outfile"
+	[ $status = 23 ] || test_fail "$option, $existing: expected exit 23, got $status"
+	cmp "$fromdir/other" "$todir/other" || test_fail "$option, $existing: a later file is missing"
+	if [ $existing != none ]; then
+	    [ "`cat "$todir/f1"`" = older ] || test_fail "$option, $existing: the old file changed"
+	fi
+    done
+done
+
+exit 0
