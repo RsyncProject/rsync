@@ -66,6 +66,7 @@
   write, copy xattrs or close.
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
+- Pad module names in a daemon's module list to the longest listed name.
 
 ## 3.5 maintenance line
 

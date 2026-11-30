@@ -1418,11 +1418,16 @@ static BOOL namecvt_safe_token(const char *s)
 static void send_listing(int fd)
 {
 	int n = lp_num_modules();
-	int i;
+	int i, width = 15;
 
 	for (i = 0; i < n; i++) {
 		if (lp_list(i))
-			io_printf(fd, "%-15s\t%s\n", lp_name(i), lp_comment(i));
+			width = MAX(width, (int)strlen(lp_name(i)));
+	}
+
+	for (i = 0; i < n; i++) {
+		if (lp_list(i))
+			io_printf(fd, "%-*s\t%s\n", width, lp_name(i), lp_comment(i));
 	}
 
 	if (protocol_version >= 25)
