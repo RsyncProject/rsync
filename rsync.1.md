@@ -4104,16 +4104,17 @@ sign) if you want the local shell to expand it.
     can finish below 100% or exceed it after a retry.
 
     The time field estimates how long the remaining data transfer will take.
-    This also applies to intermediate updates with an `xfr#` suffix. The
-    estimate can change as rsync discovers more files and does not predict
+    This also applies to intermediate updates with an `xfr#` suffix. In rsync
+    3.5.2, those updates showed elapsed progress time.
+
+    The estimate can change as rsync discovers more files and does not predict
     when the process will exit. The display uses `??:??:??` when the
     calculated time is negative or exceeds 9,999 hours. It also uses this
     value for an ETA when data remains and the measured rate is zero.
 
     When the transfer loop finishes, rsync prints a final progress row
-    before it exits. This row is separate from the [`--stats`](#opt) report.
-    Its time field shows elapsed progress time rather than the total
-    runtime of the process. For example:
+    before it exits. Its time field shows elapsed progress time rather than
+    the total runtime of the process. For example:
 
     >     1,238,099B 100%    150KB/s    0:00:08 (xfr#5, to-chk=0/396)
 
