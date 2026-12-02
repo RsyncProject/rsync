@@ -56,6 +56,12 @@
   SHA-256 support. Default negotiation is unchanged.
 - Add `--skip-dir-with` to omit source directories marked by a regular file
   in recursive local copies without deletion.
+- Add `--fuzzy-tree` to look anywhere in the destination tree for a basis for
+  a missing file, so renamed, moved and copied files and directories are not
+  sent again. Identical files are hard-linked (with `--delete`) or copied
+  locally; others are used as read-only delta bases, and old files are never
+  modified. With reflinks only changed blocks are written; without them, a
+  basis with the same size and modification second is verified and linked.
 
 ## Bug fixes
 

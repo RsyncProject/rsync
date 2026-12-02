@@ -335,6 +335,10 @@ enum filetype {
 
 #define DEL_MAKE_ROOM (DEL_FOR_FILE|DEL_FOR_DIR|DEL_FOR_SYMLINK|DEL_FOR_DEVICE|DEL_FOR_SPECIAL)
 
+/* Kinds of --fuzzy-tree basis (see fuzzytree.c). */
+#define FT_KIND_EXACT 1 /* identical content: link or copy locally */
+#define FT_KIND_DELTA 2 /* read-only delta basis */
+
 enum delret {
 	DR_SUCCESS = 0, DR_FAILURE, DR_AT_LIMIT, DR_NOT_EMPTY
 };

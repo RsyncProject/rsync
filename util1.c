@@ -29,6 +29,7 @@
 #endif
 
 extern int dry_run;
+extern int fuzzy_tree;
 extern int module_id;
 extern int do_fsync;
 extern int protect_args;
@@ -552,6 +553,11 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 		}
 	}
 
+	/* With --fuzzy-tree, share the data instead of copying it where the
+	 * filesystem supports reflinks (this writes no data blocks). */
+	if (fuzzy_tree && max_len < 0 && do_clone_fd(ofd, ifd) == 0)
+		goto copied;
+
 #ifdef SUPPORT_PREALLOCATION
 	if (preallocate_files) {
 		STRUCT_STAT srcst;
@@ -572,6 +578,8 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 	}
 #endif
 
+	if (fuzzy_tree)
+		reset_block_tracker();
 	while (max_len < 0 || offset < max_len) {
 		size_t wanted = sizeof buf;
 		if (max_len >= 0 && max_len - offset < (OFF_T)wanted)
@@ -579,6 +587,10 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 		len = safe_read(ifd, buf, (int)wanted);
 		if (len <= 0)
 			break;
+		/* --fuzzy-tree copies files the receiver never sees: count
+		 * them with the receiver's writes. */
+		if (fuzzy_tree)
+			track_block_touches(ofd, offset, len);
 		if (full_write(ofd, buf, len) < 0) {
 			int save_errno = errno;
 			rsyserr(FERROR_XFER, errno, "write %s", full_fname(dest));
@@ -620,6 +632,7 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 #endif
 	}
 
+  copied:
 #ifdef SUPPORT_XATTRS
 	/* Read the source xattrs through the held source fd (ifd) and set them
 	 * through ofd while both are still held, so a parent-symlink race can't

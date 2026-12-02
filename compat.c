@@ -43,6 +43,7 @@ extern int delay_symlinks;
 extern int checksum_seed;
 extern int basis_dir_cnt;
 extern int prune_empty_dirs;
+extern int fuzzy_tree;
 extern int protocol_version;
 extern int protect_args;
 extern int preserve_uid;
@@ -178,7 +179,7 @@ void set_allow_inc_recurse(void)
 		allow_inc_recurse = 0;
 	else if (!am_sender
 	 && (delete_before || delete_after
-	  || delay_updates || delay_symlinks || prune_empty_dirs))
+	  || delay_updates || delay_symlinks || prune_empty_dirs || fuzzy_tree))
 		allow_inc_recurse = 0;
 	else if (am_server && strchr(client_info, 'i') == NULL)
 		allow_inc_recurse = 0;

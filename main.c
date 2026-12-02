@@ -78,6 +78,8 @@ extern int module_id;
 extern int rsync_port;
 extern int whole_file;
 extern int stream_source;
+extern int whole_file_implied;
+extern int fuzzy_tree;
 extern struct name_num_item *xfer_sum_nni;
 extern int read_batch;
 extern int write_batch;
@@ -675,8 +677,10 @@ static pid_t do_cmd(char *cmd, char *machine, char *user, char **remote_argv, in
 	} else if (local_server) {
 		/* If the user didn't request --[no-]whole-file, force
 		 * it on, but only if we're not batch processing. */
-		if (whole_file < 0 && !write_batch)
+		if (whole_file < 0 && !write_batch) {
 			whole_file = 1;
+			whole_file_implied = 1;
+		}
 		set_allow_inc_recurse();
 		pid = local_child(argc, args, f_in_p, f_out_p, child_main);
 #ifdef ICONV_CONST
@@ -1065,6 +1069,11 @@ static int do_recv(int f_in, int f_out, char *local_name)
 		match_hard_links(first_flist);
 #endif
 
+	/* Both the generator and the receiver need the --fuzzy-tree map, so
+	 * build it before they are forked. */
+	if (fuzzy_tree)
+		fuzzy_tree_build(first_flist, local_name);
+
 	if (fd_pair(error_pipe) < 0) {
 		rsyserr(FERROR, errno, "pipe failed in do_recv");
 		exit_cleanup(RERR_IPC);
@@ -1159,6 +1168,8 @@ static int do_recv(int f_in, int f_out, char *local_name)
 		send_msg(MSG_STATS, (char*)&stats.total_read, sizeof stats.total_read, 0);
 		if (protocol_version >= 33) {
 			char b[8];
+			/* Include the local copies made by --fuzzy-tree. */
+			stats.touched_blocks_4k += fuzzy_tree_copied_blocks();
 			SIVAL64(b, 0, stats.touched_blocks_4k);
 			send_msg(MSG_BLOCK_STATS, b, sizeof b, 0);
 		}

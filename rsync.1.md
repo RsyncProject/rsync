@@ -643,6 +643,7 @@ has its own detailed description later in this manpage.
 --modify-window=NUM, -@  set the accuracy for mod-time comparisons
 --temp-dir=DIR, -T       create temporary files in directory DIR
 --fuzzy, -y              find similar file for basis if no dest file
+--fuzzy-tree             find a basis anywhere in the dest tree
 --compare-dest=DIR       also compare destination files relative to DIR
 --copy-dest=DIR          ... and include copies of unchanged files
 --link-dest=DIR          hardlink to files in DIR when unchanged
@@ -3120,6 +3121,115 @@ sign) if you want the local shell to expand it.
     Note that the use of the [`--delete`](#opt) option might get rid of any
     potential fuzzy-match files, so either use [`--delete-after`](#opt) or
     specify some filename exclusions if you need to prevent this.
+
+    See also [`--fuzzy-tree`](#opt), which covers the same cases and also
+    finds files that were moved to other directories.
+
+0.  `--fuzzy-tree`
+
+    This option tells rsync to look anywhere in the destination tree for a
+    basis for a missing destination file, so that renamed, moved and copied
+    files and directories (whether or not they were also changed) are not
+    sent again.  The candidates are extraneous files (files in the
+    destination that are not part of the transfer) and files of the transfer
+    that are already up to date, which this run leaves alone.  The tree is
+    only scanned when at least one regular file is missing.
+
+    A file with identical content is created locally, without sending its
+    data.  Identical means an equal whole-file checksum with
+    [`--checksum`](#opt) (`-c`), and otherwise the same size and the same
+    modified time down to the nanosecond, provided that this pairs the files
+    unambiguously (files that were given one timestamp together are matched
+    by name and place, or else verified).  A modified time in whole seconds
+    (as left by many archive tools, by some filesystems, or by a peer using a
+    protocol older than 31) is not enough: use `-c` for such files, or let
+    them be matched as a delta basis as described below.  An extraneous file
+    is hard-linked to the new name when a [`--delete`](#opt) option is given
+    and its attributes already match, so a moved file costs no data writes
+    at all; otherwise (and always with [`--inplace`](#opt), which would later
+    write through the shared inode) a copy is made, using a reflink clone
+    where the filesystem supports one.
+
+    Other files are used as a delta basis.  A local copy, which sends whole
+    files by default, only does so where the basis can be reflink-cloned
+    (see below), or where it can be verified and linked (see below);
+    [`--no-whole-file`](#opt) uses them always and [`--whole-file`](#opt)
+    never.  They are found, in this
+    order: by the same name (ignoring case) anywhere, preferring the
+    candidate whose path has the most trailing directories in common; by a
+    similar name in the file's own directory (at any size, as
+    [`--fuzzy`](#opt) does, preferring the same extension, and failing that a
+    file of the same size and modified time); then, for files of at least
+    8 KiB, by a similar name with the same extension in the directory that
+    already-matched files of the same new directory came from (or a file
+    there of the same size and modified time), and by a
+    similar name with the same extension and a similar size anywhere; and
+    for files of at least 32 MiB, by the same extension and nearly the same
+    size.  Names are compared without their extensions and ignoring case,
+    and are similar when their longest common part covers most of the
+    shorter name, so "unreported.txt" matches "Reported-20261201.txt".
+
+    A basis is only ever read: the new file is written to a temporary file
+    as usual, which starts as a reflink clone of its basis where the
+    filesystem supports this, so that only the changed blocks are written.  The same cloning is used for
+    every delta update while this option is active, including an update of a
+    file under its own name, and a file that [`--inplace`](#opt) creates.
+
+    Where a basis cannot be cloned, a basis with the same size and the same
+    modified time (to the second) that would be hard-linked if it were
+    identical (an extraneous file, a [`--delete`](#opt) option, matching
+    attributes, and no [`--inplace`](#opt), [`--delay-updates`](#opt) or
+    [`--sparse`](#opt)) is verified instead: nothing is written while every
+    block matches at its own offset, and if the whole file and its checksum
+    match, the basis is hard-linked to the new name.  This costs a read of
+    both files and the block checksums on the wire, and saves rewriting the
+    data.  A local copy verifies such files too.
+
+    How much is gained depends on the destination filesystem.  With hard
+    links and nanosecond timestamps (ext4, or NFS exported from such a
+    filesystem), moved and copied files are reused without sending their
+    data (with a [`--delete`](#opt) option, also those with whole-second or
+    shared timestamps, which are verified as above), and delta bases save
+    network transfer, but changed files are still written in full (so a
+    local copy keeps sending them whole).  With
+    reflinks as well (Btrfs, XFS, ZFS with block cloning, or NFS 4.2
+    exported from one of these), only changed blocks are written, also by a
+    local copy.  Filesystems without hard links or with coarse timestamps
+    (exFAT, FAT, most SMB shares) gain little: [`--checksum`](#opt) is then
+    needed to recognize identical files.
+
+    Old files are never modified, so other hard links to them and their
+    backups keep their content.  A basis that is to be deleted by
+    [`--delete-before`](#opt) or [`--delete-during`](#opt) (or a directory
+    holding one) is removed at the end of the transfer instead.  Daemon
+    exclude rules are honored, and a daemon only creates a file from an
+    identical one when [`--checksum`](#opt) confirms it.
+
+    A source file that changes while it is being transferred can make rsync
+    report "failed verification -- update discarded (will try again)" with
+    any options, including a plain transfer; the update is discarded and
+    retried, so no mismatched data is kept.  This option can add a rarer,
+    destination-side variant: a basis can be any file in the destination
+    tree, including one that another process is still writing (a live Git
+    repository, a backup tree, or a database).  If such a basis changes
+    while it is used, the same warning can appear.  Quiescing writers on the
+    source, and on the destination if it is live, avoids it; excluding
+    volatile files also helps.  Do not use this option on a destination that
+    is actively being written: an exact match can be hard-linked with
+    [`--delete`](#opt), and a later in-place write through either name
+    changes both.
+
+    This option covers what [`--fuzzy`](#opt) does, so use one or the
+    other.  If both are given, `--fuzzy` is only tried for files that
+    `--fuzzy-tree` found no basis for; with `-yy` it still searches the
+    [`--compare-dest`](#opt), [`--copy-dest`](#opt) or [`--link-dest`](#opt)
+    directories, which `--fuzzy-tree` does not.
+
+    Incremental recursion is disabled, since the whole file list is needed to
+    choose a basis.  This option cannot be used with [`--append`](#opt),
+    [`--read-batch`](#opt) or [`--write-batch`](#opt).  A remote receiver
+    must support this option.  Use `--no-fuzzy-tree` to turn it off again
+    (the default).
 
 0.  `--compare-dest=DIR`
 

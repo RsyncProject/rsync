@@ -23,6 +23,7 @@
 
 int do_fsync = 0;
 int inplace = 0;
+int fuzzy_tree = 0;
 int am_daemon = 0;
 int am_chrooted = 0;
 int insecure_links = 0;
@@ -134,3 +135,13 @@ filter_rule_list daemon_filter_list;
 {
 	return cst ? 0 : 0;
 }
+
+#ifndef RSYNC_TEST_NO_BLOCK_TRACKER_STUBS
+ void reset_block_tracker(void)
+{
+}
+
+ void track_block_touches(UNUSED(int f), UNUSED(OFF_T offset), UNUSED(int32 len))
+{
+}
+#endif

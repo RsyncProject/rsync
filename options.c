@@ -48,6 +48,7 @@ int make_backups = 0;
  * @sa disable_deltas_p()
  **/
 int whole_file = -1;
+int whole_file_implied = 0; /* set when a local copy defaults to --whole-file */
 
 int append_mode = 0;
 int keep_dirlinks = 0;
@@ -149,6 +150,7 @@ int time_only = 0;
 int daemon_bwlimit = 0;
 int bwlimit = 0;
 int fuzzy_basis = 0;
+int fuzzy_tree = 0;
 size_t bwlimit_writemax = 0;
 int ignore_existing = 0;
 int ignore_non_existing = 0;
@@ -807,6 +809,8 @@ static struct poptOption long_options[] = {
   {"fuzzy",           'y', POPT_ARG_NONE,   0, 'y', 0, 0 },
   {"no-fuzzy",         0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
   {"no-y",             0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
+  {"fuzzy-tree",       0,  POPT_ARG_VAL,    &fuzzy_tree, 1, 0, 0 },
+  {"no-fuzzy-tree",    0,  POPT_ARG_VAL,    &fuzzy_tree, 0, 0, 0 },
   {"compress",        'z', POPT_ARG_NONE,   0, 'z', 0, 0 },
   {"old-compress",     0,  POPT_ARG_NONE,   0, OPT_OLD_COMPRESS, 0, 0 },
   {"new-compress",     0,  POPT_ARG_NONE,   0, OPT_NEW_COMPRESS, 0, 0 },
@@ -2564,6 +2568,14 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 			"--write-batch and --read-batch can not be used together\n");
 		goto cleanup;
 	}
+	if (fuzzy_tree && (write_batch || read_batch)) {
+		/* A batch records basis choices that depend on the receiving
+		 * tree at the time it was written. */
+		snprintf(err_buf, sizeof err_buf,
+			"--fuzzy-tree cannot be used with --%s-batch\n",
+			read_batch ? "read" : "write");
+		goto cleanup;
+	}
 	if (write_batch > 0 || read_batch) {
 		if (am_server) {
 			rprintf(FINFO,
@@ -2904,6 +2916,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 
 	if (append_mode) {
+		if (fuzzy_tree) {
+			snprintf(err_buf, sizeof err_buf,
+				 "--append cannot be used with --fuzzy-tree\n");
+			goto cleanup;
+		}
 		if (whole_file > 0) {
 			snprintf(err_buf, sizeof err_buf,
 				 "--append cannot be used with --whole-file\n");
@@ -3451,6 +3468,8 @@ void server_options(char **args, int *argc_p)
 			ADD_SERVER_ARG("--super");
 		if (size_only)
 			ADD_SERVER_ARG("--size-only");
+		if (fuzzy_tree)
+			ADD_SERVER_ARG("--fuzzy-tree");
 		if (do_stats)
 			ADD_SERVER_ARG("--stats");
 	} else {
