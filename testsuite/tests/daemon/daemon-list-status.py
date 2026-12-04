@@ -7,7 +7,7 @@ from harness.daemon_config import write_daemon_conf
 from harness.environment import SCRATCHDIR
 from harness.filesystem import makepath
 from harness.results import test_fail
-from harness.rsync import rsync_argv
+from harness.rsync import forced_protocol, rsync_argv
 
 metadata(transports={'pipe'}, min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
          mutates={'filesystem', 'process'}, tags={'daemon', 'regression'})
@@ -31,6 +31,8 @@ def request(name, protocol=31):
                           capture_output=True, text=True, timeout=15)
 
 
+# The simulated peer advertises protocol 31 but the harness can cap the server lower.
+width = len(long_name) if (forced_protocol() or 31) >= 30 else 15
 for name in ('#list', ''):
     result = request(name)
     if result.returncode != 0:
@@ -43,8 +45,8 @@ for name in ('#list', ''):
         ('module', 'normal row'), (long_name, ''), ('comment', long_comment)
     ] or any(sep != '\t' for _, sep, _ in rows):
         test_fail('listed module names or comments did not match the configuration')
-    if rows[0][0] != 'module'.ljust(len(long_name)):
-        test_fail('ordinary module row was not padded to the longest visible name')
+    if rows[0][0] != 'module'.ljust(width):
+        test_fail(f'expected module field width {width}, got {len(rows[0][0])}')
 
 legacy = request('#list', protocol=27)
 if legacy.returncode != 0 or legacy.stdout.splitlines()[1:2] != ['module'.ljust(15) + '\tnormal row']:
