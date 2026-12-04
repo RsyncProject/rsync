@@ -1082,6 +1082,25 @@ AC_CHECK_FUNCS(waitpid wait4 getcwd chown chmod lchmod mknod mkfifo fdopendir \
     initgroups utimensat futimens posix_fallocate attropen setvbuf nanosleep usleep \
     setenv unsetenv mbrtowc setpriority)
 
+AC_CACHE_CHECK([for FreeBSD descriptor-based file flags], [rsync_cv_fileflags], [
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#ifndef __FreeBSD__
+#error FreeBSD file flags required
+#endif]], [[
+        struct stat st;
+        int fd = openat(AT_FDCWD, ".", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        (void) &chflagsat;
+        if (fstat(fd, &st) < 0)
+            return 1;
+        return chflagsat(fd, "", st.st_flags | UF_NODUMP, AT_EMPTY_PATH);
+    ]])], [rsync_cv_fileflags=yes], [rsync_cv_fileflags=no])
+])
+if test x"$rsync_cv_fileflags" = xyes; then
+    AC_DEFINE([SUPPORT_FILEFLAGS], 1, [Define to 1 for FreeBSD descriptor-based file flags.])
+fi
+
 dnl Require the socket header to declare bindat() as well as a linkable symbol.
 AC_CACHE_CHECK([for usable bindat()], [rsync_cv_HAVE_BINDAT], [
     AC_LINK_IFELSE([AC_LANG_PROGRAM([[

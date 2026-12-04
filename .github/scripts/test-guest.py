@@ -3,6 +3,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -38,13 +39,21 @@ class Guest(unittest.TestCase):
                 code = 1 if failure and failure(command) else 0
                 calls.append((command, kwargs))
                 return SimpleNamespace(wait=lambda: code, poll=lambda: code)
+            def run(command, **kwargs):
+                code = 1 if failure and failure(command) else 0
+                calls.append((command, kwargs))
+                stdout = b'md7\n' if command[:2] == ['mdconfig', '-a'] else b''
+                result = subprocess.CompletedProcess(command, code, stdout=stdout, stderr=b'')
+                if kwargs.get('check'):
+                    result.check_returncode()
+                return result
             argv = ['guest.py', platform, '--release', '11.0', '--output', str(output)]
             system = {'freebsd': 'FreeBSD', 'netbsd': 'NetBSD', 'openbsd': 'OpenBSD', 'solaris': 'SunOS'}[platform]
             with patch.object(sys, 'argv', argv), patch('platform.system', return_value=system), \
                  patch('platform.release', return_value='11.0'), patch('platform.machine', return_value='amd64'), \
                  patch('pwd.getpwnam', return_value=account), patch('os.getgrouplist', return_value=[1000, 1001]), \
                  patch('os.chown'), patch('subprocess.Popen', side_effect=process), \
-                 patch('subprocess.run', return_value=SimpleNamespace(returncode=0)), \
+                 patch('subprocess.run', side_effect=run), \
                  redirect_stdout(log), redirect_stderr(StringIO()):
                 result = guest['main']()
             return result, (output / 'status').read_text().strip(), calls, log.getvalue()
@@ -67,6 +76,16 @@ class Guest(unittest.TestCase):
                         self.assertEqual(options['env']['HOME'], '/home/rsynctest')
                     else:
                         self.assertNotIn('user', options)
+                if platform == 'freebsd':
+                    scratch = {options['env']['RSYNC_FILEFLAGS_TEST_TMP'] for _, options in tests}
+                    self.assertEqual(len(scratch), 1)
+                    path = scratch.pop()
+                    commands = [command for command, _ in calls]
+                    mount = ['mount', '-t', 'ufs', '-o', 'acls,nosuid', '/dev/md7', path]
+                    unmount = ['umount', path]
+                    self.assertLess(commands.index(mount), commands.index(tests[0][0]))
+                    self.assertLess(commands.index(tests[-1][0]), commands.index(unmount))
+                    self.assertLess(commands.index(unmount), commands.index(['mdconfig', '-d', '-u', '7']))
                 if platform == 'openbsd':
                     self.assertTrue(all('-j2' in command for command, _ in tests if '--use-tcp' in command))
                 if platform in ('netbsd', 'solaris'):
@@ -105,6 +124,13 @@ class Guest(unittest.TestCase):
         result, status, calls, _ = self.run_guest('netbsd', lambda command: command[:2] == ['make', 'check-progs'])
         self.assertEqual((result, status), (0, '1'))
         self.assertFalse(any('testsuite/tools/check.py' in command for command, _ in calls))
+
+    def test_failed_fileflags_mount_stops_tests(self):
+        result, status, calls, _ = self.run_guest('freebsd', lambda command: command[:3] == ['mount', '-t', 'ufs'])
+        self.assertEqual((result, status), (0, '1'))
+        commands = [command for command, _ in calls]
+        self.assertIn(['mdconfig', '-d', '-u', '7'], commands)
+        self.assertFalse(any('testsuite/tools/check.py' in command for command in commands))
 
     def test_missing_probe_does_not_stop_tests(self):
         def missing(command):
