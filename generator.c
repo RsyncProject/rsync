@@ -2206,13 +2206,16 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		} else
 			added_perms = 0;
 		if (is_dir < 0) {
-			if (!preserve_mtimes || omit_dir_times)
+			int parent_ndx = cur_flist->parent_ndx;
+			BOOL parent_write_tweaked = delete_during != 2
+			    && parent_ndx >= 0 && parent_ndx < dir_flist->used
+			    && (dir_flist->files[parent_ndx]->flags & FLAG_DIR_WRITE_TWEAKED);
+
+			if (!need_retouch_dir_times && !parent_write_tweaked)
 				goto cleanup;
-			/* In inc_recurse mode we want to make sure any missing
-			 * directories get created while we're still processing
-			 * the parent dir (which allows us to touch the parent
-			 * dir's mtime right away).  We will handle the dir in
-			 * full later (right before we handle its contents). */
+			/* Create missing children before we restore the parent's
+			 * mtime or remove its temporary write permission. We will
+			 * handle the dir in full later, with its own contents. */
 			if (statret == 0
 			 && (stype == FT_DIR
 			  || delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_DIR) != 0))
@@ -2295,7 +2298,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 				rsyserr(FERROR_XFER, errno,
 					"failed to modify permissions on %s",
 					full_fname(fname));
-			}
+			} else if (!(file->mode & S_IWUSR))
+				file->flags |= FLAG_DIR_WRITE_TWEAKED;
 			need_retouch_dir_perms = 1;
 		}
 #endif
