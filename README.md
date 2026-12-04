@@ -29,6 +29,9 @@ On supported Linux builds, `--stream-source --stream-size=SIZE` copies one
 local named pipe into a regular file. The writer must produce exactly `SIZE`
 bytes and close the pipe before rsync can publish the file.
 
+FreeBSD builds with descriptor-based file flag support can preserve the
+`nodump` flag in local transfers with `--fileflags`.
+
 For local transfers to an existing directory, `--compare-dest-per-dir` and
 `--copy-dest-per-dir` can use files in that tree as bases for missing regular
 files. The [option reference](rsync.1.md#options) describes their limits.
