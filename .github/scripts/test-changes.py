@@ -75,6 +75,8 @@ class Changes(unittest.TestCase):
         cases = {
             '.github/workflows/linux.yml': {'linux', 'diagnostics'},
             '.github/workflows/ci.yml': full_selection,
+            '.github/workflows/ci-pr.yml': full_selection,
+            '.github/actionlint.yaml': {'diagnostics'},
             '.github/workflows/diagnostics.yml': {'diagnostics', 'versions', 'asan', 'coverage', 'static_analysis'},
             '.github/workflows/versions.yml': {'diagnostics', 'versions'},
             '.github/scripts/versions.py': {'diagnostics', 'versions'},
@@ -98,12 +100,23 @@ class Changes(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.enabled([path]), expected)
 
-    def test_only_pull_requests_share_a_concurrency_group(self):
-        workflow = (Path(__file__).resolve().parents[1] / 'workflows/ci.yml').read_text()
-        lines = workflow.splitlines()
-        self.assertIn("  group: ${{ github.workflow }}-${{ github.event.pull_request.number "
-                      "|| format('run-{0}', github.run_id) }}", lines)
-        self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}", lines)
+    def test_master_runs_queue_without_changing_pull_request_cancellation(self):
+        workflows = Path(__file__).resolve().parents[1] / 'workflows'
+        master, _, master_jobs = (workflows / 'ci.yml').read_text().partition('\njobs:\n')
+        pr, _, pr_jobs = (workflows / 'ci-pr.yml').read_text().partition('\njobs:\n')
+        self.assertTrue(master_jobs)
+        self.assertEqual(master_jobs, pr_jobs)
+        self.assertIn('    branches: [master]', master.splitlines())
+        self.assertIn('  queue: max', master.splitlines())
+        self.assertIn("  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' "
+                      "&& 'master' || format('run-{0}', github.run_id) }}", master.splitlines())
+        self.assertNotIn('  pull_request:', master.splitlines())
+        self.assertNotIn('cancel-in-progress:', master)
+        self.assertIn('  pull_request:', pr.splitlines())
+        self.assertIn('  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}', pr.splitlines())
+        self.assertIn('  cancel-in-progress: true', pr.splitlines())
+        for key in ('push:', 'schedule:', 'workflow_dispatch:', 'queue:'):
+            self.assertNotIn(key, pr)
 
     def test_staged_families_keep_selection_after_prerequisite_failure(self):
         workflow = (Path(__file__).resolve().parents[1] / 'workflows/ci.yml').read_text()

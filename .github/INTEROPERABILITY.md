@@ -20,6 +20,8 @@ We publish each phase result before waiting at the barrier, which keeps a failed
 
 Blocked endpoints upload a non-passing record and still attempt local cleanup. The result job fails the interop check for any blocked endpoint, missing result or failed transfer. Use **Re-run all jobs** after a shared startup failure. A failed-job rerun can leave successful endpoints from an earlier attempt whose records remain ineligible.
 
+Master CI runs wait in one queue so multiple commits do not start competing endpoint cohorts. The queue does not reserve hosted runners. CI reruns use the original workflow, so rerun older commits one at a time if they predate the queue. Pull request CI still cancels superseded runs of the same pull request.
+
 GitHub API errors report explicit rate-limit signals without logging response bodies. An ordinary HTTP 403 remains a refusal and is not retried.
 
 ## Authentication

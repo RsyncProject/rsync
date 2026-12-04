@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from changes import select as select_changes
 from interop_network import NetworkError, decode, download_records, fetch
-from interop_policy import ROLES
+from interop_policy import CI_WORKFLOW_EVENTS, CI_WORKFLOW_PATHS, ROLES
 
 API = 'https://api.github.com/repos/RsyncProject/rsync'
 WORKFLOW = 'RsyncProject/rsync/.github/workflows/interoperability-tests.yml@'
@@ -136,12 +136,13 @@ def source():
     if type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1:
         raise NetworkError('Invalid CI run identity')
     run = api('/actions/runs/' + str(run_id))
+    path = run.get('path')
     if (run.get('name') == 'CI' and run.get('repository', {}).get('id') == 266877886
-            and run.get('path') != '.github/workflows/ci.yml'):
+            and path not in CI_WORKFLOW_PATHS):
         raise NotSelected('CI uses a different workflow')
-    if (run.get('path') != '.github/workflows/ci.yml' or run.get('name') != 'CI'
+    if (path not in CI_WORKFLOW_PATHS or run.get('name') != 'CI'
             or run.get('id') != run_id or run.get('repository', {}).get('id') != 266877886 or run.get('run_attempt') != attempt
-            or run.get('event') not in ('pull_request', 'push', 'schedule', 'workflow_dispatch')
+            or run.get('event') not in CI_WORKFLOW_EVENTS[path]
             or not re.fullmatch(TIMESTAMP, run.get('created_at', ''))
             or not isinstance(run.get('display_title'), str) or not run['display_title']):
         raise NetworkError('CI run does not match its event')
