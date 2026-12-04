@@ -941,6 +941,13 @@ extern int file_sum_extra_cnt;
 #define F_NDX(f) REQ_EXTRA(f, unsort_ndx)->num
 #define F_ATIME(f) REQ_EXTRA64(f, atimes_ndx)->num
 #define F_CRTIME(f) REQ_EXTRA64(f, crtimes_ndx)->num
+#define F_LTFS_KEY(f) REQ_EXTRA64(f, ltfs_ndx)->num
+
+#if defined __linux__ && defined HAVE_LINUX_XATTRS && defined SUPPORT_XATTRS \
+ && defined HAVE_FDOPENDIR && defined HAVE_DIRFD && defined AT_FDCWD \
+ && defined O_NOFOLLOW && defined O_DIRECTORY && SIZEOF_INT64 >= 8
+#define SUPPORT_LTFS_ORDER 1
+#endif
 
 /* These items are per-entry optional: */
 #define F_HL_GNUM(f) OPT_EXTRA(f, START_BUMP(f))->num /* non-dirs */

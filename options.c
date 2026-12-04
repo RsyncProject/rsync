@@ -121,6 +121,7 @@ int human_readable = 1;
 int recurse = 0;
 int mkpath_dest_arg = 0;
 int allow_inc_recurse = 1;
+int ltfs_mode = 0;
 int xfer_dirs = -1;
 int am_daemon = 0;
 /* Set after a successful per-module chroot ("use chroot = yes") in
@@ -647,6 +648,7 @@ static struct poptOption long_options[] = {
   {"no-r",             0,  POPT_ARG_VAL,    &recurse, 0, 0, 0 },
   {"inc-recursive",    0,  POPT_ARG_VAL,    &allow_inc_recurse, 1, 0, 0 },
   {"no-inc-recursive", 0,  POPT_ARG_VAL,    &allow_inc_recurse, 0, 0, 0 },
+  {"ltfs",             0,  POPT_ARG_NONE,   &ltfs_mode, 0, 0, 0 },
   {"i-r",              0,  POPT_ARG_VAL,    &allow_inc_recurse, 1, 0, 0 },
   {"no-i-r",           0,  POPT_ARG_VAL,    &allow_inc_recurse, 0, 0, 0 },
   {"dirs",            'd', POPT_ARG_VAL,    &xfer_dirs, 2, 0, 0 },
@@ -2352,6 +2354,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	if (orig_protect_args == 2 && am_server)
 		protect_args = orig_protect_args;
 
+	if (ltfs_mode && (am_server || am_daemon)) {
+		snprintf(err_buf, sizeof err_buf, "--ltfs requires a local restore\n");
+		goto cleanup;
+	}
+
 	if (per_dir_basis && (am_server || am_daemon)) {
 		snprintf(err_buf, sizeof err_buf, "%s requires a local transfer\n", alt_dest_opt(0));
 		goto cleanup;
@@ -2935,6 +2942,25 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 				goto cleanup;
 			}
 		}
+	}
+
+	if (ltfs_mode) {
+#ifndef SUPPORT_LTFS_ORDER
+		snprintf(err_buf, sizeof err_buf, "--ltfs requires Linux directory descriptors and xattrs\n");
+		goto cleanup;
+#endif
+		if (!recurse || list_only || relative_paths || files_from || skip_dir_marker
+		 || whole_file == 0 || always_checksum || delete_mode || missing_args == 2 || force_delete
+		 || remove_source_files || inplace || keep_partial || basis_dir_cnt || fuzzy_basis
+		 || preserve_hard_links || copy_links || copy_dirlinks || copy_unsafe_links
+		 || copy_devices || insecure_links || need_unsorted_flist || read_batch || write_batch
+		 || remote_option_cnt || INFO_GTE(PROGRESS, 1)) {
+			snprintf(err_buf, sizeof err_buf,
+				 "--ltfs requires a flat local whole-file restore without deletion or progress reporting\n");
+			goto cleanup;
+		}
+		allow_inc_recurse = 0;
+		whole_file = 1;
 	}
 
 	if (placement_log && (list_only || inplace || tmpdir || backup_dir || keep_dirlinks

@@ -595,6 +595,7 @@ has its own detailed description later in this manpage.
 --preallocate            allocate dest files before writing them
 --dry-run, -n            perform a trial run with no changes made
 --whole-file, -W         copy files whole (w/o delta-xfer algorithm)
+--ltfs                   order a flat local restore by LTFS position
 --no-whole-file, --no-W  use the delta-xfer algorithm
 --checksum-choice=STR    choose the checksum algorithm (aka --cc)
 --one-file-system, -x    don't cross filesystem boundaries
@@ -2095,6 +2096,27 @@ sign) if you want the local shell to expand it.
     is actually a networked filesystem).  This is the default when both the
     source and destination are specified as local paths, but only if no
     batch-writing option is in effect.
+
+0.  `--ltfs`
+
+    In a recursive local copy from one flat LTFS directory, read data in
+    partition and start-block order. Supply the source directory with a
+    trailing slash. This option uses whole-file transfers and disables
+    incremental recursion. Normal size and modification-time checks
+    still skip unchanged files.
+
+    On Linux, each selected non-empty file must provide a volume UUID,
+    partition and start block through its LTFS extended attributes. All
+    files must belong to one volume. Empty files do not need a tape
+    position. Invalid or missing positions cause refusal before transfer.
+    Use a stable source volume. The option does not read or trust hashes
+    stored in the LTFS index.
+
+    This mode supports regular files only. It does not work with remote
+    or batch transfers, relative paths, files-from, directory markers,
+    checksumming, delta transfers, alternate destinations, fuzzy matching, deletion,
+    in-place or partial output, copying device contents, following source
+    links, preserving hard links, filename conversion or progress reporting.
 
 0. `--no-whole-file`, `--no-W`
 

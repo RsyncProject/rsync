@@ -25,6 +25,9 @@
 #include "rounding.h"
 #include "inums.h"
 #include "io.h"
+#ifdef SUPPORT_LTFS_ORDER
+#include "lib/sysxattrs.h"
+#endif
 
 extern int am_root;
 extern int am_server;
@@ -65,6 +68,7 @@ extern int missing_args;
 extern int eol_nulls;
 extern int atimes_ndx;
 extern int crtimes_ndx;
+extern int ltfs_ndx;
 extern int relative_paths;
 extern int implied_dirs;
 extern int ignore_perishable;
@@ -912,6 +916,9 @@ static void send_file_entry(int f, const char *fname, struct file_struct *file,
 	}
 #endif
 
+	/* Same-binary local restores have no batch or remote file-list format. */
+	if (ltfs_ndx)
+		write_varlong(f, F_LTFS_KEY(file), 3);
 	write_varlong30(f, F_LENGTH(file), 3);
 	if (!(xflags & XMIT_SAME_TIME)) {
 		if (protocol_version >= 30)
@@ -1040,6 +1047,7 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 	int first_hlink_ndx = -1;
 	char real_ISREG_entry;
 	int64 file_length;
+	int64 ltfs_key = 0;
 #ifdef CAN_SET_NSEC
 	uint32 modtime_nsec;
 #endif
@@ -1167,6 +1175,8 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 	}
 #endif
 
+	if (ltfs_ndx)
+		ltfs_key = read_varlong(f, 3);
 	file_length = read_varlong30(f, 3);
 	if (!(xflags & XMIT_SAME_TIME)) {
 		if (protocol_version >= 30) {
@@ -1443,6 +1453,13 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 	}
 #endif
 	file->mode = mode;
+	if (ltfs_ndx) {
+		if (ltfs_key < 0 || (ltfs_key != 0) != (S_ISREG(mode) && file_length > 0)) {
+			rprintf(FERROR, "invalid local LTFS order key\n");
+			exit_cleanup(RERR_PROTOCOL);
+		}
+		F_LTFS_KEY(file) = ltfs_key;
+	}
 	if (preserve_uid)
 		F_OWNER(file) = uid;
 	if (preserve_gid) {
@@ -1631,6 +1648,71 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 	return file;
 }
 
+#ifdef SUPPORT_LTFS_ORDER
+static int64 ltfs_order_key(const char *name, const STRUCT_STAT *expected)
+{
+	static char volume[36];
+	const int64 partition_range = INT64_MAX / 2 + 1;
+	char uuid[36], partition[2], value[20];
+	int64 block = 0;
+	int fd, i;
+	ssize_t n;
+	STRUCT_STAT actual;
+
+	if (scan_dirfd < 0 || strchr(name, '/') || !*name)
+		goto invalid;
+	fd = openat(scan_dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	if (fd < 0)
+		goto invalid;
+	if (do_fstat(fd, &actual) != 0 || !S_ISREG(actual.st_mode)
+	 || actual.st_dev != expected->st_dev || actual.st_ino != expected->st_ino
+	 || actual.st_size != expected->st_size
+	 || sys_fgetxattr(fd, "user.ltfs.volumeUUID", uuid, sizeof uuid) != sizeof uuid
+	 || sys_fgetxattr(fd, "user.ltfs.partition", partition, sizeof partition) != 1
+	 || (partition[0] != 'a' && partition[0] != 'b')) {
+		close(fd);
+		goto invalid;
+	}
+	n = sys_fgetxattr(fd, "user.ltfs.startblock", value, sizeof value);
+	close(fd);
+	if (n <= 0 || n >= (ssize_t)sizeof value)
+		goto invalid;
+
+	for (i = 0; i < (int)sizeof uuid; i++) {
+		char ch = uuid[i];
+		if (i == 8 || i == 13 || i == 18 || i == 23) {
+			if (ch != '-')
+				goto invalid;
+		} else if (!(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f')
+		        && !(ch >= 'A' && ch <= 'F'))
+			goto invalid;
+		else if (ch >= 'A' && ch <= 'F')
+			uuid[i] = ch - 'A' + 'a';
+	}
+
+	for (i = 0; i < n; i++) {
+		int digit = value[i] - '0';
+		if (digit < 0 || digit > 9 || block > (partition_range - 2 - digit) / 10)
+			goto invalid;
+		block = block * 10 + digit;
+	}
+
+	if (!volume[0])
+		memcpy(volume, uuid, sizeof volume);
+	else if (memcmp(volume, uuid, sizeof volume) != 0) {
+		rprintf(FERROR, "LTFS restore must use one volume: %s\n", full_fname(name));
+		exit_cleanup(RERR_FILEIO);
+	}
+
+	/* Zero is reserved for the directory and empty files. */
+	return block + 1 + (partition[0] == 'b' ? partition_range : 0);
+
+  invalid:
+	rprintf(FERROR, "cannot read a valid LTFS position for %s\n", full_fname(name));
+	exit_cleanup(RERR_FILEIO);
+}
+#endif
+
 #if defined HAVE_DIRFD && defined AT_FDCWD && defined AT_SYMLINK_NOFOLLOW
 static DIR *open_scan_directory(const char *path, BOOL sending);
 
@@ -1683,6 +1765,7 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 	char linkname[MAXPATHLEN];
 	int alloc_len, basename_len, linkname_len;
 	int extra_len = file_extra_cnt * EXTRA_LEN;
+	int64 ltfs_key = 0;
 	const char *basename;
 	alloc_pool_t *pool;
 	STRUCT_STAT st = {0};
@@ -1790,6 +1873,19 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 	}
 
   skip_filters:
+
+#ifdef SUPPORT_LTFS_ORDER
+	if (ltfs_ndx && am_sender && flist) {
+		if (S_ISREG(st.st_mode) && !(flags & FLAG_TOP_DIR)) {
+			if (st.st_size)
+				ltfs_key = ltfs_order_key(thisname, &st);
+		} else if (!(flags & FLAG_TOP_DIR) || !S_ISDIR(st.st_mode) || strcmp(thisname, ".") != 0) {
+			rprintf(FERROR, "LTFS ordering requires a flat source of regular files: %s\n",
+				full_fname(thisname));
+			exit_cleanup(RERR_FILEIO);
+		}
+	}
+#endif
 
 #if defined HAVE_DIRFD && defined AT_FDCWD && defined AT_SYMLINK_NOFOLLOW
 	if (skip_dir_marker && am_sender && flist && S_ISDIR(st.st_mode)
@@ -1945,6 +2041,8 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 	}
 #endif
 	file->mode = st.st_mode;
+	if (ltfs_ndx)
+		F_LTFS_KEY(file) = ltfs_key;
 	if (preserve_uid)
 		F_OWNER(file) = st.st_uid;
 	if (preserve_gid)

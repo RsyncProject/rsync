@@ -46,6 +46,7 @@ extern int inc_recurse;
 extern int blocking_io;
 extern int always_checksum;
 extern int time_only;
+extern int ltfs_mode;
 extern struct chmod_mode_struct *dest_chmod_modes;
 extern int remove_source_files;
 extern int output_needs_newline;
@@ -1609,6 +1610,11 @@ static int start_client(int argc, char *argv[])
 	if (local_server) {
 		old_style_args = 2;
 		trust_sender_args = trust_sender_filter = 1;
+	}
+	if (ltfs_mode && (!local_server || argc != 1 || !*argv[0]
+	               || argv[0][strlen(argv[0]) - 1] != '/')) {
+		rprintf(FERROR, "--ltfs requires one local source directory ending in a slash\n");
+		exit_cleanup(RERR_SYNTAX);
 	}
 	if (time_only && am_sender && !local_server) {
 		rprintf(FERROR, "--time-only requires a local receiver or a remote source\n");

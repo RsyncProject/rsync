@@ -25,6 +25,7 @@
 
 extern int am_sender;
 extern int am_server;
+extern int ltfs_ndx;
 extern int flist_eof;
 extern int quiet;
 extern int human_readable;
@@ -208,6 +209,10 @@ void set_current_file_index(struct file_struct *file, int ndx)
 void instant_progress(const char *fname)
 {
 	/* We only get here if want_progress_now is True */
+	if (ltfs_ndx) {
+		want_progress_now = False;
+		return;
+	}
 	if (!stdout_format_has_i && !INFO_GTE(NAME, 1))
 		rprintf(FINFO, "%s\n", fname);
 	end_progress(0);

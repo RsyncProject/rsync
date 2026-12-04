@@ -44,6 +44,7 @@ extern int flist_eof;
 extern int whole_file;
 extern int allowed_lull;
 extern int copy_devices;
+extern int ltfs_ndx;
 extern int preserve_xattrs;
 extern int protocol_version;
 extern int remove_source_files;
@@ -747,6 +748,16 @@ void send_files(int f_in, int f_out)
 			free_sums(s);
 			if (protocol_version >= 30)
 				send_msg_int(MSG_NO_SEND, ndx);
+			continue;
+		}
+
+		if (ltfs_ndx && (!S_ISREG(st.st_mode) || st.st_size != F_LENGTH(file))) {
+			rprintf(FERROR_XFER, "LTFS source type or size changed: %s\n", full_fname(fname));
+			free_sums(s);
+			close(fd);
+			if (protocol_version < 30)
+				exit_cleanup(RERR_PARTIAL);
+			send_msg_int(MSG_NO_SEND, ndx);
 			continue;
 		}
 

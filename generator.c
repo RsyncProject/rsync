@@ -31,6 +31,7 @@ extern int logfile_format_has_i;
 extern int am_root;
 extern int operator_path_resolve;
 extern int am_server;
+extern int ltfs_ndx;
 extern int am_daemon;
 extern int inc_recurse;
 extern int relative_paths;
@@ -3124,6 +3125,19 @@ static void create_deferred_symlinks(void)
 #endif
 }
 
+static int compare_ltfs_order(const void *left, const void *right)
+{
+	int a = *(const int *)left, b = *(const int *)right;
+	const struct file_struct *first = cur_flist->sorted[a];
+	const struct file_struct *second = cur_flist->sorted[b];
+	int64 x = F_IS_ACTIVE(first) ? F_LTFS_KEY(first) : 0;
+	int64 y = F_IS_ACTIVE(second) ? F_LTFS_KEY(second) : 0;
+
+	if (x != y)
+		return x < y ? -1 : 1;
+	return (a > b) - (a < b);
+}
+
 void generate_files(int f_out, const char *local_name)
 {
 	int i, ndx, next_loopchk = 0;
@@ -3184,6 +3198,7 @@ void generate_files(int f_out, const char *local_name)
 	dflt_perms = (ACCESSPERMS & ~orig_umask);
 
 	do {
+		int *order = NULL;
 #ifdef SUPPORT_HARD_LINKS
 		if (preserve_hard_links && inc_recurse) {
 			while (!flist_eof && file_total < MIN_FILECNT_LOOKAHEAD/2)
@@ -3214,8 +3229,18 @@ void generate_files(int f_out, const char *local_name)
 					change_local_filter_dir(fbuf, strlen(fbuf), F_DEPTH(fp));
 			}
 		}
+		if (ltfs_ndx && cur_flist->low <= cur_flist->high) {
+			int count = cur_flist->high - cur_flist->low + 1;
+
+			/* Change the iteration order without changing file-list indices. */
+			order = new_array(int, count);
+			for (i = 0; i < count; i++)
+				order[i] = cur_flist->low + i;
+			qsort(order, count, sizeof *order, compare_ltfs_order);
+		}
 		for (i = cur_flist->low; i <= cur_flist->high; i++) {
-			struct file_struct *file = cur_flist->sorted[i];
+			int pos = order ? order[i - cur_flist->low] : i;
+			struct file_struct *file = cur_flist->sorted[pos];
 
 			if (!F_IS_ACTIVE(file))
 				continue;
@@ -3223,7 +3248,7 @@ void generate_files(int f_out, const char *local_name)
 			if (unsort_ndx)
 				ndx = F_NDX(file);
 			else
-				ndx = i + cur_flist->ndx_start;
+				ndx = pos + cur_flist->ndx_start;
 
 			if (solo_file)
 				strlcpy(fbuf, solo_file, sizeof fbuf);
@@ -3242,6 +3267,7 @@ void generate_files(int f_out, const char *local_name)
 			}
 		}
 
+		free(order);
 		if (!inc_recurse) {
 			write_ndx(f_out, NDX_DONE);
 			break;
