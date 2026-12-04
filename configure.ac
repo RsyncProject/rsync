@@ -1043,6 +1043,12 @@ dnl io.c and socket.c include <poll.h> unconditionally, so the HEADER has to
 dnl be required too: a system that exposes poll() through some other header
 dnl would otherwise pass configure and then fail to compile.
 AC_CHECK_FUNCS([poll], , [AC_MSG_ERROR([rsync requires poll(); please report the platform to the rsync developers])])
+case $host_os in
+    linux*)
+        AC_CHECK_HEADERS([linux/magic.h sys/vfs.h])
+        AC_CHECK_FUNCS([clock_gettime fstatfs])
+        ;;
+esac
 if test x"$ac_cv_header_poll_h" != x"yes"; then
     AC_MSG_ERROR([rsync requires <poll.h>; please report the platform to the rsync developers])
 fi

@@ -120,6 +120,11 @@ int old_style_args = -1;
 int human_readable = 1;
 int recurse = 0;
 int mkpath_dest_arg = 0;
+int stream_source = 0;
+OFF_T stream_size = 0;
+int stream_timeout = 30;
+static int stream_timeout_given = 0;
+static char *stream_size_arg = NULL;
 int allow_inc_recurse = 1;
 int xfer_dirs = -1;
 int am_daemon = 0;
@@ -618,7 +623,7 @@ enum {OPT_SERVER = 1000, OPT_DAEMON, OPT_SENDER, OPT_EXCLUDE, OPT_EXCLUDE_FROM,
       OPT_USERMAP, OPT_GROUPMAP, OPT_CHOWN, OPT_BWLIMIT, OPT_STDERR,
       OPT_OLD_COMPRESS, OPT_NEW_COMPRESS, OPT_NO_COMPRESS, OPT_OLD_ARGS,
       OPT_STOP_AFTER, OPT_STOP_AT, OPT_NICE, OPT_NO_NICE, OPT_CHMOD_DEST,
-      OPT_PLACEMENT_LOG,
+      OPT_PLACEMENT_LOG, OPT_STREAM_TIMEOUT,
       OPT_REFUSED_BASE = 9000};
 
 static struct poptOption long_options[] = {
@@ -742,6 +747,9 @@ static struct poptOption long_options[] = {
   {"max-size",         0,  POPT_ARG_STRING, &max_size_arg, OPT_MAX_SIZE, 0, 0 },
   {"min-size",         0,  POPT_ARG_STRING, &min_size_arg, OPT_MIN_SIZE, 0, 0 },
   {"max-alloc",        0,  POPT_ARG_STRING, &max_alloc_arg, 0, 0, 0 },
+  {"stream-source",    0,  POPT_ARG_NONE,   &stream_source, 0, 0, 0 },
+  {"stream-size",      0,  POPT_ARG_STRING, &stream_size_arg, 0, 0, 0 },
+  {"stream-timeout",   0,  POPT_ARG_INT,    &stream_timeout, OPT_STREAM_TIMEOUT, 0, 0 },
   {"sparse",          'S', POPT_ARG_VAL,    &sparse_files, 1, 0, 0 },
   {"no-sparse",        0,  POPT_ARG_VAL,    &sparse_files, 0, 0, 0 },
   {"no-S",             0,  POPT_ARG_VAL,    &sparse_files, 0, 0, 0 },
@@ -1540,6 +1548,57 @@ char *alt_dest_opt(int type)
 	}
 }
 
+static BOOL check_stream_options(int argc)
+{
+	const char *err;
+
+	if (!stream_source) {
+		if (!stream_size_arg && !stream_timeout_given)
+			return True;
+		err = "--stream-size and --stream-timeout require --stream-source";
+	} else if (am_server || am_daemon || argc != 2) {
+		err = "--stream-source requires one local source and one local destination";
+#ifndef SUPPORT_STREAM_SOURCE
+	} else {
+		err = "--stream-source is not supported on this platform";
+#else
+	} else if (!stream_size_arg) {
+		err = "--stream-source requires --stream-size";
+	} else if (stream_timeout <= 0 || stream_timeout > INT_MAX / 1000) {
+		err = "--stream-source requires a positive --stream-timeout within the supported range";
+	} else if (protocol_version < 31) {
+		err = "--stream-source requires protocol 31 or newer";
+	} else if (inplace || append_mode || keep_partial || partial_dir || delay_updates
+		|| tmpdir || write_devices || make_backups || backup_dir || mkpath_dest_arg) {
+		err = "--stream-source requires a same-directory temporary file without partials or backups";
+	} else if (delete_mode || delete_before || delete_during || delete_after || delete_excluded || force_delete
+		|| remove_source_files || missing_args || read_batch || write_batch) {
+		err = "--stream-source cannot be combined with deletions, missing-arg handling or batch mode";
+	} else if (dry_run || list_only || always_checksum || size_only || time_only || update_only || update_links
+		|| ignore_existing || ignore_non_existing || ignore_non_existing_dirs
+		|| min_size >= 0 || max_size >= 0 || filter_list.head || cvs_exclude || prune_empty_dirs
+		|| skip_dir_marker || xfer_dirs >= 4) {
+		err = "--stream-source cannot be combined with transfer selection, listing or dry-run options";
+	} else if (relative_paths > 0 || files_from || basis_dir[0] || fuzzy_basis
+		|| remote_option_cnt || copy_as || copy_links || copy_dirlinks || copy_unsafe_links
+		|| copy_devices || insecure_links || confine_root || open_noatime
+		|| am_root < 0 || preserve_acls || preserve_xattrs || chmod_modes
+		|| io_timeout || stop_at_utime) {
+		err = "--stream-source does not support alternate paths, extended metadata or other timeout options";
+	} else {
+		/* Leave room for the matcher to advance beyond the last byte. */
+		stream_size = parse_size_arg(stream_size_arg, 'b', "stream-size", 0,
+					     SIZE_ARG_MAX - MAX_MAP_SIZE, False);
+		if (stream_size < 0)
+			return False;
+		ignore_times = 1;
+		return True;
+#endif
+	}
+	snprintf(err_buf, sizeof err_buf, "%s.\n", err);
+	return False;
+}
+
 /* Only leading parent components can refer to directories absent in a dry run. */
 static int valid_per_dir_basis(const char *path)
 {
@@ -2159,6 +2218,10 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 			break;
 		}
 
+		case OPT_STREAM_TIMEOUT:
+			stream_timeout_given = 1;
+			break;
+
 #ifdef HAVE_MKTIME
 		case OPT_STOP_AT:
 			arg = poptGetOptArg(pc);
@@ -2368,6 +2431,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 	/* Only the remote server will read a second argument vector. */
 	if (protect_args == 1 && am_server && !local_server) {
+		if (!check_stream_options(0))
+			goto cleanup;
 		poptFreeContext(pc);
 		return 1;
 	}
@@ -2379,6 +2444,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	 * make a copy of the array and then do an immediate cleanup. */
 	argv = poptGetArgs(pc);
 	argc = count_args(argv);
+	if (!check_stream_options(argc))
+		goto cleanup;
 	if (!argc) {
 		*argv_p = empty_argv;
 		*argc_p = 0;

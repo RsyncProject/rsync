@@ -58,6 +58,10 @@
 #ifdef __linux__
 #include <sys/syscall.h>	/* SYS_fchmodat2 / SYS_fallocate raw-syscall wrappers */
 #endif
+#ifdef SUPPORT_STREAM_SOURCE
+#include <linux/magic.h>
+#include <sys/vfs.h>
+#endif
 
 #include "ifuncs.h"
 
@@ -3289,6 +3293,74 @@ int do_open_nofollow(const char *pathname, int flags)
 
 	return fd;
 }
+
+#ifdef SUPPORT_STREAM_SOURCE
+static BOOL same_stream_inode(const STRUCT_STAT *a, const STRUCT_STAT *b)
+{
+	return a->st_dev == b->st_dev && a->st_ino == b->st_ino
+	    && (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT);
+}
+
+/* Reopen the checked inode rather than resolving its name a second time. */
+int reopen_stream_file(int pin, STRUCT_STAT *st, int flags)
+{
+	char entry[32];
+	STRUCT_STAT opened;
+	struct statfs fs;
+	int dfd, fd = -1, saved_errno;
+
+	dfd = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dfd < 0)
+		return -1;
+	if (fstatfs(dfd, &fs) < 0)
+		goto done;
+	if (fs.f_type != PROC_SUPER_MAGIC) {
+		errno = ENOTSUP;
+		goto done;
+	}
+	snprintf(entry, sizeof entry, "%d", pin);
+	if (fstatat(dfd, entry, &opened, 0) < 0)
+		goto done;
+	if (!same_stream_inode(st, &opened)) {
+		errno = ESTALE;
+		goto done;
+	}
+	fd = openat(dfd, entry, O_RDONLY | O_CLOEXEC | flags);
+	if (fd >= 0) {
+		int err = do_fstat(fd, &opened) < 0 ? errno : !same_stream_inode(st, &opened) ? ESTALE : 0;
+		if (err) {
+			close(fd);
+			fd = -1;
+			errno = err;
+		} else
+			*st = opened;
+	}
+  done:
+	saved_errno = errno;
+	close(dfd);
+	errno = saved_errno;
+	return fd;
+}
+
+int open_stream_basis(const char *path, STRUCT_STAT *st)
+{
+	int pin = do_open_nofollow(path, O_PATH | O_CLOEXEC);
+	int fd = -1, saved_errno;
+
+	if (pin < 0)
+		return -1;
+	if (do_fstat(pin, st) == 0) {
+		if (S_ISREG(st->st_mode))
+			fd = reopen_stream_file(pin, st, 0);
+		else
+			errno = EINVAL;
+	}
+	saved_errno = errno;
+	close(pin);
+	errno = saved_errno;
+	return fd;
+}
+#endif
 
 /*
   open a file relative to a base directory. The basedir can be NULL,

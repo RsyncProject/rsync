@@ -580,6 +580,9 @@ has its own detailed description later in this manpage.
 --devices                preserve device files (super-user only)
 --copy-devices           copy device contents as a regular file
 --write-devices          write to devices as files (implies --inplace)
+--stream-source          copy a local FIFO as a regular file on Linux
+--stream-size=SIZE       exact byte count expected from the FIFO
+--stream-timeout=SECONDS maximum wait for FIFO data or EOF
 --specials               preserve special files
 --drop-D                 receiver refuses to create devices/specials
 -D                       same as --devices --specials
@@ -1930,6 +1933,53 @@ sign) if you want the local shell to expand it.
     receiving side of the transfer, especially when running rsync as root.
 
     This option is refused by default by an rsync daemon.
+
+0.  `--stream-source`
+
+    Read one explicit local named pipe (FIFO) into a regular file. This option
+    requires a supported Linux build with access to `/proc/self/fd` and uses
+    protocol 31 or newer between the local processes. Remote transfers and
+    symbolic links to the FIFO are not supported.
+
+    The sender reads the FIFO once using a bounded memory window. It does not
+    spool input to disk. [`--no-whole-file`](#opt) enables delta matching
+    against a readable regular destination file. A matching size and timestamp
+    never skip the transfer. Use one producer and no other readers for the
+    FIFO. Producers must close the writing end to signal EOF.
+
+    The destination file must be absent or regular. If its argument names a
+    directory, the directory must already exist. Rsync receives into a
+    temporary file in the destination directory and renames it into place
+    only after exact input length, EOF, transfer checksum verification and
+    successful application of requested file attributes.
+    Extra data, premature EOF and FIFO timeouts leave any existing destination
+    file in place. A verification failure is not retried. Rsync does not check
+    the producer's exit status.
+
+    In-place and append updates, partial retention, delayed updates, an
+    alternate temporary directory, backups, deletions and batch transfers
+    are not supported. This mode refuses disabling the transfer checksum with
+    [`--checksum-choice=none`](#opt). It also refuses active filters, options that skip
+    transfers, dry runs, listing, alternate basis paths, relative layouts,
+    source lists, remote options, identity changes, ACLs and extended
+    attributes. Set-user-ID, set-group-ID and sticky bits are not copied.
+
+0.  `--stream-size=SIZE`
+
+    Require exactly `SIZE` bytes from the FIFO when using
+    [`--stream-source`](#opt). This option is mandatory in that mode. It
+    accepts the units described in [`--max-size`](#opt). A size of 0 still
+    requires a writer to open the FIFO and close it without writing data.
+    Rsync attempts to read one byte past this length to detect excess input.
+
+0.  `--stream-timeout=SECONDS`
+
+    Bound each wait for data or EOF from the FIFO when using
+    [`--stream-source`](#opt). This includes waiting for the first writer
+    and waiting for EOF after the declared byte count. The value must be an
+    integer from 1 to 2147483. The default is 30 seconds. This option does not bound
+    the total duration of the local copy and cannot be combined with
+    [`--timeout`](#opt), [`--stop-after`](#opt) or [`--stop-at`](#opt).
 
 0.  `--times`, `-t`
 

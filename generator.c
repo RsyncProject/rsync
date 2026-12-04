@@ -92,6 +92,7 @@ extern int alt_dest_type;
 extern int per_dir_basis;
 extern int per_dir_basis_root_fd;
 extern int whole_file;
+extern int stream_source;
 extern int list_only;
 extern int read_batch;
 extern int write_batch;
@@ -2542,6 +2543,11 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	fnamecmp_type = FNAMECMP_FNAME;
 
 	if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
+		if (stream_source) {
+			rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
+				full_fname(fname));
+			exit_cleanup(RERR_FILEIO);
+		}
 		if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
 			goto cleanup;
 		statret = -1;
@@ -2632,6 +2638,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			goto notify_others;
 		rsyserr(FERROR_XFER, stat_errno, "recv_generator: failed to stat %s",
 			full_fname(fname));
+		if (stream_source)
+			exit_cleanup(RERR_FILEIO);
 		goto cleanup;
 	}
 
@@ -2710,6 +2718,15 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 
 	/* open the file */
+#ifdef SUPPORT_STREAM_SOURCE
+	if (stream_source) {
+		fd = open_stream_basis(fnamecmp, &sx.st);
+		if (fd < 0) {
+			rsyserr(FERROR, errno, "cannot open regular FIFO transfer basis %s", full_fname(fnamecmp));
+			exit_cleanup(RERR_FILEIO);
+		}
+	} else
+#endif
 	if (fd < 0 && (fd = do_open_checklinks(fnamecmp)) < 0) {
 		rsyserr(FERROR, errno, "failed to open %s, continuing",
 			full_fname(fnamecmp));

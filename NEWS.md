@@ -2,6 +2,8 @@
 
 ## Enhancements
 
+- Add local FIFO transfers on supported Linux builds with `--stream-source`.
+  Require an exact byte count and EOF before replacing a regular destination.
 - Accept `TCP_CONGESTION=NAME` in socket options on supported Linux builds.
   Distinguish unknown names, unavailable options and malformed values.
 - Add `--placement-log` for local receivers to record verified regular files
