@@ -204,10 +204,15 @@ int flush_write_file(int f)
 	char *bp = wf_writeBuf;
 
 	while (wf_writeBufCnt > 0) {
-		if ((ret = write(f, bp, wf_writeBufCnt)) < 0) {
-			if (errno == EINTR)
+		if ((ret = write(f, bp, wf_writeBufCnt)) <= 0) {
+			int e = ret < 0 ? errno : EIO;
+			if (ret < 0 && e == EINTR)
 				continue;
-			return ret;
+			/* A later flush starts at the buffer's beginning. */
+			if (bp != wf_writeBuf)
+				memmove(wf_writeBuf, bp, wf_writeBufCnt);
+			errno = e;
+			return -1;
 		}
 		wf_writeBufCnt -= ret;
 		bp += ret;
