@@ -694,6 +694,8 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 		if (do_ftruncate(fd, offset) < 0)
 			rsyserr(FERROR_XFER, errno, "ftruncate failed on %s", full_fname(fname));
 	}
+#else
+	(void)output_is_device;
 #endif
 
 	if (INFO_GTE(PROGRESS, 1))

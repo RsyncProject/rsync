@@ -19,6 +19,7 @@
     "high_fd": "no descriptors above FD_SETSIZE",
     "interpose": "no supported interposition fixture",
     "preallocate": "no preallocation support",
+    "scratch_device_io": "scratch filesystem can deny opening device nodes",
     "search_only": "no race-safe search-only directory descriptors",
     "setpriv": "no setpriv launcher",
     "simd": "no SIMD test build",
