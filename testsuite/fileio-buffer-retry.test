@@ -1,0 +1,10 @@
+#!/bin/sh
+
+. "$suitedir/rsync.fns"
+
+for case in short-error zero-write; do
+    "$TOOLDIR/t_fileio_buffer" $case \
+	|| test_fail "a failed buffered write lost or repeated data ($case)"
+done
+
+exit 0
