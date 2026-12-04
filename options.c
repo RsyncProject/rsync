@@ -1388,7 +1388,10 @@ static time_t parse_time(const char *arg)
 			return (time_t)-1;
 		n = 0;
 		do {
-			n = n * 10 + *cp++ - '0';
+			int digit = *cp++ - '0';
+			if (n > (INT_MAX - digit) / 10)
+				return (time_t)-1;
+			n = n * 10 + digit;
 		} while (isDigit(cp));
 		if (*cp == ':')
 			in_date = 0;
