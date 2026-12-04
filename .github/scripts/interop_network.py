@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from interop_policy import QUARANTINE, TAILNET, ROLES
+from interop_policy import CI_WORKFLOW_EVENTS, CI_WORKFLOW_PATHS, QUARANTINE, TAILNET, ROLES
 
 CLIENT_ID = 'TG2FEugs2S11CNTRL-kx3fW8WXMt11CNTRL'
 TAILNET_API = 'https://api.tailscale.com/api/v2/tailnet/-'
@@ -90,14 +90,14 @@ def workflow_event():
     source = event.get('workflow_run', {})
     path = event.get('workflow', {}).get('path')
     if (repository.get('id') != 266877886 or repository.get('owner', {}).get('id') != 166180282
-            or path not in ('.github/workflows/ci.yml', '.github/workflows/interoperability.yml')
+            or path not in (*CI_WORKFLOW_PATHS, '.github/workflows/interoperability.yml')
             or type(source.get('id')) is not int or source['id'] <= 0
             or type(source.get('run_attempt')) is not int or source['run_attempt'] <= 0
             or not re.fullmatch(r'[0-9a-f]{40}', source.get('head_sha', ''))):
         raise NetworkError('Unexpected upstream workflow')
-    if path == '.github/workflows/ci.yml':
+    if path in CI_WORKFLOW_PATHS:
         if (event.get('action') != 'in_progress' or source.get('name') != 'CI'
-                or source.get('event') not in ('pull_request', 'push', 'schedule', 'workflow_dispatch')):
+                or source.get('event') not in CI_WORKFLOW_EVENTS[path]):
             raise NetworkError('Unsupported upstream CI event')
     elif event.get('action') != 'completed' or source.get('event') != 'workflow_run':
         raise NetworkError('Unsupported cleanup event')

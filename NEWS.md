@@ -4,6 +4,8 @@
 
 - Add local FIFO transfers on supported Linux builds with `--stream-source`.
   Require an exact byte count and EOF before replacing a regular destination.
+- Add `--fileflags` to preserve the native `nodump` flag on regular files and
+  directories in local FreeBSD transfers.
 - Accept `TCP_CONGESTION=NAME` in socket options on supported Linux builds.
   Distinguish unknown names, unavailable options and malformed values.
 - Add `--placement-log` for local receivers to record verified regular files
@@ -35,6 +37,8 @@
   needed no transfer once the transfer has passed them. Pushes with `--iconv`
   retain the previous estimate because filename conversion can change the
   check order. The file list, the transfer and `--stats` are unchanged.
+- Add `--file-transfer-budget` to bound the logical size of regular files
+  admitted for transfer in a local copy.
 - Try an exact `--link-dest` match without a destination stat in new
   incremental directories. Use the normal lookup path if the link fails.
 - Keep the checked root of a single absolute alternate destination open
