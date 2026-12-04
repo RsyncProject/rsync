@@ -1417,17 +1417,32 @@ static BOOL namecvt_safe_token(const char *s)
    with "list = False". */
 static void send_listing(int fd)
 {
+	const int min_width = 15;
+	/* Leave room for the tab, newline and NUL in protocol 30+ peers. */
+	const size_t row_space = 5120 - 3;
 	int n = lp_num_modules();
-	int i, width = 15;
+	int i, width = min_width;
 
-	for (i = 0; i < n; i++) {
-		if (lp_list(i))
-			width = MAX(width, (int)strlen(lp_name(i)));
+	/* Older peers may read listing rows into smaller buffers. */
+	if (protocol_version >= 30) {
+		for (i = 0; i < n; i++) {
+			if (lp_list(i))
+				width = MAX(width, (int)strlen(lp_name(i)));
+		}
 	}
 
 	for (i = 0; i < n; i++) {
-		if (lp_list(i))
-			io_printf(fd, "%-*s\t%s\n", width, lp_name(i), lp_comment(i));
+		const char *comment;
+		size_t len;
+		int pad = min_width;
+
+		if (!lp_list(i))
+			continue;
+		comment = lp_comment(i);
+		len = strlen(comment);
+		if (len < row_space - min_width)
+			pad = MIN(width, (int)(row_space - len));
+		io_printf(fd, "%-*s\t%s\n", pad, lp_name(i), comment);
 	}
 
 	if (protocol_version >= 25)
