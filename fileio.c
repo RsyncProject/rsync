@@ -139,6 +139,9 @@ static int write_sparse(int f, int use_seek, OFF_T offset, const char *buf, int 
 	for (l1 = 0; l1 < len && buf[l1] == 0; l1++) {}
 	for (l2 = 0; l2 < len-l1 && buf[len-(l2+1)] == 0; l2++) {}
 
+	/* The first sparse write can start after an existing append prefix. */
+	if (l1 && !sparse_seek)
+		sparse_past_write = offset;
 	sparse_seek += l1;
 
 	if (l1 == len)
