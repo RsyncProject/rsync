@@ -112,7 +112,7 @@ use chroot = no
         else:
             test_fail("Host Daemon failed to bind to port within the timeout period.")
 
-        client_cmd_host = rsync_argv('-a', str(ws_src) + '/', f'rsync://127.0.0.1:{port_host}/test-from/')
+        client_cmd_host = rsync_argv('-r', str(ws_src) + '/', f'rsync://127.0.0.1:{port_host}/test-from/')
         client_proc = subprocess.run(client_cmd_host, capture_output=True, text=True)
 
         if client_proc.returncode != 0:
