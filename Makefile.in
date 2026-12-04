@@ -266,7 +266,7 @@ t_unsafe$(EXEEXT): $(T_UNSAFE_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(T_UNSAFE_OBJ) $(LIBS)
 
 fileio-test.o: fileio.c $(HEADERS)
-	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -Dwrite=test_fileio_write -c $(srcdir)/fileio.c -o $@
+	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -DRSYNC_TEST_FILEIO_WRITE -c $(srcdir)/fileio.c -o $@
 
 T_FILEIO_BUFFER_OBJ = t_fileio_buffer.o fileio-test.o syscall.o util1.o util2.o t_stub.o lib/compat.o lib/snprintf.o lib/wildmatch.o lib/permstring.o
 t_fileio_buffer$(EXEEXT): $(T_FILEIO_BUFFER_OBJ)
