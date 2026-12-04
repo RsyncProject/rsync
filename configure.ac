@@ -1074,7 +1074,7 @@ AC_CHECK_FUNCS(waitpid wait4 getcwd chown chmod lchmod mknod mkfifo fdopendir \
     seteuid strerror putenv iconv_open getxattr \
     extattr_get_link sigaction sigprocmask setattrlist getgrouplist \
     initgroups utimensat futimens posix_fallocate attropen setvbuf nanosleep usleep \
-    setenv unsetenv mbrtowc setpriority getentropy)
+    setenv unsetenv mbrtowc setpriority)
 
 dnl Require the socket header to declare bindat() as well as a linkable symbol.
 AC_CACHE_CHECK([for usable bindat()], [rsync_cv_HAVE_BINDAT], [
@@ -1128,6 +1128,21 @@ AC_CACHE_CHECK([for usable nl_langinfo(CODESET)], [rsync_cv_HAVE_NL_LANGINFO_COD
 ])
 if test x"$rsync_cv_HAVE_NL_LANGINFO_CODESET" = xyes; then
     AC_DEFINE([HAVE_NL_LANGINFO], 1, [Define to 1 if nl_langinfo(CODESET) is usable.])
+fi
+
+dnl A libc stub can export getentropy() while the target headers hide it.
+AC_CACHE_CHECK([for usable getentropy()], [rsync_cv_HAVE_GETENTROPY], [
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <unistd.h>
+#ifdef HAVE_SYS_RANDOM_H
+#include <sys/random.h>
+#endif]], [[
+        unsigned char byte;
+        (void) &getentropy;
+        return getentropy(&byte, sizeof byte);
+    ]])], [rsync_cv_HAVE_GETENTROPY=yes], [rsync_cv_HAVE_GETENTROPY=no])
+])
+if test x"$rsync_cv_HAVE_GETENTROPY" = xyes; then
+    AC_DEFINE([HAVE_GETENTROPY], 1, [Define to 1 if getentropy() is declared and can be linked.])
 fi
 
 dnl dirfd() is a macro or static inline on several systems (the BSDs), so the
