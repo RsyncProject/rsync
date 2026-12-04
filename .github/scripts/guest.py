@@ -1,4 +1,5 @@
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -39,6 +40,7 @@ def main():
     status = 1
     active = None
     cross_device = None
+    fileflags_fs = ExitStack()
     mounted = False
     source = None
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -109,9 +111,17 @@ def main():
         feature_options = []
         profiles = f'non-asan,self-peer,{args.platform}'
         if args.platform == 'freebsd':
+            from harness.interop_metadata import metadata_filesystem
+
             env.update(CPPFLAGS='-I/usr/local/include', LDFLAGS='-L/usr/local/lib')
-            # The host-shared checkout cannot store FreeBSD file flags.
-            env['RSYNC_FILEFLAGS_TEST_TMP'] = '/var/tmp'
+            # Neither the shared checkout nor the guest's default scratch is guaranteed
+            # to support the file flags this test exercises.
+            fileflags_root = Path(fileflags_fs.enter_context(
+                tempfile.TemporaryDirectory(prefix='rsync-fileflags-fs.', dir='/var/tmp')))
+            fileflags_root.chmod(0o711)
+            fileflags_tmp = fileflags_fs.enter_context(metadata_filesystem(fileflags_root, 'freebsd'))
+            fileflags_tmp.chmod(0o1777)
+            env['RSYNC_FILEFLAGS_TEST_TMP'] = str(fileflags_tmp)
             flags += ['--disable-md2man', '--enable-iconv', '--enable-acl-support', '--enable-xattr-support',
                       '--enable-roll-simd', '--enable-roll-asm', '--enable-md5-asm']
             features = ['zstd', 'lz4', 'xxh128', 'xxh3', 'xxh64', 'iconv', 'IDN', 'ACLs', 'xattrs']
@@ -188,6 +198,11 @@ def main():
         print(f'::error::Guest checks failed: {error}', file=sys.stderr)
         status = 1
     finally:
+        try:
+            fileflags_fs.close()
+        except (OSError, ValueError) as error:
+            print(f'::error::Fileflags filesystem cleanup failed: {error}', file=sys.stderr)
+            status = 1
         if cross_device is not None:
             try:
                 if mounted:
