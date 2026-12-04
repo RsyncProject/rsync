@@ -880,6 +880,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 	while (1) {
 		const char *basedir = NULL;
 		int per_dir_basis_ndx = -1;
+		BOOL basis_has_stat = False;
 
 		cleanup_disable();
 
@@ -1122,7 +1123,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 #ifdef SUPPORT_STREAM_SOURCE
 		if (stream_source) {
 			fd1 = open_stream_basis(fnamecmp, &st);
-			if (fd1 < 0 && errno != ENOENT) {
+			if (fd1 >= 0)
+				basis_has_stat = True;
+			else if (errno != ENOENT) {
 				rsyserr(FERROR, errno, "cannot open regular FIFO transfer destination %s", full_fname(fnamecmp));
 				exit_cleanup(RERR_FILEIO);
 			}
@@ -1142,6 +1145,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				continue;
 			}
 			fnamecmp = fnamecmpbuf;
+			basis_has_stat = True;
 		} else {
 			int bdfd;
 			BOOL backup_basis = fnamecmp_type == FNAMECMP_BACKUP && inplace && make_backups > 0;
@@ -1233,7 +1237,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		if (fd1 == -1) {
 			st.st_mode = 0;
 			st.st_size = 0;
-		} else if (!stream_source && per_dir_basis_ndx < 0 && do_fstat(fd1, &st) != 0) {
+		} else if (!basis_has_stat && do_fstat(fd1, &st) != 0) {
 			rsyserr(FERROR_XFER, errno, "fstat %s failed",
 				full_fname(fnamecmp));
 			discard_receive_data(f_in, file);
