@@ -515,8 +515,9 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 #endif
 	if (inplace_sizing) {
 #ifdef HAVE_FTRUNCATE
-		/* The most compatible way to create a sparse file is to start with no length. */
-		if (sparse_files > 0 && whole_file && fd >= 0 && do_ftruncate(fd, 0) == 0)
+		/* Start a sparse replacement at zero but retain an active append's prefix. */
+		if (sparse_files > 0 && whole_file && append_mode <= 0
+		 && fd >= 0 && do_ftruncate(fd, 0) == 0)
 			preallocated_len = 0;
 		else
 #endif

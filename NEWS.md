@@ -84,6 +84,8 @@ in the [stable/3.5 NEWS](https://github.com/RsyncProject/rsync/blob/stable/3.5/N
 
 ### Pending 3.5.3 backports
 
+- Preserve the existing destination prefix during sparse resumes with
+  `--append` or `--append-verify`.
 - Reduce repeated basis-directory traversal in non-daemon `--link-dest`
   transfers (#1180).
 - Fix locale-dependent option and daemon keyword matching and parse fractional
