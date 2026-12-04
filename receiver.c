@@ -456,7 +456,7 @@ int open_tmpfile(char *fnametmp, const char *fname, struct file_struct *file)
 	 * (it may legitimately point outside the tree); the deep-entry-dir fallback,
 	 * when the held-dirfd cache declines, gets the strict transfer-path one. */
 	if (secure_relpath_active()) {
-		int dfd = held_dfd_for(fnametmp, file);
+		int dfd = held_dfd_for(fnametmp, file, NULL);
 		if (dfd >= 0) {
 			char *slash = strrchr(fnametmp, '/');
 			fd = do_mkstemp_atfd(dfd, slash ? slash + 1 : fnametmp,
@@ -489,7 +489,8 @@ int open_tmpfile(char *fnametmp, const char *fname, struct file_struct *file)
 }
 
 static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
-			const char *fname, int fd, struct file_struct *file, int inplace_sizing)
+			const char *fname, int fd, struct file_struct *file, int inplace_sizing,
+			int output_is_device)
 {
 	static char file_sum1[MAX_DIGEST_LEN];
 	struct map_struct *mapbuf;
@@ -688,10 +689,13 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 	/* inplace: New data could be shorter than old data.
 	 * preallocate_files: total_size could have been an overestimate.
 	 *     Cut off any extra preallocated zeros from dest file. */
-	if ((inplace_sizing || preallocated_len > offset) && fd != -1 && !IS_DEVICE(file->mode)) {
+	if ((inplace_sizing || preallocated_len > offset) && fd != -1
+	 && !output_is_device && !IS_DEVICE(file->mode)) {
 		if (do_ftruncate(fd, offset) < 0)
 			rsyserr(FERROR_XFER, errno, "ftruncate failed on %s", full_fname(fname));
 	}
+#else
+	(void)output_is_device;
 #endif
 
 	if (INFO_GTE(PROGRESS, 1))
@@ -718,7 +722,7 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 
 static void discard_receive_data(int f_in, struct file_struct *file)
 {
-	receive_data(f_in, NULL, -1, 0, NULL, -1, file, 0);
+	receive_data(f_in, NULL, -1, 0, NULL, -1, file, 0, 0);
 }
 
 static void record_placement(int *log_fd, const char *name)
@@ -863,7 +867,6 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 	const char *parent_dirname = "";
 #endif
 	int ndx, recv_ok, one_inplace, write_to_device;
-	mode_t write_devices_saved_mode = 0;
 
 	reset_basis_parent_cache();
 
@@ -1149,6 +1152,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			basis_has_stat = True;
 		} else {
 			int bdfd;
+			const char *basis_leaf;
 			BOOL backup_basis = fnamecmp_type == FNAMECMP_BACKUP && inplace && make_backups > 0;
 
 			if (backup_basis && !begin_backup_read())
@@ -1160,11 +1164,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				/* The relative partial path contains peer-derived directory
 				 * components.  It is not an operator-trusted path as a whole. */
 				fd1 = secure_relative_open(NULL, fnamecmp, O_RDONLY, 0);
-			} else if (!basedir && (bdfd = held_dfd_for(fnamecmp, file)) >= 0) {
-				const char *slash;
+			} else if (!basedir && (bdfd = held_dfd_for(fnamecmp, file, &basis_leaf)) >= 0) {
 				assert(fnamecmp != NULL); /* set on every path above */
-				slash = strrchr(fnamecmp, '/');
-				fd1 = do_open_atfd(bdfd, slash ? slash + 1 : fnamecmp, O_RDONLY, 0);
+				fd1 = do_open_atfd(bdfd, basis_leaf, O_RDONLY, 0);
 			} else {
 				/* An operator-supplied basis -- a --partial-dir, or an
 				 * alt-dest basedir (--copy-dest/--compare-dest/--link-dest) --
@@ -1350,30 +1352,13 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		else if (!am_server && INFO_GTE(NAME, 1) && INFO_EQ(PROGRESS, 1))
 			rprintf(FINFO, "%s\n", fname);
 
-		/* --write-devices writes a regular source file's content into an
-		 * existing destination device.  Flip file->mode to S_IFBLK just for
-		 * receive_data()'s ftruncate gate (!IS_DEVICE), then restore it right
-		 * after -- the file_struct was built as a regular file with no
-		 * DEV_EXTRA_CNT, so leaving it S_IFBLK would make set_stat_xattr's
-		 * F_RDEV_P() read past the allocation.  Kept tight here (after the
-		 * pre-transfer log and the fd2 bail-out) so no continue skips the
-		 * restore and dest_mode() above ran on the real mode. */
-		if (write_to_device) {
-			write_devices_saved_mode = file->mode;
-			file->mode = S_IFBLK | (file->mode & ACCESSPERMS);
-		}
-
 		/* recv file data */
-		recv_ok = receive_data(f_in, fnamecmp, fd1, st.st_size, fname, fd2, file, inplace || one_inplace);
+		recv_ok = receive_data(f_in, fnamecmp, fd1, st.st_size, fname, fd2, file,
+				inplace || one_inplace, write_to_device);
 		if (stream_source && recv_ok <= 0) {
 			rprintf(FERROR, "FIFO transfer of %s failed verification and cannot be retried\n",
 				full_fname(fname));
 			exit_cleanup(RERR_FILEIO);
-		}
-
-		if (write_to_device) {
-			file->mode = write_devices_saved_mode;
-			write_devices_saved_mode = 0;
 		}
 
 		log_item(log_code, file, iflags, NULL);
