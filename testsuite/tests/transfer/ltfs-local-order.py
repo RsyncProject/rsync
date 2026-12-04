@@ -70,7 +70,8 @@ def test(context: TestContext):
     if result.returncode == 0 or 'flat source' not in result.stderr or list(refused.iterdir()) != [keep]:
         test_fail(f'a nested source changed the destination: {result.stderr}')
 
-    for incompatible in ('--checksum', '--delete', '--no-whole-file', '--info=progress2'):
+    for incompatible in ('--checksum', '--delete', '--no-whole-file', '--info=progress2',
+                         '--skip-dir-with=.skip'):
         result = run_rsync('-rt', '--ltfs', incompatible, f'{source}/', f'{refused}/',
                            capture_output=True, check=False)
         if result.returncode != 1 or list(refused.iterdir()) != [keep]:
