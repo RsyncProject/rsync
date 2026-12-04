@@ -65,9 +65,9 @@ def transfer(source, target, size, data=None, *, hold=False, options=()):
     return result
 
 
-def assert_preserved(target, before, label):
+def assert_preserved(target, before, label, contents=b'previous destination\n'):
     after = target.stat()
-    if (target.read_bytes() != b'previous destination\n'
+    if (target.read_bytes() != contents
             or (after.st_ino, after.st_mode, after.st_mtime_ns)
             != (before.st_ino, before.st_mode, before.st_mtime_ns)
             or {p.name for p in target.parent.iterdir()} != {'out'}):
@@ -194,13 +194,25 @@ def test(context: TestContext):
         print(f'Checking {compressor} stream transfers', flush=True)
         check_transfers(source, target, compressor)
 
+    placement = context.scratch / 'stream.placements'
+    expect(transfer(source, target, 3, b'abc', options=(f'--placement-log={placement}',)), 0)
+    if target.read_bytes() != b'abc' or placement.read_bytes() != b'out\0':
+        test_fail('successful stream did not record one placement')
+    before = target.stat()
+    refused = context.scratch / 'refused.placements'
+    expect(transfer(source, target, 2, b'xyz', options=(f'--placement-log={refused}',)), 11, 'exceeds')
+    assert_preserved(target, before, 'overrun with placement log', contents=b'abc')
+    if refused.read_bytes():
+        test_fail('unsuccessful stream was recorded')
+
     for option in ('--inplace', '--partial', '-P', '--partial-dir=partial', '--append-verify',
                    '--delay-updates', '--write-devices', '--backup', f'--backup-dir={context.scratch}',
                    f'--temp-dir={context.scratch}', '--remove-source-files', '--delete-missing-args',
                    '--ignore-existing', '--size-only', '--checksum', '--dry-run', '--list-only',
                    f'--copy-dest={context.scratch}', f'--write-batch={context.scratch / "batch"}',
                    '--read-batch=absent', '--copy-as=nobody', '-M--inplace', '--exclude=*',
-                   '--checksum-choice=none', '--timeout=1', '--old-dirs', '--force', '--update-links'):
+                   '--checksum-choice=none', '--timeout=1', '--old-dirs', '--force', '--update-links',
+                   '--skip-dir-with=.skip'):
         expect(invoke(*flags, option, str(source), str(target)), 1, '--stream-source')
 
     for args in (('--stream-source',), ('--stream-size=0',), ('--stream-timeout=1',),
