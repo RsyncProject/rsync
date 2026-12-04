@@ -1067,7 +1067,7 @@ AC_FUNC_ALLOCA
 AC_CHECK_FUNCS(waitpid wait4 getcwd chown chmod lchmod mknod mkfifo fdopendir \
     getrlimit setrlimit \
     fchmod fstat ftruncate strchr readlink link utime utimes lutimes strftime \
-    chflags getattrlist mktime innetgr linkat mknodat mkfifoat \
+    chflags getattrlist mktime innetgr linkat mknodat mkfifoat fchdir \
     memmove lchown vsnprintf snprintf vasprintf asprintf setsid strpbrk \
     strlcat strlcpy stpcpy strtol mallinfo mallinfo2 getgroups setgroups geteuid getegid \
     setlocale setmode open64 lseek64 mkstemp64 mtrace va_copy __va_copy \
@@ -1093,6 +1093,30 @@ AC_CACHE_CHECK([for FreeBSD descriptor-based file flags], [rsync_cv_fileflags], 
 ])
 if test x"$rsync_cv_fileflags" = xyes; then
     AC_DEFINE([SUPPORT_FILEFLAGS], 1, [Define to 1 for FreeBSD descriptor-based file flags.])
+fi
+
+dnl Require the socket header to declare bindat() as well as a linkable symbol.
+AC_CACHE_CHECK([for usable bindat()], [rsync_cv_HAVE_BINDAT], [
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <sys/types.h>
+#include <sys/socket.h>
+]], [[
+        (void) &bindat;
+        return bindat(-1, -1, 0, 0);
+]])], [rsync_cv_HAVE_BINDAT=yes], [rsync_cv_HAVE_BINDAT=no])])
+if test x"$rsync_cv_HAVE_BINDAT" = x"yes"; then
+    AC_DEFINE(HAVE_BINDAT, 1, [Define to 1 if bindat() is declared and can be linked.])
+fi
+
+AC_CACHE_CHECK([whether the compiler targets illumos], [rsync_cv_target_illumos], [
+    AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
+#ifndef __illumos__
+#error not an illumos target
+#endif
+int main(void) { return 0; }
+]])], [rsync_cv_target_illumos=yes], [rsync_cv_target_illumos=no])])
+if test x"$rsync_cv_target_illumos" = x"yes"; then
+    AC_DEFINE(RSYNC_TARGET_ILLUMOS, 1, [Define to 1 if the compiler targets illumos.])
 fi
 
 dnl A link-only probe can find a symbol hidden by the target SDK headers.

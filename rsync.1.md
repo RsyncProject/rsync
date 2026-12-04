@@ -1889,6 +1889,10 @@ sign) if you want the local shell to expand it.
     privileges.  Use [`--drop-D`](#opt) to make the receiving rsync refuse to
     create them regardless of what the transfer requested.
 
+    A native socket is recreated as a filesystem entry. This does not restore
+    the running service or its connections. When receiver confinement applies,
+    a receiver that cannot safely create a nested socket skips it with a warning.
+
     By default, rsync generates a "non-regular file" warning for each special
     file encountered when this option is not set.  You can silence the warning
     by specifying [`--info=nonreg0`](#opt).
