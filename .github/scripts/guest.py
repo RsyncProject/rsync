@@ -110,6 +110,8 @@ def main():
         profiles = f'non-asan,self-peer,{args.platform}'
         if args.platform == 'freebsd':
             env.update(CPPFLAGS='-I/usr/local/include', LDFLAGS='-L/usr/local/lib')
+            # The host-shared checkout cannot store FreeBSD file flags.
+            env['RSYNC_FILEFLAGS_TEST_TMP'] = '/var/tmp'
             flags += ['--disable-md2man', '--enable-iconv', '--enable-acl-support', '--enable-xattr-support',
                       '--enable-roll-simd', '--enable-roll-asm', '--enable-md5-asm']
             features = ['zstd', 'lz4', 'xxh128', 'xxh3', 'xxh64', 'iconv', 'IDN', 'ACLs', 'xattrs']

@@ -4,6 +4,8 @@ import json
 import os
 import stat
 import subprocess
+import tempfile
+from pathlib import Path
 
 from harness import TestContext, requires, run
 from harness.rsync import rsync_argv, run_rsync
@@ -12,6 +14,17 @@ from harness.rsync import rsync_argv, run_rsync
 @requires(transports={'pipe'}, min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
           mutates={'filesystem', 'process'}, tags={'metadata', 'regression'})
 def test(context: TestContext):
+    native_tmp = os.environ.get('RSYNC_FILEFLAGS_TEST_TMP')
+    if native_tmp:
+        with tempfile.TemporaryDirectory(prefix='rsync-fileflags-', dir=native_tmp) as name:
+            scratch = Path(name)
+            _test(TestContext(scratch, scratch / 'from', scratch / 'to', scratch / 'chk',
+                              context.repository, context.tools))
+    else:
+        _test(context)
+
+
+def _test(context: TestContext):
     context.source.mkdir()
     context.destination.mkdir()
     source = context.source / 'record'
