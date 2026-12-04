@@ -106,6 +106,8 @@ def script(selected, name):
         enable(selected, 'linux', 'diagnostics')
     elif name == 'install-cygwin.ps1':
         enable(selected, 'other', 'diagnostics')
+    elif name == 'prepare-vm-host.sh':
+        enable(selected, 'bsd', 'other', 'diagnostics', 'interoperability')
     elif name == 'ubuntu-apt.sh':
         enable(selected, 'linux', 'bsd', 'other', 'android', 'archive', 'diagnostics', 'versions',
                'valgrind', 'interoperability', 'asan', 'coverage', 'static_analysis')
