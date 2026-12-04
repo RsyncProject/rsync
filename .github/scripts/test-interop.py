@@ -70,6 +70,15 @@ class Network(unittest.TestCase):
         ci.bind(dict(self.state, run_attempt='3'))
         self.assertEqual(ci.artifact_name('enrolment'), 'interoperability-enrolment-attempt-3')
 
+    def test_pr_workflow_event_does_not_admit_pushes(self):
+        self.event['workflow']['path'] = '.github/workflows/ci-pr.yml'
+        (self.root / 'event.json').write_text(json.dumps(self.event))
+        self.assertEqual(network.workflow_event(), self.event)
+        self.event['workflow_run']['event'] = 'push'
+        (self.root / 'event.json').write_text(json.dumps(self.event))
+        with self.assertRaisesRegex(network.NetworkError, 'Unsupported upstream CI event'):
+            network.workflow_event()
+
     def test_unselected_ci_has_no_network_side_effects(self):
         output = self.root / 'output'
         def absent():
@@ -115,9 +124,18 @@ class Network(unittest.TestCase):
                 self.assertTrue(array)
                 return [dict(status='modified', filename='receiver.c')]
             self.fail('Unexpected API request: ' + path)
-        with patch.object(ci, 'api', side_effect=production):
-            self.assertEqual(ci.identity(), self.state)
-            self.assertEqual(ci.source().get('attempt_started_at'), '2026-11-14T00:05:00Z')
+        original_path = run['path']
+        for path in (original_path, '.github/workflows/ci-pr.yml'):
+            run['path'] = path
+            ci.source.cache_clear()
+            with self.subTest(path=path), patch.object(ci, 'api', side_effect=production):
+                self.assertEqual(ci.identity(), self.state)
+                self.assertEqual(ci.source().get('attempt_started_at'), '2026-11-14T00:05:00Z')
+        ci.source.cache_clear()
+        with patch.object(ci, 'api', return_value=dict(run, event='push')), \
+                self.assertRaisesRegex(network.NetworkError, 'CI run does not match its event'):
+            ci.source()
+        run['path'] = original_path
         ci.source.cache_clear()
         docs = dict(run, referenced_workflows=[])
         def documentation(path, array=False):

@@ -587,6 +587,11 @@ void itemize(const char *fnamecmp, struct file_struct *file, int ndx, int statre
 
 		if (S_ISREG(file->mode) && F_LENGTH(file) != sxp->st.st_size)
 			iflags |= ITEM_REPORT_SIZE;
+#ifdef SUPPORT_FILEFLAGS
+		if (nodump_ndx && (S_ISREG(file->mode) || S_ISDIR(file->mode))
+		 && F_NODUMP(file) != ((sxp->st.st_flags & UF_NODUMP) != 0))
+			iflags |= ITEM_REPORT_CHANGE;
+#endif
 		if (file->flags & FLAG_TIME_FAILED) { /* symlinks only */
 			if (iflags & ITEM_LOCAL_CHANGE)
 				iflags |= symlink_timeset_failed_flags;
@@ -2229,6 +2234,13 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		mode_t added_perms;
 		if (!implied_dirs && file->flags & FLAG_IMPLIED_DIR)
 			goto cleanup;
+		if (preserve_fileflags && statret == 0 && stype != FT_DIR) {
+			if (is_dir < 0)
+				goto cleanup;
+			rprintf(FERROR_XFER, "--fileflags refuses to replace a non-directory with %s\n",
+				full_fname(fname));
+			goto skipping_dir_contents;
+		}
 		if (am_root < 0) {
 			/* For --fake-super, the dir must be usable by the copying
 			 * user, just like it would be for root. */
@@ -2313,7 +2325,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		if (preserve_xattrs && statret == 1)
 			gen_entry_copy_xattrs(fnamecmpbuf, fname, file);
 #endif
-		if (set_file_attrs(fname, file, real_ret ? NULL : &real_sx, NULL, 0)
+		if (set_file_attrs(fname, file, real_ret ? NULL : &real_sx, NULL,
+				   preserve_fileflags ? ATTRS_SET_FILEFLAGS : 0)
 		 && INFO_GTE(NAME, 1) && code != FNONE && f_out != -1)
 			rprintf(code, "%s/\n", fname);
 
@@ -2569,34 +2582,40 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		goto cleanup;
 	}
 
-	fnamecmp_type = FNAMECMP_FNAME;
+  fnamecmp_type = FNAMECMP_FNAME;
 
-	if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
-		if (stream_source) {
-			rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
-				full_fname(fname));
-			exit_cleanup(RERR_FILEIO);
-		}
-		/* Refusal must leave the original destination entry in place. */
-		if (!admit_file(fname, file, False))
-			goto cleanup;
-		if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
-			goto cleanup;
-		statret = -1;
-		stat_errno = ENOENT;
-	} else if (per_dir_basis && statret != 0 && stat_errno == ENOENT) {
-		int j = try_per_dir_bases(file, fname, ndx, fnamecmpbuf, &sx, &fd, itemizing);
-		if (j == -2)
-			goto cleanup;
-		if (j >= 0) {
-			fnamecmp = fnamecmpbuf;
-			fnamecmp_type = j;
-			statret = 0;
-		}
-	}
+  if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
+      if (stream_source) {
+          rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
+              full_fname(fname));
+          exit_cleanup(RERR_FILEIO);
+      }
+      /* Do not remove the old entry before the receiver can set the staged flags. */
+      if (preserve_fileflags) {
+          rprintf(FERROR_XFER, "--fileflags refuses to replace a non-regular file with %s\n",
+              full_fname(fname));
+          goto cleanup;
+      }
+      /* Refusal must leave the original destination entry in place. */
+      if (!admit_file(fname, file, False))
+          goto cleanup;
+      if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
+          goto cleanup;
+      statret = -1;
+      stat_errno = ENOENT;
+  } else if (per_dir_basis && statret != 0 && stat_errno == ENOENT) {
+      int j = try_per_dir_bases(file, fname, ndx, fnamecmpbuf, &sx, &fd, itemizing);
+      if (j == -2)
+          goto cleanup;
+      if (j >= 0) {
+          fnamecmp = fnamecmpbuf;
+          fnamecmp_type = j;
+          statret = 0;
+      }
+  }
 
-	/* An existing destination's timestamp takes precedence over alternate
-	 * bases. A missing destination must still use the normal basis check. */
+  /* An existing destination's timestamp takes precedence over alternate
+   * bases. A missing destination must still use the normal basis check. */
 	dest_checks_match = time_only && statret == 0 && stype == FT_REG
 	    && destination_quick_check_ok(fname, file, &sx.st, FNAMECMP_FNAME);
 	if (!per_dir_basis && !dest_checks_match && fresh_link != FRESH_LINK_NO_BASIS && basis_dir[0] != NULL
@@ -2695,7 +2714,9 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			operator_path_resolve = 0;
 			handle_partial_dir(partialptr, PDIR_DELETE);
 		}
-		set_file_attrs(fname, file, &sx, NULL, maybe_ATTRS_REPORT | maybe_ATTRS_ACCURATE_TIME);
+		if (set_file_attrs(fname, file, &sx, NULL, maybe_ATTRS_REPORT | maybe_ATTRS_ACCURATE_TIME
+				   | (preserve_fileflags ? ATTRS_SET_FILEFLAGS | ATTRS_REQUIRE_SUCCESS : 0)) < 0)
+			goto cleanup;
 		if (itemizing)
 			itemize(fnamecmp, file, ndx, statret, &sx, 0, 0, NULL);
 #ifdef SUPPORT_HARD_LINKS

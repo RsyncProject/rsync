@@ -6,6 +6,12 @@ TAILNET = 'TG2FEugs2S11CNTRL'
 QUARANTINE = 'tag:quarantine'
 ROLES = ('linux', 'freebsd', 'netbsd', 'openbsd', 'macos', 'solaris', 'cygwin')
 PORTS = ['tcp:18731', 'tcp:18733']
+CI_WORKFLOW_EVENTS = {
+    # Older pull request attempts can still be rerun from the original workflow.
+    '.github/workflows/ci.yml': ('pull_request', 'push', 'schedule', 'workflow_dispatch'),
+    '.github/workflows/ci-pr.yml': ('pull_request',),
+}
+CI_WORKFLOW_PATHS = tuple(CI_WORKFLOW_EVENTS)
 
 
 def address(value):

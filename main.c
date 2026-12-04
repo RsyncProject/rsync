@@ -1617,6 +1617,11 @@ static int start_client(int argc, char *argv[])
 		exit_cleanup(RERR_SYNTAX);
 	}
 
+	if (preserve_fileflags && (!local_server || list_only)) {
+		rprintf(FERROR, "--fileflags is only supported for local transfers\n");
+		exit_cleanup(RERR_SYNTAX);
+	}
+
 	if (placement_log && am_sender && !local_server) {
 		rprintf(FERROR, "--placement-log requires a local receiver\n");
 		exit_cleanup(RERR_SYNTAX);

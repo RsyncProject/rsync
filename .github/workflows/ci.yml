@@ -3,8 +3,6 @@ name: CI
 on:
   push:
     branches: [master]
-  pull_request:
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
   schedule:
     - cron: '42 8 * * 0,2-6'
@@ -21,10 +19,11 @@ defaults:
     shell: sh
 
 concurrency:
-  # Only pull requests share a group; queued master pushes must stay independent.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Queue master runs without cancelling older commits.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && 'master' || format('run-{0}', github.run_id) }}
+  queue: max
 
+# Keep the job graph identical to ci-pr.yml.
 jobs:
   changes:
     name: Changes
