@@ -72,8 +72,10 @@ if proc.returncode != 0:
 if "Number of 4 KiB logical blocks touched: 0\n" not in proc.stdout:
     test_fail(f"Zero check failed! Expected 0 blocks. Output:\n{proc.stdout}")
 
-dest_full = setup_test('dest_full.bin')
-base_file.write_bytes(os.urandom(4 * 1024 * 1024))
+# Use nonmatching blocks so a false match cannot trigger a verification retry.
+dest_full = SCRATCHDIR / 'dest_full.bin'
+base_file.write_bytes(b'A' * len(data))
+dest_full.write_bytes(b'B' * len(data))
 
 proc = run_client(base_file, dest_full)
 if proc.returncode != 0:
