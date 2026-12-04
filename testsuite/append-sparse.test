@@ -1,0 +1,26 @@
+#!/bin/sh
+
+# --sparse must keep the data which --append found at the destination.
+
+. "$suitedir/rsync.fns"
+
+mkdir "$fromdir"
+prefix="$scratchdir/prefix"
+awk 'BEGIN { for (i = 0; i < 30000; i++) printf "line %d\n", i }' >"$prefix"
+cp "$prefix" "$fromdir/zeros"
+dd if=/dev/zero bs=1024 count=131 2>/dev/null >>"$fromdir/zeros"
+cp "$fromdir/zeros" "$fromdir/zeros-and-data"
+echo end >>"$fromdir/zeros-and-data"
+
+for append in --append --append-verify '--append --no-whole-file'; do
+    rm -rf "$todir"
+    mkdir "$todir"
+    cp "$prefix" "$todir/zeros"
+    cp "$prefix" "$todir/zeros-and-data"
+    $RSYNC -a --sparse $append "$fromdir/" "$todir/" || test_fail "$append failed"
+    for name in zeros zeros-and-data; do
+	cmp "$fromdir/$name" "$todir/$name" || test_fail "$append damaged $name"
+    done
+done
+
+exit 0
