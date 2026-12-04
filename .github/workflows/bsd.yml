@@ -30,12 +30,7 @@ jobs:
           persist-credentials: false
       - name: Prepare VM host
         timeout-minutes: 10
-        run: |
-          set -- qemu-utils qemu-system-x86 ovmf
-          sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@" || {
-            sh .github/scripts/ubuntu-apt.sh update -q
-            sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
-          }
+        run: sh .github/scripts/prepare-vm-host.sh retry base
       - name: Run VM and collect results
         uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
         with:
@@ -94,12 +89,7 @@ jobs:
           persist-credentials: false
       - name: Prepare VM host
         timeout-minutes: 10
-        run: |
-          set -- autoconf automake qemu-utils qemu-system-x86 ovmf
-          sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@" || {
-            sh .github/scripts/ubuntu-apt.sh update -q
-            sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
-          }
+        run: sh .github/scripts/prepare-vm-host.sh retry autotools
       - name: Prepare source
         run: ./prepare-source
       - name: Run VM and collect results
@@ -166,12 +156,7 @@ jobs:
           persist-credentials: false
       - name: Prepare VM host
         timeout-minutes: 10
-        run: |
-          set -- qemu-utils qemu-system-x86 ovmf
-          sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@" || {
-            sh .github/scripts/ubuntu-apt.sh update -q
-            sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
-          }
+        run: sh .github/scripts/prepare-vm-host.sh retry base
       - name: Run VM and collect results
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
         with:
