@@ -50,6 +50,8 @@ extern int got_kill_signal;
 extern int called_from_signal_handler;
 extern int inc_recurse;
 extern int inplace;
+extern int stream_source;
+extern int got_xfer_error;
 extern int flist_eof;
 extern int file_old_total;
 extern int keep_dirlinks;
@@ -931,7 +933,7 @@ int finish_transfer(const char *fname, const char *fnametmp,
 	BOOL backup_basis = False;
 	const char *temp_copy_name = partialptr && *partialptr != '/' ? partialptr : NULL;
 
-	if (dest_chmod_modes)
+	if (dest_chmod_modes || stream_source)
 		attr_flags |= ATTRS_REQUIRE_SUCCESS;
 
 	if (inplace) {
@@ -963,6 +965,8 @@ int finish_transfer(const char *fname, const char *fnametmp,
 	operator_path_resolve = 0;
 	if (backup_basis && !end_backup_access())
 		return 0;
+	if (stream_source && (ret < 0 || got_xfer_error))
+		exit_cleanup(RERR_FILEIO);
 	if (ret < 0) {
 		rsyserr(FERROR_XFER, errno, "cannot prepare backup attributes for %s", full_fname(fname));
 		do_unlink_at(fnametmp);
@@ -972,6 +976,14 @@ int finish_transfer(const char *fname, const char *fnametmp,
 	/* move tmp file over real file */
 	if (DEBUG_GTE(RECV, 1))
 		rprintf(FINFO, "renaming %s to %s\n", fnametmp, fname);
+	if (stream_source) {
+		/* Leave the unplaced temporary file with the receiver's cleanup. */
+		if (do_rename_at(fnametmp, fname) == 0)
+			return 1;
+		rsyserr(FERROR, errno, "cannot rename temporary FIFO output %s to %s",
+			full_fname(fnametmp), fname);
+		exit_cleanup(RERR_FILEIO);
+	}
 	/* A copy fallback would publish before the requested mode was applied. */
 	ret = dest_chmod_modes ? do_rename_at(fnametmp, fname)
 	    : robust_rename(fnametmp, fname, temp_copy_name, file->mode, file);

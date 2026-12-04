@@ -25,6 +25,10 @@ options.  To get a complete list of supported options type:
 
 See the [manpage][0] for more detailed information.
 
+On supported Linux builds, `--stream-source --stream-size=SIZE` copies one
+local named pipe into a regular file. The writer must produce exactly `SIZE`
+bytes and close the pipe before rsync can publish the file.
+
 For local transfers to an existing directory, `--compare-dest-per-dir` and
 `--copy-dest-per-dir` can use files in that tree as bases for missing regular
 files. The [option reference](rsync.1.md#options) describes their limits.

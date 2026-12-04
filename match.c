@@ -129,6 +129,13 @@ static void matched(int f, struct sum_struct *s, struct map_struct *buf, OFF_T o
 {
 	int32 n = (int32)(offset - last_match); /* max value: block_size (int32) */
 	int32 j;
+	int32 token = i;
+#ifdef SUPPORT_STREAM_SOURCE
+	BOOL streaming = buf && buf->stream_timeout;
+
+	if (streaming && i == -1)
+		token = -2;
+#endif
 
 	if (DEBUG_GTE(DELTASUM, 2) && i >= 0) {
 		rprintf(FINFO,
@@ -137,7 +144,7 @@ static void matched(int f, struct sum_struct *s, struct map_struct *buf, OFF_T o
 			(long)s->sums[i].len, (long)n);
 	}
 
-	send_token(f, i, buf, last_match, n, i < 0 ? 0 : s->sums[i].len);
+	send_token(f, token, buf, last_match, n, i < 0 ? 0 : s->sums[i].len);
 	data_transfer += n;
 
 	if (i >= 0) {
@@ -154,6 +161,18 @@ static void matched(int f, struct sum_struct *s, struct map_struct *buf, OFF_T o
 		last_match = offset + s->sums[i].len;
 	else
 		last_match = offset;
+
+#ifdef SUPPORT_STREAM_SOURCE
+	if (streaming) {
+		/* hash_search may inspect the byte at the end of the last match. */
+		buf->stream_keep = last_match ? last_match - 1 : 0;
+		if (i == -1) {
+			check_stream_eof(buf);
+			send_token(f, -1, buf, offset, 0, 0);
+		} else if (last_match == buf->file_size)
+			return; /* Completion is reported only after checking FIFO EOF. */
+	}
+#endif
 
 	if (buf && INFO_GTE(PROGRESS, 1))
 		show_progress(last_match, buf->file_size);

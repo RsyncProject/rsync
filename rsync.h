@@ -429,6 +429,13 @@ enum delret {
 #undef O_DIRECTORY
 #endif
 
+#if defined __linux__ && !defined __ANDROID__ && !defined RSYNC_TEST_NO_AT_FDCWD \
+ && defined O_PATH && defined O_DIRECTORY && defined O_NOFOLLOW && O_CLOEXEC \
+ && defined HAVE_CLOCK_GETTIME && defined CLOCK_MONOTONIC && defined HAVE_FSTATFS \
+ && defined HAVE_SYS_VFS_H && defined HAVE_LINUX_MAGIC_H
+#define SUPPORT_STREAM_SOURCE
+#endif
+
 #ifdef HAVE_SYS_IOCTL_H
 #include <sys/ioctl.h>
 #endif
@@ -1044,6 +1051,10 @@ struct map_struct {
 	int32 def_window_size;	/* Default window size			*/
 	int fd;			/* File Descriptor			*/
 	int status;		/* first errno from read errors		*/
+#ifdef SUPPORT_STREAM_SOURCE
+	OFF_T stream_keep;	/* First byte the matcher may revisit	*/
+	int stream_timeout;	/* Non-zero only on the FIFO input map	*/
+#endif
 };
 
 #define sum2_at(s, i)	((s)->sum2_array + ((size_t)(i) * xfer_sum_len))
