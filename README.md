@@ -25,6 +25,10 @@ options.  To get a complete list of supported options type:
 
 See the [manpage][0] for more detailed information.
 
+On supported Linux builds, `--stream-source --stream-size=SIZE` copies one
+local named pipe into a regular file. The writer must produce exactly `SIZE`
+bytes and close the pipe before rsync can publish the file.
+
 FreeBSD builds with descriptor-based file flag support can preserve the
 `nodump` flag in local transfers with `--fileflags`.
 

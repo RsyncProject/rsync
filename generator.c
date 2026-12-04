@@ -92,6 +92,7 @@ extern int alt_dest_type;
 extern int per_dir_basis;
 extern int per_dir_basis_root_fd;
 extern int whole_file;
+extern int stream_source;
 extern int list_only;
 extern int read_batch;
 extern int write_batch;
@@ -2218,13 +2219,16 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		} else
 			added_perms = 0;
 		if (is_dir < 0) {
-			if (!preserve_mtimes || omit_dir_times)
+			int parent_ndx = cur_flist->parent_ndx;
+			BOOL parent_write_tweaked = delete_during != 2
+			    && parent_ndx >= 0 && parent_ndx < dir_flist->used
+			    && (dir_flist->files[parent_ndx]->flags & FLAG_DIR_WRITE_TWEAKED);
+
+			if (!need_retouch_dir_times && !parent_write_tweaked)
 				goto cleanup;
-			/* In inc_recurse mode we want to make sure any missing
-			 * directories get created while we're still processing
-			 * the parent dir (which allows us to touch the parent
-			 * dir's mtime right away).  We will handle the dir in
-			 * full later (right before we handle its contents). */
+			/* Create missing children before we restore the parent's
+			 * mtime or remove its temporary write permission. We will
+			 * handle the dir in full later, with its own contents. */
 			if (statret == 0
 			 && (stype == FT_DIR
 			  || delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_DIR) != 0))
@@ -2308,7 +2312,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 				rsyserr(FERROR_XFER, errno,
 					"failed to modify permissions on %s",
 					full_fname(fname));
-			}
+			} else if (!(file->mode & S_IWUSR))
+				file->flags |= FLAG_DIR_WRITE_TWEAKED;
 			need_retouch_dir_perms = 1;
 		}
 #endif
@@ -2551,6 +2556,11 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	fnamecmp_type = FNAMECMP_FNAME;
 
 	if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
+		if (stream_source) {
+			rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
+				full_fname(fname));
+			exit_cleanup(RERR_FILEIO);
+		}
 		/* Do not remove the old entry before the receiver can set the staged flags. */
 		if (preserve_fileflags) {
 			rprintf(FERROR_XFER, "--fileflags refuses to replace a non-regular file with %s\n",
@@ -2647,6 +2657,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			goto notify_others;
 		rsyserr(FERROR_XFER, stat_errno, "recv_generator: failed to stat %s",
 			full_fname(fname));
+		if (stream_source)
+			exit_cleanup(RERR_FILEIO);
 		goto cleanup;
 	}
 
@@ -2727,6 +2739,15 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 
 	/* open the file */
+#ifdef SUPPORT_STREAM_SOURCE
+	if (stream_source) {
+		fd = open_stream_basis(fnamecmp, &sx.st);
+		if (fd < 0) {
+			rsyserr(FERROR, errno, "cannot open regular FIFO transfer basis %s", full_fname(fnamecmp));
+			exit_cleanup(RERR_FILEIO);
+		}
+	} else
+#endif
 	if (fd < 0 && (fd = do_open_checklinks(fnamecmp)) < 0) {
 		rsyserr(FERROR, errno, "failed to open %s, continuing",
 			full_fname(fnamecmp));

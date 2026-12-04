@@ -51,6 +51,8 @@ extern char *files_from;
 extern char *skip_dir_marker;
 extern int one_file_system;
 extern int copy_devices;
+extern int stream_source;
+extern OFF_T stream_size;
 extern int copy_dirlinks;
 extern int preserve_uid;
 extern int preserve_gid;
@@ -1700,7 +1702,12 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 	if (sanitize_paths)
 		sanitize_path(thisname, thisname, "", 0, SP_DEFAULT);
 
-	if (stp && (S_ISDIR(stp->st_mode) || IS_MISSING_FILE(*stp))) {
+	if (stream_source && am_sender && stp && S_ISFIFO(stp->st_mode)) {
+		/* The sender pinned this FIFO before advertising its exact byte count. */
+		st = *stp;
+		st.st_mode = S_IFREG | (st.st_mode & ACCESSPERMS);
+		st.st_size = stream_size;
+	} else if (stp && (S_ISDIR(stp->st_mode) || IS_MISSING_FILE(*stp))) {
 		/* This is needed to handle a "symlink/." with a --relative
 		 * dir, or a request to delete a specific file. */
 		st = *stp;
@@ -3009,6 +3016,11 @@ struct file_list *send_file_list(int f, int argc, char *argv[])
 		if (fn != fbuf)
 			memmove(fbuf, fn, len + 1);
 
+#ifdef SUPPORT_STREAM_SOURCE
+		if (stream_source)
+			pin_stream_source(fbuf, &st);
+		else
+#endif
 		if (scan_link_stat(fbuf, &st, copy_dirlinks || name_type != NORMAL_NAME) != 0
 		 || (name_type != DOTDIR_NAME && is_excluded(fbuf, S_ISDIR(st.st_mode) != 0, SERVER_FILTERS))
 		 || (relative_paths && path_is_daemon_excluded(fbuf, 1))) {
@@ -3088,6 +3100,11 @@ struct file_list *send_file_list(int f, int argc, char *argv[])
 				send_if_directory(f, flist, file, fbuf, len, flags);
 		} else
 			send_file_name(f, flist, fbuf, &st, flags, NO_FILTERS);
+	}
+
+	if (stream_source && flist->used != 1) {
+		rprintf(FERROR, "--stream-source requires one readable FIFO source\n");
+		exit_cleanup(RERR_FILESELECT);
 	}
 
 	if (reenable_multiplex >= 0)

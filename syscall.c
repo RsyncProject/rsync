@@ -50,6 +50,9 @@
 #ifdef HAVE_SYS_ATTR_H
 #include <sys/attr.h>
 #endif
+#ifdef HAVE_SYS_RANDOM_H
+#include <sys/random.h>
+#endif
 
 #if defined HAVE_SYS_FALLOCATE && !defined HAVE_FALLOCATE
 #include <sys/syscall.h>
@@ -57,6 +60,10 @@
 
 #ifdef __linux__
 #include <sys/syscall.h>	/* SYS_fchmodat2 / SYS_fallocate raw-syscall wrappers */
+#endif
+#ifdef SUPPORT_STREAM_SOURCE
+#include <linux/magic.h>
+#include <sys/vfs.h>
 #endif
 
 #include "ifuncs.h"
@@ -3309,6 +3316,74 @@ int do_open_nofollow(const char *pathname, int flags)
 	return fd;
 }
 
+#ifdef SUPPORT_STREAM_SOURCE
+static BOOL same_stream_inode(const STRUCT_STAT *a, const STRUCT_STAT *b)
+{
+	return a->st_dev == b->st_dev && a->st_ino == b->st_ino
+	    && (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT);
+}
+
+/* Reopen the checked inode rather than resolving its name a second time. */
+int reopen_stream_file(int pin, STRUCT_STAT *st, int flags)
+{
+	char entry[32];
+	STRUCT_STAT opened;
+	struct statfs fs;
+	int dfd, fd = -1, saved_errno;
+
+	dfd = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dfd < 0)
+		return -1;
+	if (fstatfs(dfd, &fs) < 0)
+		goto done;
+	if (fs.f_type != PROC_SUPER_MAGIC) {
+		errno = ENOTSUP;
+		goto done;
+	}
+	snprintf(entry, sizeof entry, "%d", pin);
+	if (fstatat(dfd, entry, &opened, 0) < 0)
+		goto done;
+	if (!same_stream_inode(st, &opened)) {
+		errno = ESTALE;
+		goto done;
+	}
+	fd = openat(dfd, entry, O_RDONLY | O_CLOEXEC | flags);
+	if (fd >= 0) {
+		int err = do_fstat(fd, &opened) < 0 ? errno : !same_stream_inode(st, &opened) ? ESTALE : 0;
+		if (err) {
+			close(fd);
+			fd = -1;
+			errno = err;
+		} else
+			*st = opened;
+	}
+  done:
+	saved_errno = errno;
+	close(dfd);
+	errno = saved_errno;
+	return fd;
+}
+
+int open_stream_basis(const char *path, STRUCT_STAT *st)
+{
+	int pin = do_open_nofollow(path, O_PATH | O_CLOEXEC);
+	int fd = -1, saved_errno;
+
+	if (pin < 0)
+		return -1;
+	if (do_fstat(pin, st) == 0) {
+		if (S_ISREG(st->st_mode))
+			fd = reopen_stream_file(pin, st, 0);
+		else
+			errno = EINVAL;
+	}
+	saved_errno = errno;
+	close(pin);
+	errno = saved_errno;
+	return fd;
+}
+#endif
+
 /*
   open a file relative to a base directory. The basedir can be NULL,
   in which case the current working directory is used. The relpath
@@ -3906,12 +3981,18 @@ int secure_relative_dirfd_at_beneath(int anchor_fd, const char *relpath)
 }
 
 #if defined O_NOFOLLOW && defined AT_FDCWD
-/* Fill buf with len random bytes.  Prefers /dev/urandom for cryptographic
- * quality; falls back to rand() if /dev/urandom cannot be opened or read
+/* Fill buf with len random bytes.  Prefer getentropy() to avoid opening
+ * /dev/urandom per file.  Fall back to rand() if neither source is available
  * (e.g. inside a chroot or container without /dev populated). */
 static void rand_bytes(unsigned char *buf, size_t len)
 {
-	int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+	int fd;
+
+#ifdef HAVE_GETENTROPY
+	if (getentropy(buf, len) == 0)
+		return;
+#endif
+	fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		ssize_t n = read(fd, buf, len);
 		close(fd);
