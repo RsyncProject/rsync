@@ -77,6 +77,7 @@ extern int ignore_times;
 extern int size_only;
 extern int time_only;
 extern OFF_T max_size;
+extern OFF_T file_transfer_budget;
 extern OFF_T min_size;
 extern int io_error;
 extern int flist_eof;
@@ -1943,6 +1944,26 @@ static int gen_entry_copy_xattrs(const char *src, const char *fname, struct file
 }
 #endif
 
+static BOOL budget_refused, budget_redo;
+
+static BOOL admit_file(const char *fname, const struct file_struct *file, BOOL charge)
+{
+	OFF_T length;
+
+	if (file_transfer_budget < 0 || budget_redo)
+		return True;
+	length = F_LENGTH(file);
+	if (length < 0 || length > file_transfer_budget) {
+		rprintf(FERROR_XFER, "file transfer budget cannot admit %s; no further files will be scheduled\n",
+			full_fname(fname));
+		budget_refused = True;
+		return False;
+	}
+	if (charge)
+		file_transfer_budget -= length;
+	return True;
+}
+
 static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			   int itemizing, enum logcode code, int f_out, BOOL replacing_hlink)
 {
@@ -1977,6 +1998,14 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 #ifndef SUPPORT_HARD_LINKS
 	(void)replacing_hlink;
 #endif
+	/* A budgeted copy must not create a child before entering it. */
+	if (file_transfer_budget >= 0 && is_dir < 0)
+		return;
+	if (budget_refused && !budget_redo) {
+		if (is_dir)
+			file->flags |= FLAG_MISSING_DIR;
+		return;
+	}
 
 	if (DEBUG_GTE(GENR, 1))
 		rprintf(FINFO, "recv_generator(%s,%d)\n", fname, ndx);
@@ -2553,37 +2582,40 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		goto cleanup;
 	}
 
-	fnamecmp_type = FNAMECMP_FNAME;
+  fnamecmp_type = FNAMECMP_FNAME;
 
-	if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
-		if (stream_source) {
-			rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
-				full_fname(fname));
-			exit_cleanup(RERR_FILEIO);
-		}
-		/* Do not remove the old entry before the receiver can set the staged flags. */
-		if (preserve_fileflags) {
-			rprintf(FERROR_XFER, "--fileflags refuses to replace a non-regular file with %s\n",
-				full_fname(fname));
-			goto cleanup;
-		}
-		if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
-			goto cleanup;
-		statret = -1;
-		stat_errno = ENOENT;
-	} else if (per_dir_basis && statret != 0 && stat_errno == ENOENT) {
-		int j = try_per_dir_bases(file, fname, ndx, fnamecmpbuf, &sx, &fd, itemizing);
-		if (j == -2)
-			goto cleanup;
-		if (j >= 0) {
-			fnamecmp = fnamecmpbuf;
-			fnamecmp_type = j;
-			statret = 0;
-		}
-	}
+  if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
+      if (stream_source) {
+          rprintf(FERROR, "--stream-source will not replace a non-regular destination: %s\n",
+              full_fname(fname));
+          exit_cleanup(RERR_FILEIO);
+      }
+      /* Do not remove the old entry before the receiver can set the staged flags. */
+      if (preserve_fileflags) {
+          rprintf(FERROR_XFER, "--fileflags refuses to replace a non-regular file with %s\n",
+              full_fname(fname));
+          goto cleanup;
+      }
+      /* Refusal must leave the original destination entry in place. */
+      if (!admit_file(fname, file, False))
+          goto cleanup;
+      if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
+          goto cleanup;
+      statret = -1;
+      stat_errno = ENOENT;
+  } else if (per_dir_basis && statret != 0 && stat_errno == ENOENT) {
+      int j = try_per_dir_bases(file, fname, ndx, fnamecmpbuf, &sx, &fd, itemizing);
+      if (j == -2)
+          goto cleanup;
+      if (j >= 0) {
+          fnamecmp = fnamecmpbuf;
+          fnamecmp_type = j;
+          statret = 0;
+      }
+  }
 
-	/* An existing destination's timestamp takes precedence over alternate
-	 * bases. A missing destination must still use the normal basis check. */
+  /* An existing destination's timestamp takes precedence over alternate
+   * bases. A missing destination must still use the normal basis check. */
 	dest_checks_match = time_only && statret == 0 && stype == FT_REG
 	    && destination_quick_check_ok(fname, file, &sx.st, FNAMECMP_FNAME);
 	if (!per_dir_basis && !dest_checks_match && fresh_link != FRESH_LINK_NO_BASIS && basis_dir[0] != NULL
@@ -2792,6 +2824,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		rprintf(FINFO, "generating and sending sums for %d\n", ndx);
 
   notify_others:
+	if (!admit_file(fname, file, True))
+		goto cleanup;
 	if (remove_source_files && !delay_updates && !phase && !dry_run)
 		increment_active_files(ndx, itemizing, code);
 	if (inc_recurse && (!dry_run || write_batch < 0))
@@ -2975,6 +3009,12 @@ static void handle_skipped_hlink(struct file_struct *file, int itemizing,
 }
 #endif
 
+static BOOL defer_dir_touch_up(void)
+{
+	/* Keep parents writable until later admitted children can be created. */
+	return delete_during == 2 || file_transfer_budget >= 0;
+}
+
 static void touch_up_dirs(struct file_list *flist, int ndx)
 {
 	static int counter = 0;
@@ -3082,7 +3122,9 @@ void check_for_finished_files(int itemizing, enum logcode code, int check_redo)
 				strlcpy(fbuf, solo_file, sizeof fbuf);
 			else
 				f_name(file, fbuf);
+			budget_redo = True;
 			recv_generator(fbuf, file, ndx, itemizing, code, sock_f_out, False);
+			budget_redo = False;
 			cur_flist->to_redo--;
 
 			cur_flist = flist;
@@ -3116,10 +3158,8 @@ void check_for_finished_files(int itemizing, enum logcode code, int check_redo)
 			maybe_flush_socket(!flist_eof && file_total - old_total < MIN_FILECNT_LOOKAHEAD/2);
 		}
 
-		if (delete_during == 2 || !dir_tweaking) {
-			/* Skip directory touch-up. */
-		} else if (first_flist->parent_ndx >= 0
-			&& first_flist->parent_ndx < dir_flist->used)
+		if (!defer_dir_touch_up() && dir_tweaking && first_flist->parent_ndx >= 0
+		 && first_flist->parent_ndx < dir_flist->used)
 			touch_up_dirs(dir_flist, first_flist->parent_ndx);
 
 		flist_free(first_flist); /* updates first_flist */
@@ -3383,7 +3423,7 @@ void generate_files(int f_out, const char *local_name)
 	}
 
 	if ((need_retouch_dir_perms || need_retouch_dir_times)
-	 && dir_tweaking && (!inc_recurse || delete_during == 2))
+	 && dir_tweaking && (!inc_recurse || defer_dir_touch_up()))
 		touch_up_dirs(dir_flist, -1);
 
 	if (DEBUG_GTE(GENR, 1))
