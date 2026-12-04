@@ -24,27 +24,33 @@ def test(context: TestContext):
         (source / name / 'payload').write_bytes(data)
     source.chmod(0o555)
 
-    # Cover both ways to disable directory mtime preservation.
+    cases = [
+        (('-r',), 0o555),
+        (('-rtO',), 0o555),
+        (('-r', '--chmod=-w'), 0o755),
+    ]
     destinations = []
     failures = []
     try:
         if os.access(source, os.W_OK):
             test_skipped('directory writes are not restricted', capability='dac_restriction')
-        for option in ('-r', '-rtO'):
-            dest = base / ('dest' + option)
+        for index, (options, source_mode) in enumerate(cases):
+            source.chmod(source_mode)
+            label = ' '.join(options)
+            dest = base / f'dest-{index}'
             copied = dest / source.name
             destinations.append(copied)
-            result = run_rsync(option, str(source), f'{dest}/',
+            result = run_rsync(*options, str(source), f'{dest}/',
                                check=False, capture_output=True)
             if result.returncode != 0:
-                failures.append(f'{option}: rsync exited with {result.returncode}: {result.stderr}')
+                failures.append(f'{label}: rsync exited with {result.returncode}: {result.stderr}')
                 continue
             if stat.S_IMODE(copied.stat().st_mode) != 0o555:
-                failures.append(f'{option}: the copied parent directory mode was not restored to 0555')
+                failures.append(f'{label}: the copied parent directory mode was not restored to 0555')
             for name, data in contents.items():
                 payload = copied / name / 'payload'
                 if not payload.is_file() or payload.read_bytes() != data:
-                    failures.append(f'{option}: missing or incorrect payload for {name}')
+                    failures.append(f'{label}: missing or incorrect payload for {name}')
         if failures:
             test_fail('\n'.join(failures))
     finally:

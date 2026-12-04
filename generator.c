@@ -1803,7 +1803,7 @@ static int no_atfd_mknod_primitive(mode_t mode)
 static int gen_entry_mknod(const char *path, struct file_struct *file, mode_t mode, dev_t rdev)
 {
 	int dfd;
-	/* do_mknod_atfd can't create a socket (no portable bindat); fall back. */
+	/* Let the path wrapper select the socket backend for this parent. */
 	if (!S_ISSOCK(mode) && (dfd = held_dfd_for(path, file)) >= 0) {
 		const char *slash = strrchr(path, '/');
 		int ret = do_mknod_atfd(dfd, slash ? slash + 1 : path, mode, rdev);
@@ -2873,13 +2873,8 @@ int atomic_create(struct file_struct *file, char *fname, const char *slnk, const
 	} else {
 		if (gen_entry_mknod(create_name, file, file->mode, rdev) < 0) {
 			int e = errno;
-			/* A nested socket can't be created race-safely where there is no
-			 * bindat() (the BSDs, macOS, Solaris): syscall.c returns EOPNOTSUPP
-			 * rather than re-resolving an unsafe parent.  A socket inode is only
-			 * a placeholder -- a live socket isn't usefully transferred -- so
-			 * skip it with a warning instead of failing the whole transfer
-			 * (got_xfer_error -> exit 23).  Top-level sockets still create via
-			 * the path-based bind() fallback. */
+			/* A socket inode is only a placeholder. If the platform cannot
+			 * create one safely, warn without failing other files. */
 			if (S_ISSOCK(file->mode) && (e == EOPNOTSUPP || e == ENOSYS)) {
 				rprintf(FWARNING, "skipping socket (creation unsupported here): %s\n",
 					full_fname(create_name));
