@@ -198,16 +198,28 @@ static char *wf_writeBuf;
 static size_t wf_writeBufSize;
 static size_t wf_writeBufCnt;
 
+#ifdef RSYNC_TEST_FILEIO_WRITE
+extern ssize_t test_fileio_write(int fd, const void *buf, size_t count);
+#define FILEIO_BUFFER_WRITE test_fileio_write
+#else
+#define FILEIO_BUFFER_WRITE write
+#endif
+
 int flush_write_file(int f)
 {
 	int ret = 0;
 	char *bp = wf_writeBuf;
 
 	while (wf_writeBufCnt > 0) {
-		if ((ret = write(f, bp, wf_writeBufCnt)) < 0) {
-			if (errno == EINTR)
+		if ((ret = FILEIO_BUFFER_WRITE(f, bp, wf_writeBufCnt)) <= 0) {
+			int e = ret < 0 ? errno : EIO;
+			if (ret < 0 && e == EINTR)
 				continue;
-			return ret;
+			/* A later flush starts at the buffer's beginning. */
+			if (bp != wf_writeBuf)
+				memmove(wf_writeBuf, bp, wf_writeBufCnt);
+			errno = e;
+			return -1;
 		}
 		wf_writeBufCnt -= ret;
 		bp += ret;
