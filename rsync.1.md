@@ -580,6 +580,9 @@ has its own detailed description later in this manpage.
 --devices                preserve device files (super-user only)
 --copy-devices           copy device contents as a regular file
 --write-devices          write to devices as files (implies --inplace)
+--stream-source          copy a local FIFO as a regular file on Linux
+--stream-size=SIZE       exact byte count expected from the FIFO
+--stream-timeout=SECONDS maximum wait for FIFO data or EOF
 --specials               preserve special files
 --drop-D                 receiver refuses to create devices/specials
 -D                       same as --devices --specials
@@ -1932,6 +1935,53 @@ sign) if you want the local shell to expand it.
 
     This option is refused by default by an rsync daemon.
 
+0.  `--stream-source`
+
+    Read one explicit local named pipe (FIFO) into a regular file. This option
+    requires a supported Linux build with access to `/proc/self/fd` and uses
+    protocol 31 or newer between the local processes. Remote transfers and
+    symbolic links to the FIFO are not supported.
+
+    The sender reads the FIFO once using a bounded memory window. It does not
+    spool input to disk. [`--no-whole-file`](#opt) enables delta matching
+    against a readable regular destination file. A matching size and timestamp
+    never skip the transfer. Use one producer and no other readers for the
+    FIFO. Producers must close the writing end to signal EOF.
+
+    The destination file must be absent or regular. If its argument names a
+    directory, the directory must already exist. Rsync receives into a
+    temporary file in the destination directory and renames it into place
+    only after exact input length, EOF, transfer checksum verification and
+    successful application of requested file attributes.
+    Extra data, premature EOF and FIFO timeouts leave any existing destination
+    file in place. A verification failure is not retried. Rsync does not check
+    the producer's exit status.
+
+    In-place and append updates, partial retention, delayed updates, an
+    alternate temporary directory, backups, deletions and batch transfers
+    are not supported. This mode refuses disabling the transfer checksum with
+    [`--checksum-choice=none`](#opt). It also refuses active filters, options that skip
+    transfers, dry runs, listing, alternate basis paths, relative layouts,
+    source lists, remote options, identity changes, ACLs and extended
+    attributes. Set-user-ID, set-group-ID and sticky bits are not copied.
+
+0.  `--stream-size=SIZE`
+
+    Require exactly `SIZE` bytes from the FIFO when using
+    [`--stream-source`](#opt). This option is mandatory in that mode. It
+    accepts the units described in [`--max-size`](#opt). A size of 0 still
+    requires a writer to open the FIFO and close it without writing data.
+    Rsync attempts to read one byte past this length to detect excess input.
+
+0.  `--stream-timeout=SECONDS`
+
+    Bound each wait for data or EOF from the FIFO when using
+    [`--stream-source`](#opt). This includes waiting for the first writer
+    and waiting for EOF after the declared byte count. The value must be an
+    integer from 1 to 2147483. The default is 30 seconds. This option does not bound
+    the total duration of the local copy and cannot be combined with
+    [`--timeout`](#opt), [`--stop-after`](#opt) or [`--stop-at`](#opt).
+
 0.  `--times`, `-t`
 
     This tells rsync to set the modification times of the destination files
@@ -2470,7 +2520,7 @@ sign) if you want the local shell to expand it.
     Use ordinary temporary-file transfers. This option does not combine
     with deletion, backups, in-place writes, partial retention, alternate
     temporary directories or basis directories, fuzzy matching, copying
-    devices, preserving hard links, batch mode or remote options.
+    devices, preserving hard links, FIFO streaming, batch mode or remote options.
 
 0.  `--min-size=SIZE`
 
@@ -2815,10 +2865,10 @@ sign) if you want the local shell to expand it.
     the file.  In both cases, if the
     [`-r`](#opt) option was enabled, that directory's entire hierarchy would also be
     transferred (keep in mind that [`-r`](#opt) needs to be specified
-    explicitly with `--files-from`, since it is not implied by [`-a`](#opt).
-    Also note that the effect of the (enabled by default) [`-r`](#opt) option
-    is to duplicate only the path info that is read from the file -- it does
-    not force the duplication of the source-spec path (/usr in this case).
+    explicitly with `--files-from` because [`-a`](#opt) does not imply it).
+    The [`--relative`](#opt) (`-R`) option, implied by `--files-from`, preserves
+    the path from each list entry in the destination. It does not prepend the
+    source directory path (`/usr` in this example).
 
     In addition, the `--files-from` file can be read from the remote host
     instead of the local host if you specify a "host:" in front of the file

@@ -57,6 +57,7 @@ extern int preallocate_files;
 extern int keep_partial;
 extern int checksum_seed;
 extern int whole_file;
+extern int stream_source;
 extern int inplace;
 extern int inplace_partial;
 extern int allowed_lull;
@@ -514,8 +515,9 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 #endif
 	if (inplace_sizing) {
 #ifdef HAVE_FTRUNCATE
-		/* The most compatible way to create a sparse file is to start with no length. */
-		if (sparse_files > 0 && whole_file && fd >= 0 && do_ftruncate(fd, 0) == 0)
+		/* Start a sparse replacement at zero but retain an active append's prefix. */
+		if (sparse_files > 0 && whole_file && append_mode <= 0
+		 && fd >= 0 && do_ftruncate(fd, 0) == 0)
 			preallocated_len = 0;
 		else
 #endif
@@ -664,6 +666,11 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 		if (fd != -1 && map && write_file(fd, 0, offset, map, len) != (int)len)
 			goto report_write_error;
 		offset += len;
+	}
+
+	if (stream_source && fd != -1 && offset != total_size) {
+		rprintf(FERROR, "FIFO output length differs from the declared stream size\n");
+		exit_cleanup(RERR_FILEIO);
 	}
 
 	if (fd != -1 && offset > 0) {
@@ -874,6 +881,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 	while (1) {
 		const char *basedir = NULL;
 		int per_dir_basis_ndx = -1;
+		BOOL basis_has_stat = False;
 
 		cleanup_disable();
 
@@ -1113,6 +1121,17 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		 * planted one avoids both an escape and a basis-content info-leak.
 		 * Otherwise use secure_basis_open, which also tolerates an operator-
 		 * trusted absolute fnamecmp (e.g. an absolute --partial-dir basis). */
+#ifdef SUPPORT_STREAM_SOURCE
+		if (stream_source) {
+			fd1 = open_stream_basis(fnamecmp, &st);
+			if (fd1 >= 0)
+				basis_has_stat = True;
+			else if (errno != ENOENT) {
+				rsyserr(FERROR, errno, "cannot open regular FIFO transfer destination %s", full_fname(fnamecmp));
+				exit_cleanup(RERR_FILEIO);
+			}
+		} else
+#endif
 		if (per_dir_basis_ndx >= 0) {
 			fd1 = open_per_dir_basis(per_dir_basis_root_fd, basis_dir[per_dir_basis_ndx],
 						 fname, fnamecmpbuf, &st);
@@ -1127,6 +1146,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				continue;
 			}
 			fnamecmp = fnamecmpbuf;
+			basis_has_stat = True;
 		} else {
 			int bdfd;
 			BOOL backup_basis = fnamecmp_type == FNAMECMP_BACKUP && inplace && make_backups > 0;
@@ -1218,7 +1238,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		if (fd1 == -1) {
 			st.st_mode = 0;
 			st.st_size = 0;
-		} else if (per_dir_basis_ndx < 0 && do_fstat(fd1,&st) != 0) {
+		} else if (!basis_has_stat && do_fstat(fd1, &st) != 0) {
 			rsyserr(FERROR_XFER, errno, "fstat %s failed",
 				full_fname(fnamecmp));
 			discard_receive_data(f_in, file);
@@ -1267,6 +1287,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 #endif
 			file->mode = dest_mode(file->mode, st.st_mode, dflt_perms, exists);
 		}
+		if (stream_source)
+			file->mode &= ~(S_ISUID | S_ISGID | S_ISVTX);
 
 		/* We now check to see if we are writing the file "inplace" */
 		if (inplace || one_inplace)  {
@@ -1312,6 +1334,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		}
 
 		if (fd2 == -1) {
+			if (stream_source)
+				exit_cleanup(RERR_FILEIO);
 			discard_receive_data(f_in, file);
 			if (fd1 != -1)
 				close(fd1);
@@ -1341,6 +1365,11 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 
 		/* recv file data */
 		recv_ok = receive_data(f_in, fnamecmp, fd1, st.st_size, fname, fd2, file, inplace || one_inplace);
+		if (stream_source && recv_ok <= 0) {
+			rprintf(FERROR, "FIFO transfer of %s failed verification and cannot be retried\n",
+				full_fname(fname));
+			exit_cleanup(RERR_FILEIO);
+		}
 
 		if (write_to_device) {
 			file->mode = write_devices_saved_mode;
@@ -1353,11 +1382,24 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 
 		if (fd1 != -1)
 			close(fd1);
+		if (stream_source) {
+			STRUCT_STAT output;
+			if (do_fstat(fd2, &output) < 0) {
+				rsyserr(FERROR, errno, "cannot inspect temporary FIFO output %s", full_fname(fnametmp));
+				exit_cleanup(RERR_FILEIO);
+			}
+			if (output.st_size != F_LENGTH(file)) {
+				rprintf(FERROR, "Temporary FIFO output differs from the declared stream size\n");
+				exit_cleanup(RERR_FILEIO);
+			}
+		}
 		if (close(fd2) < 0) {
 			rsyserr(FERROR, errno, "close failed on %s",
 				full_fname(fnametmp));
 			exit_cleanup(RERR_FILEIO);
 		}
+		if (stream_source)
+			cleanup_set(fnametmp, NULL, file, -1, -1);
 
 		if ((recv_ok && (!delay_updates || !partialptr)) || inplace) {
 			if (partialptr == fname)

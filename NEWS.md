@@ -2,6 +2,8 @@
 
 ## Enhancements
 
+- Add local FIFO transfers on supported Linux builds with `--stream-source`.
+  Require an exact byte count and EOF before replacing a regular destination.
 - Accept `TCP_CONGESTION=NAME` in socket options on supported Linux builds.
   Distinguish unknown names, unavailable options and malformed values.
 - Add `--placement-log` for local receivers to record verified regular files
@@ -75,6 +77,7 @@
   write, copy xattrs or close.
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
+- Align names in daemon module listings where the padding fits the line limit.
 
 ## 3.5 maintenance line
 
@@ -83,6 +86,8 @@ in the [stable/3.5 NEWS](https://github.com/RsyncProject/rsync/blob/stable/3.5/N
 
 ### Pending 3.5.3 backports
 
+- Preserve the existing destination prefix during sparse resumes with
+  `--append` or `--append-verify`.
 - Reduce repeated basis-directory traversal in non-daemon `--link-dest`
   transfers (#1180).
 - Fix locale-dependent option and daemon keyword matching and parse fractional

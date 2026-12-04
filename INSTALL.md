@@ -178,6 +178,26 @@ Or run `support/install_deps_ubuntu.sh`
   > sudo dnf -y install libidn2-devel
   > ```
 
+- For openSUSE Tumbleweed:
+
+  > ```bash
+  > sudo zypper install -y gcc gcc-c++ make gawk autoconf automake
+  > sudo zypper install -y acl libacl-devel
+  > sudo zypper install -y attr libattr-devel
+  > sudo zypper install -y xxhash-devel
+  > sudo zypper install -y libzstd-devel
+  > sudo zypper install -y liblz4-devel
+  > sudo zypper install -y libopenssl-devel
+  > sudo zypper install -y libidn2-devel
+  > ```
+
+  For manpages built from a Git checkout, install the Markdown renderer with
+  `sudo zypper install -y python3-cmarkgfm`.
+
+- For SUSE Linux Enterprise Server, check the Development Tools module for your
+  release. Check [SUSE Package Hub](https://packagehub.suse.com/) for optional
+  libraries and Markdown renderers not supplied by the enabled modules.
+
 - For FreeBSD (this assumes that the python3 version is 3.7):
 
   > ```bash

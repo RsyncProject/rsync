@@ -21,6 +21,9 @@
 
 #include "rsync.h"
 #include "inums.h"
+#ifdef SUPPORT_STREAM_SOURCE
+#include <poll.h>
+#endif
 
 #ifndef ENODATA
 #define ENODATA EAGAIN
@@ -136,6 +139,9 @@ static int write_sparse(int f, int use_seek, OFF_T offset, const char *buf, int 
 	for (l1 = 0; l1 < len && buf[l1] == 0; l1++) {}
 	for (l2 = 0; l2 < len-l1 && buf[len-(l2+1)] == 0; l2++) {}
 
+	/* The first sparse write can start after an existing append prefix. */
+	if (l1 && !sparse_seek)
+		sparse_past_write = offset;
 	sparse_seek += l1;
 
 	if (l1 == len)
@@ -334,6 +340,107 @@ struct map_struct *map_file(int fd, OFF_T len, int32 read_size, int32 blk_size)
 }
 
 
+#ifdef SUPPORT_STREAM_SOURCE
+static int64 stream_millis(void)
+{
+	struct timespec now;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+		rsyserr(FERROR, errno, "cannot read monotonic clock for FIFO input");
+		exit_cleanup(RERR_FILEIO);
+	}
+	return (int64)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int32 read_stream(struct map_struct *map, char *buf, int32 len)
+{
+	int64 deadline = stream_millis() + map->stream_timeout * 1000;
+	struct pollfd pfd = { map->fd, POLLIN, 0 };
+
+	/* Linux suppresses POLLHUP on this nonblocking FIFO reader until a
+	 * writer has opened it. Do not interpret a bare read of zero as EOF. */
+	for (;;) {
+		int64 remaining = deadline - stream_millis();
+		int ready;
+		ssize_t n;
+
+		if (remaining <= 0 || (ready = poll(&pfd, 1, (int)remaining)) == 0) {
+			rprintf(FERROR, "FIFO input timed out after %d seconds waiting for data or EOF\n",
+				map->stream_timeout);
+			exit_cleanup(RERR_TIMEOUT);
+		}
+		if (ready < 0) {
+			if (errno == EINTR)
+				continue;
+			rsyserr(FERROR, errno, "cannot poll FIFO input");
+			exit_cleanup(RERR_FILEIO);
+		}
+		if (pfd.revents & (POLLERR | POLLNVAL) || !(pfd.revents & (POLLIN | POLLHUP))) {
+			rprintf(FERROR, "unexpected FIFO poll events %#x\n", (unsigned int)pfd.revents);
+			exit_cleanup(RERR_FILEIO);
+		}
+		n = read(map->fd, buf, len);
+		if (n >= 0)
+			return (int32)n;
+		if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+			rsyserr(FERROR, errno, "cannot read FIFO input");
+			exit_cleanup(RERR_FILEIO);
+		}
+	}
+}
+
+void check_stream_eof(struct map_struct *map)
+{
+	char extra;
+
+	if (map->p_fd_offset != map->file_size) {
+		rprintf(FERROR, "FIFO transfer did not read the declared stream size\n");
+		exit_cleanup(RERR_FILEIO);
+	}
+	if (read_stream(map, &extra, 1) != 0) {
+		rprintf(FERROR, "FIFO input exceeds --stream-size (%s bytes)\n", big_num(map->file_size));
+		exit_cleanup(RERR_FILEIO);
+	}
+}
+
+static char *map_stream_ptr(struct map_struct *map, OFF_T offset, int32 len)
+{
+	/* The matcher may look ahead beyond unsent literals. Keep those bytes
+	 * until it has sent and checksummed them rather than seeking backwards. */
+	const int32 max_window = 4 * MAX_BLOCK_SIZE + 3 * CHUNK_SIZE + ALIGN_BOUNDARY;
+	OFF_T start = map->stream_keep - ALIGNED_OVERSHOOT(map->stream_keep);
+	int32 window, kept;
+
+	if (start < map->p_offset || start > map->p_fd_offset || offset < start
+	 || len > map->file_size - offset || offset - start > max_window - len) {
+		rprintf(FERROR, "FIFO read exceeds the forward input window\n");
+		exit_cleanup(RERR_FILEIO);
+	}
+	window = MAX(map->def_window_size, ALIGNED_LENGTH((int32)(offset - start) + len));
+	window = (int32)MIN((OFF_T)window, map->file_size - start);
+	if (window > map->p_size) {
+		map->p = realloc_array(map->p, char, window);
+		map->p_size = window;
+	}
+	kept = (int32)(map->p_fd_offset - start);
+	if (kept)
+		memmove(map->p, map->p + (start - map->p_offset), kept);
+	while (kept < window) {
+		int32 n = read_stream(map, map->p + kept, window - kept);
+		if (!n) {
+			rprintf(FERROR, "FIFO input ended before --stream-size at %s of %s bytes\n",
+				big_num(map->p_fd_offset), big_num(map->file_size));
+			exit_cleanup(RERR_FILEIO);
+		}
+		map->p_fd_offset += n;
+		kept += n;
+	}
+	map->p_offset = start;
+	map->p_len = window;
+	return map->p + (offset - start);
+}
+#endif
+
 /* slide the read window in the file */
 char *map_ptr(struct map_struct *map, OFF_T offset, int32 len)
 {
@@ -351,6 +458,11 @@ char *map_ptr(struct map_struct *map, OFF_T offset, int32 len)
 	/* in most cases the region will already be available */
 	if (offset >= map->p_offset && offset+len <= map->p_offset+map->p_len)
 		return map->p + (offset - map->p_offset);
+
+#ifdef SUPPORT_STREAM_SOURCE
+	if (map->stream_timeout)
+		return map_stream_ptr(map, offset, len);
+#endif
 
 	/* nope, we are going to have to do a read. Work out our desired window */
 	align_fudge = (int32)ALIGNED_OVERSHOOT(offset);

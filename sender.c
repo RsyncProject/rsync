@@ -42,6 +42,9 @@ extern int insecure_links;
 extern int io_error;
 extern int flist_eof;
 extern int whole_file;
+extern int stream_source;
+extern int stream_timeout;
+extern OFF_T stream_size;
 extern int allowed_lull;
 extern int copy_devices;
 extern OFF_T file_transfer_budget;
@@ -496,6 +499,46 @@ static void write_ndx_and_attrs(int f_out, int ndx, int iflags,
 #endif
 }
 
+#ifdef SUPPORT_STREAM_SOURCE
+static int stream_source_pin = -1;
+static STRUCT_STAT stream_source_stat;
+
+void pin_stream_source(const char *fname, STRUCT_STAT *st)
+{
+	assert(stream_source_pin < 0);
+	stream_source_pin = do_open_nofollow(fname, O_PATH | O_CLOEXEC);
+	if (stream_source_pin < 0 || do_fstat(stream_source_pin, st) < 0) {
+		rsyserr(FERROR, errno, "cannot inspect FIFO source %s", full_fname(fname));
+		exit_cleanup(RERR_FILEIO);
+	}
+	if (!S_ISFIFO(st->st_mode)) {
+		rprintf(FERROR, "--stream-source requires a FIFO: %s\n", full_fname(fname));
+		exit_cleanup(RERR_FILEIO);
+	}
+	stream_source_stat = *st;
+}
+
+static int open_stream_source(const char *fname, STRUCT_STAT *st)
+{
+	int fd;
+
+	if (stream_source_pin < 0) {
+		rprintf(FERROR, "Cannot read a FIFO source more than once\n");
+		exit_cleanup(RERR_FILEIO);
+	}
+	*st = stream_source_stat;
+	fd = reopen_stream_file(stream_source_pin, st, O_NONBLOCK);
+	if (fd < 0) {
+		rsyserr(FERROR, errno, "cannot open pinned FIFO source %s", full_fname(fname));
+		exit_cleanup(RERR_FILEIO);
+	}
+	close(stream_source_pin);
+	stream_source_pin = -1;
+	st->st_size = stream_size;
+	return fd;
+}
+#endif
+
 void send_files(int f_in, int f_out)
 {
 	int fd = -1;
@@ -523,6 +566,8 @@ void send_files(int f_in, int f_out)
 	progress_init();
 
 	while (1) {
+		BOOL opened_stream = False;
+
 		if (inc_recurse) {
 			send_extra_file_list(f_out, MIN_FILECNT_LOOKAHEAD);
 			extra_flist_sending_enabled = !flist_eof;
@@ -659,6 +704,12 @@ void send_files(int f_in, int f_out)
 			exit_cleanup(RERR_PROTOCOL);
 		}
 
+#ifdef SUPPORT_STREAM_SOURCE
+		if (stream_source) {
+			fd = open_stream_source(fname, &st);
+			opened_stream = True;
+		} else
+#endif
 		if (symlink_optout_allowed()) {
 			/* Module opted out of symlink confinement ("insecure links =
 			 * yes", admin-only) -- or a non-daemon --insecure-links: legacy
@@ -721,7 +772,7 @@ void send_files(int f_in, int f_out)
 		}
 		/* A file may have become a directory after the file-list scan.
 		 * The direct sender-root open shares this post-open type check. */
-		if (fd >= 0 && do_fstat(fd, &st) != 0) {
+		if (!opened_stream && fd >= 0 && do_fstat(fd, &st) != 0) {
 			io_error |= IOERR_GENERAL;
 			rsyserr(FERROR_XFER, errno, "fstat failed");
 			free_sums(s);
@@ -781,9 +832,13 @@ void send_files(int f_in, int f_out)
 			continue;
 		}
 
-		if (st.st_size) {
+		if (st.st_size || opened_stream) {
 			int32 read_size = MAX(s->blength * 3, MAX_MAP_SIZE);
 			mbuf = map_file(fd, st.st_size, read_size, s->blength);
+#ifdef SUPPORT_STREAM_SOURCE
+			if (opened_stream)
+				mbuf->stream_timeout = stream_timeout;
+#endif
 		} else
 			mbuf = NULL;
 

@@ -59,6 +59,11 @@ def test(context: TestContext):
                            capture_output=True, check=False)
         if result.returncode != 1 or '--file-transfer-budget' not in result.stderr:
             test_fail(f'{refused}: did not refuse an incompatible mode: {result.stderr}')
+    result = run_rsync('--file-transfer-budget=4', '--stream-source', '--stream-size=4',
+                       '--stream-timeout=1', str(source / 'b-exact'), str(dest / 'b-exact'),
+                       capture_output=True, check=False)
+    if result.returncode != 1 or '--stream-source cannot be combined with --file-transfer-budget' not in result.stderr:
+        test_fail(f'FIFO mode did not refuse a file budget: {result.stderr}')
     for protected in ((), ('-s',)):
         result = subprocess.run(
             rsync_argv('--file-transfer-budget=4', '--server', *protected, '.', str(dest)),
