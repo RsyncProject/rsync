@@ -32,8 +32,20 @@
 #undef O_RESOLVE_BENEATH
 #endif
 
-#if !defined MKNOD_CREATES_SOCKETS && defined HAVE_SYS_UN_H
-#include <sys/un.h>	/* for the socket+bind() fallback in do_mknod() */
+#ifdef HAVE_SYS_UN_H
+#include <sys/un.h>
+#endif
+/* A checked parent is not sufficient on kernels whose bind() follows the
+ * final symlink. Enable this fallback only for known no-follow backends.
+ * illumos uses exclusive creation; that does not establish Oracle Solaris
+ * behaviour even though both identify themselves as SunOS. */
+#if defined AT_FDCWD && defined O_NOFOLLOW && defined O_DIRECTORY && defined HAVE_SYS_UN_H \
+ && (defined __linux__ || defined __FreeBSD__ || defined __OpenBSD__ \
+  || defined __DragonFly__ || defined RSYNC_TARGET_ILLUMOS)
+#define HAVE_NOFOLLOW_SOCKET_BIND 1
+#if defined __FreeBSD__ && defined HAVE_BINDAT
+#define USE_SOCKET_BINDAT 1
+#endif
 #endif
 #ifdef HAVE_SYS_ATTR_H
 #include <sys/attr.h>
@@ -1858,16 +1870,12 @@ int do_mknod(const char *pathname, mode_t mode, dev_t dev)
   O_NOFOLLOW so a pre-planted symlink at the basename can't redirect
   the file creation -- top-level paths included (the previous code fell
   through to the bare-path do_mknod() there, whose plain open() followed
-  such a symlink). On Linux, sockets are recreated with mknodat() like any
-  other special file; on systems where mknod() can't create sockets the
-  at-variant fails instead of re-resolving an unsafe parent.
+  such a symlink). The fd-relative creator also handles sockets where the
+  platform needs bind() instead of mknodat().
 */
 int do_mknod_at(const char *pathname, mode_t mode, dev_t dev)
 {
-	/* HAVE_MKNODAT: older Darwin declares AT_FDCWD but not mknodat(), so
-	 * the at-variant won't build there; fall back to do_mknod() (#896). */
-#if defined(AT_FDCWD) && defined(HAVE_MKNODAT)
-	extern int am_daemon, am_chrooted;
+#if defined AT_FDCWD && (defined HAVE_MKNODAT || defined HAVE_NOFOLLOW_SOCKET_BIND)
 	char dirpath[MAXPATHLEN];
 	const char *bname;
 	const char *slash;
@@ -1877,119 +1885,50 @@ int do_mknod_at(const char *pathname, mode_t mode, dev_t dev)
 
 	if (dry_run) return 0;
 	RETURN_ERROR_IF_RO_OR_LO;
+	RETURN_ERROR_IF_NULL(pathname);
+
+#ifndef HAVE_MKNODAT
+	/* Older Darwin lacks mknodat() (#896). Socket binds do not need it. */
+	if (!S_ISSOCK(mode))
+		return do_mknod(pathname, mode, dev);
+#endif
 
 #if defined O_NOFOLLOW && defined O_DIRECTORY
 	if (operator_path_resolve) {
 		if (symlink_optout_allowed())
 			return do_mknod(pathname, mode, dev);
 		dfd = owner_walk_parent(pathname, &bname);
-		if (dfd < 0)
-			return -1;
-		if (am_root < 0) {
-			/* Fake-super represents a special file with an inert regular
-			 * placeholder.  Keep that representation when the destination
-			 * is an operator path, but create it relative to the verified
-			 * parent so the confinement guarantee is unchanged. */
-			int fd = openat(dfd, bname,
-				O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
-				S_IWUSR | S_IRUSR);
-			ret = fd < 0 ? -1 : close(fd);
-		} else {
-			ret = mknodat(dfd, bname, mode, dev);
-		}
-		if (ret < 0 && am_root >= 0) {
-			/* mknodat() can't make a FIFO/socket on the BSDs/macOS/
-			 * Solaris (EINVAL); retry race-safely on the held dirfd,
-			 * mirroring the secure-relpath path below.  Without this a
-			 * FIFO backup to an operator --backup-dir fails there. */
-#ifdef HAVE_MKFIFOAT
-			if (S_ISFIFO(mode))
-				ret = mkfifoat(dfd, bname, mode);
-			else
-#endif
-			if (S_ISSOCK(mode))
-				errno = EOPNOTSUPP; /* no dirfd-relative socket bind */
-		}
-		e = errno;
-		close(dfd);
-		errno = e;
-		return ret;
-	}
-#endif
-
-	if (!secure_relpath_active())
-		return do_mknod(pathname, mode, dev);
-
-	if (!pathname || !*pathname || *pathname == '/')
-		return do_mknod(pathname, mode, dev);
-
-	/* A path with a slash needs secure_relative_open to confine its
-	 * parent resolution; a top-level path lives in CWD (AT_FDCWD) with
-	 * no parent to subvert. The final component is protected below
-	 * regardless. */
-	slash = strrchr(pathname, '/');
-	if (slash) {
-		dlen = slash - pathname;
-		if (dlen >= sizeof dirpath) {
-			errno = ENAMETOOLONG;
-			return -1;
-		}
-		memcpy(dirpath, pathname, dlen);
-		dirpath[dlen] = '\0';
-		bname = slash + 1;
-		dfd = secure_relative_dirfd(NULL, dirpath);
-		if (dfd < 0)
-			return -1;
 		owns = True;
-	} else {
-		bname = pathname;
-	}
-
-	if (am_root < 0) {
-		/* For --fake-super, do_mknod creates a regular empty
-		 * file as a placeholder for the special-file metadata
-		 * (which is stored in xattrs elsewhere). Do that against
-		 * the (secure or AT_FDCWD) dirfd, with O_NOFOLLOW so a
-		 * pre-planted symlink at the basename can't redirect the
-		 * file creation. */
-		int fd = openat(dfd, bname,
-				O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
-				S_IWUSR | S_IRUSR);
-		if (fd < 0) {
-			e = errno;
-			if (owns) close(dfd);
-			errno = e;
-			return -1;
-		}
-		ret = (close(fd) < 0) ? -1 : 0;
-		e = errno;
-		if (owns) close(dfd);
-		errno = e;
-		return ret;
-	}
-
-	/* Try mknodat first (handles every type on Linux); on failure retry
-	 * race-safely with the type-specific primitive.  Decided per call --
-	 * the capability is filesystem-dependent (see do_mknod()). */
-	ret = mknodat(dfd, bname, mode, dev);
-	if (ret < 0) {
-#ifdef HAVE_MKFIFOAT
-		if (S_ISFIFO(mode))
-			ret = mkfifoat(dfd, bname, mode);
-		else
+	} else
 #endif
-		if (S_ISSOCK(mode)) {
-			/* There is no dirfd-relative socket bind without
-			 * /proc/self/fd: a top-level path can bind via
-			 * do_mknod(), but a nested one fails safe rather than
-			 * re-resolve a potentially unsafe parent. */
-			if (dfd == AT_FDCWD)
-				ret = do_mknod(pathname, mode, dev);
-			else
-				errno = EOPNOTSUPP;
+	{
+		if (!secure_relpath_active() || !*pathname || *pathname == '/')
+			return do_mknod(pathname, mode, dev);
+
+		bname = pathname;
+		slash = strrchr(pathname, '/');
+		if (slash) {
+			dlen = slash - pathname;
+			if (dlen >= sizeof dirpath) {
+				errno = ENAMETOOLONG;
+				return -1;
+			}
+			memcpy(dirpath, pathname, dlen);
+			dirpath[dlen] = '\0';
+			bname = slash + 1;
+			dfd = secure_relative_dirfd(NULL, dirpath);
+			owns = True;
 		}
-		/* else: regular/device node -- keep mknodat()'s errno */
 	}
+	if (owns && dfd < 0)
+		return -1;
+
+	ret = do_mknod_atfd(dfd, bname, mode, dev);
+#ifndef HAVE_NOFOLLOW_SOCKET_BIND
+	/* Keep the existing single-component fallback on these platforms. */
+	if (ret < 0 && errno == EOPNOTSUPP && dfd == AT_FDCWD && am_root >= 0 && S_ISSOCK(mode))
+		return do_mknod(pathname, mode, dev);
+#endif
 	e = errno;
 	if (owns) close(dfd);
 	errno = e;
@@ -4651,6 +4590,123 @@ int do_symlink_atfd(const char *lnk, int dfd, const char *name)
 #endif
 }
 
+#ifdef HAVE_NOFOLLOW_SOCKET_BIND
+static mode_t restrict_socket_umask(mode_t mask)
+{
+	mode_t saved = umask(ACCESSPERMS);
+	umask(saved | mask);
+	return saved;
+}
+
+#if !defined USE_SOCKET_BINDAT && defined HAVE_FCHDIR \
+ && defined HAVE_SIGPROCMASK && defined HAVE_WAITPID
+#define HAVE_SOCKET_BIND_CHILD 1
+/* Isolate fchdir() from the transfer process. Keep rsync's signal handlers
+ * out of the child and join it before the parent handles cancellation. */
+static int bind_socket_in_dir(int dfd, int sock, const struct sockaddr *addr,
+			      socklen_t len, mode_t mask)
+{
+	sigset_t blocked, saved;
+	int reply_fd[2], error;
+	pid_t pid;
+
+	if (sigfillset(&blocked) < 0 || sigprocmask(SIG_BLOCK, &blocked, &saved) < 0)
+		return -1;
+	if (pipe(reply_fd) < 0) {
+		error = errno;
+		goto restore_signals;
+	}
+	pid = fork();
+	if (pid == 0) {
+		close(reply_fd[0]);
+		restrict_socket_umask(mask);
+		error = fchdir(dfd) < 0 || bind(sock, addr, len) < 0 ? errno : 0;
+		_exit(write(reply_fd[1], &error, sizeof error) == (ssize_t)sizeof error ? 0 : 1);
+	}
+	error = errno;
+	close(reply_fd[1]);
+	if (pid > 0) {
+		int status;
+		pid_t waited;
+		do {
+			waited = waitpid(pid, &status, 0);
+		} while (waited < 0 && errno == EINTR);
+		if (waited < 0)
+			error = errno;
+		else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0
+		      || read(reply_fd[0], &error, sizeof error) != (ssize_t)sizeof error)
+			error = EIO;
+	}
+	close(reply_fd[0]);
+  restore_signals:
+	sigprocmask(SIG_SETMASK, &saved, NULL);
+	errno = error;
+	return error ? -1 : 0;
+}
+#endif
+
+static int create_socket_at(int dfd, const char *name, mode_t mode)
+{
+	struct sockaddr_un addr = { 0 };
+	const struct sockaddr *sa = (const struct sockaddr *)&addr;
+	size_t len;
+	socklen_t addrlen;
+	mode_t mask = ACCESSPERMS & ~mode;
+	int sock, ret, error;
+
+#if !defined USE_SOCKET_BINDAT && !defined HAVE_SOCKET_BIND_CHILD
+	if (dfd != AT_FDCWD) {
+		errno = EOPNOTSUPP;
+		return -1;
+	}
+#endif
+	if (!*name || strchr(name, '/') || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	len = strlcpy(addr.sun_path, name, sizeof addr.sun_path);
+	if (len >= sizeof addr.sun_path) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	addr.sun_family = AF_UNIX;
+	addrlen = offsetof(struct sockaddr_un, sun_path) + len;
+#ifdef HAVE_SOCKADDR_UN_LEN
+	addr.sun_len = addrlen;
+#elif !defined RSYNC_TARGET_ILLUMOS
+	addrlen++;
+#endif
+	sock = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (sock < 0) {
+		if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT)
+			errno = EOPNOTSUPP;
+		return -1;
+	}
+
+#ifdef HAVE_SOCKET_BIND_CHILD
+	if (dfd != AT_FDCWD) {
+		ret = bind_socket_in_dir(dfd, sock, sa, addrlen, mask);
+		error = errno;
+	} else
+#endif
+	{
+		/* Bind creates the node with these permissions. Do not unlink or
+		 * chmod a name that might belong to a different inode. */
+		mode_t saved = restrict_socket_umask(mask);
+#ifdef USE_SOCKET_BINDAT
+		ret = bindat(dfd, sock, sa, addrlen);
+#else
+		ret = bind(sock, sa, addrlen);
+#endif
+		error = errno;
+		umask(saved);
+	}
+	close(sock);
+	errno = error == EADDRINUSE ? EEXIST : error;
+	return ret;
+}
+#endif
+
 int do_mknod_atfd(int dfd, const char *name, mode_t mode, dev_t dev)
 {
 #ifdef AT_FDCWD
@@ -4679,10 +4735,19 @@ int do_mknod_atfd(int dfd, const char *name, mode_t mode, dev_t dev)
 		return mkfifoat(dfd, name, mode);
 #endif
 	if (S_ISSOCK(mode)) {
-		/* No dirfd-relative socket bind without /proc/self/fd; fail safe.
-		 * (The generator routes sockets to do_mknod_at(), not here.) */
+#ifdef HAVE_MKNODAT
+		/* Some kernels reject sockets or require mknod privileges even
+		 * though bind is available. Preserve other filesystem errors. */
+		if (errno != EINVAL && errno != EPERM && errno != ENOSYS
+		 && errno != ENOTSUP && errno != EOPNOTSUPP)
+			return -1;
+#endif
+#ifdef HAVE_NOFOLLOW_SOCKET_BIND
+		return create_socket_at(dfd, name, mode);
+#else
 		errno = EOPNOTSUPP;
 		return -1;
+#endif
 	}
 #ifdef HAVE_MKNODAT
 	return -1;	/* mknodat()'s errno (regular/device node) */
