@@ -735,14 +735,13 @@ int robust_rename(const char *from, const char *to, const char *partialptr,
 	while (tries--) {
 		/* tmp -> final usually live in the entry's own dir: rename via the
 		 * held dir fd when both do, else the full-path wrapper. */
-		int ofd = held_dfd_for(from, file);
-		int nfd = held_dfd_for(to, file);
+		const char *oleaf, *nleaf;
+		int ofd = held_dfd_for(from, file, &oleaf);
+		int nfd = held_dfd_for(to, file, &nleaf);
 		int rr;
-		if (ofd >= 0 && nfd >= 0) {
-			const char *os = strrchr(from, '/');
-			const char *ns = strrchr(to, '/');
-			rr = do_rename_atfd(ofd, os ? os + 1 : from, nfd, ns ? ns + 1 : to);
-		} else
+		if (ofd >= 0 && nfd >= 0)
+			rr = do_rename_atfd(ofd, oleaf, nfd, nleaf);
+		else
 			rr = do_rename_at(from, to);
 		if (rr == 0)
 			return 0;

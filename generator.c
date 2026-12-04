@@ -1694,22 +1694,20 @@ static int gen_entry_stat(const char *fname, struct file_struct *file,
 			  STRUCT_STAT *stp, int follow_dirlinks)
 {
 	int dfd;
+	const char *leaf;
 	/* link_stat_at folds in no fake-super xattr, so only use it when
 	 * am_root >= 0 (where link_stat's get_stat_xattr is a no-op anyway). */
-	if (am_root >= 0 && (dfd = held_dfd_for(fname, file)) >= 0) {
-		const char *slash = strrchr(fname, '/');
-		return link_stat_at(dfd, slash ? slash + 1 : fname, stp, follow_dirlinks);
-	}
+	if (am_root >= 0 && (dfd = held_dfd_for(fname, file, &leaf)) >= 0)
+		return link_stat_at(dfd, leaf, stp, follow_dirlinks);
 	return link_stat(fname, stp, follow_dirlinks);
 }
 
 static int gen_entry_mkdir(char *fname, struct file_struct *file, mode_t mode)
 {
-	int dfd = held_dfd_for(fname, file);
-	if (dfd >= 0) {
-		const char *slash = strrchr(fname, '/');
-		return do_mkdir_atfd(dfd, slash ? slash + 1 : fname, mode);
-	}
+	const char *leaf;
+	int dfd = held_dfd_for(fname, file, &leaf);
+	if (dfd >= 0)
+		return do_mkdir_atfd(dfd, leaf, mode);
 	return do_mkdir_at(fname, mode);
 }
 
@@ -1744,20 +1742,19 @@ static BOOL can_try_fresh_basis_link(struct file_struct *file)
 
 static int gen_entry_chmod(const char *fname, struct file_struct *file, mode_t mode)
 {
-	int dfd = held_dfd_for(fname, file);
-	if (dfd >= 0) {
-		const char *slash = strrchr(fname, '/');
-		return do_chmod_atfd(dfd, slash ? slash + 1 : fname, mode);
-	}
+	const char *leaf;
+	int dfd = held_dfd_for(fname, file, &leaf);
+	if (dfd >= 0)
+		return do_chmod_atfd(dfd, leaf, mode);
 	return do_chmod_at(fname, mode);
 }
 
 static void gen_entry_set_times(const char *fname, struct file_struct *file, STRUCT_STAT *stp)
 {
-	int dfd = held_dfd_for(fname, file);
+	const char *leaf;
+	int dfd = held_dfd_for(fname, file, &leaf);
 	if (dfd >= 0) {
-		const char *slash = strrchr(fname, '/');
-		if (set_times_at(dfd, slash ? slash + 1 : fname, stp) != -2)
+		if (set_times_at(dfd, leaf, stp) != -2)
 			return;	/* handled (success or error) by the at-on-dfd tier */
 	}
 	set_times(fname, stp);
@@ -1765,11 +1762,10 @@ static void gen_entry_set_times(const char *fname, struct file_struct *file, STR
 
 static int gen_entry_symlink(const char *slnk, const char *path, struct file_struct *file)
 {
-	int dfd = held_dfd_for(path, file);
-	if (dfd >= 0) {
-		const char *slash = strrchr(path, '/');
-		return do_symlink_atfd(slnk, dfd, slash ? slash + 1 : path);
-	}
+	const char *leaf;
+	int dfd = held_dfd_for(path, file, &leaf);
+	if (dfd >= 0)
+		return do_symlink_atfd(slnk, dfd, leaf);
 	return do_symlink_at(slnk, path);
 }
 
@@ -1804,10 +1800,10 @@ static int no_atfd_mknod_primitive(mode_t mode)
 static int gen_entry_mknod(const char *path, struct file_struct *file, mode_t mode, dev_t rdev)
 {
 	int dfd;
+	const char *leaf;
 	/* Let the path wrapper select the socket backend for this parent. */
-	if (!S_ISSOCK(mode) && (dfd = held_dfd_for(path, file)) >= 0) {
-		const char *slash = strrchr(path, '/');
-		int ret = do_mknod_atfd(dfd, slash ? slash + 1 : path, mode, rdev);
+	if (!S_ISSOCK(mode) && (dfd = held_dfd_for(path, file, &leaf)) >= 0) {
+		int ret = do_mknod_atfd(dfd, leaf, mode, rdev);
 		/* Fall through to the unconfined path-based create only where this
 		 * build compiled no fd-relative primitive for this kind of node --
 		 * SECURITY.md's rule for a platform that cannot be secure at all.
@@ -1823,11 +1819,10 @@ static int gen_entry_mknod(const char *path, struct file_struct *file, mode_t mo
 
 static int gen_entry_unlink(const char *path, struct file_struct *file)
 {
-	int dfd = held_dfd_for(path, file);
-	if (dfd >= 0) {
-		const char *slash = strrchr(path, '/');
-		return do_unlink_atfd(dfd, slash ? slash + 1 : path, 0);
-	}
+	const char *leaf;
+	int dfd = held_dfd_for(path, file, &leaf);
+	if (dfd >= 0)
+		return do_unlink_atfd(dfd, leaf, 0);
 	return do_unlink_at(path);
 }
 
@@ -1836,13 +1831,11 @@ static int gen_entry_unlink(const char *path, struct file_struct *file)
  * single renameat() within it, else fall back to the full-path wrapper. */
 static int gen_entry_rename(const char *opath, const char *npath, struct file_struct *file)
 {
-	int odfd = held_dfd_for(opath, file);
-	int ndfd = held_dfd_for(npath, file);
-	if (odfd >= 0 && ndfd >= 0) {
-		const char *os = strrchr(opath, '/');
-		const char *ns = strrchr(npath, '/');
-		return do_rename_atfd(odfd, os ? os + 1 : opath, ndfd, ns ? ns + 1 : npath);
-	}
+	const char *oleaf, *nleaf;
+	int odfd = held_dfd_for(opath, file, &oleaf);
+	int ndfd = held_dfd_for(npath, file, &nleaf);
+	if (odfd >= 0 && ndfd >= 0)
+		return do_rename_atfd(odfd, oleaf, ndfd, nleaf);
 	return do_rename_at(opath, npath);
 }
 
@@ -1855,11 +1848,11 @@ static int gen_entry_rename(const char *opath, const char *npath, struct file_st
  * set_file_attrs' held-fd handling). */
 static int gen_entry_copy_xattrs(const char *src, const char *fname, struct file_struct *file)
 {
-	int dfd = held_dfd_for(fname, file);
+	const char *leaf;
+	int dfd = held_dfd_for(fname, file, &leaf);
 	int xfd = -1, sfd = -1, ret;
 	if (dfd >= 0) {
-		const char *slash = strrchr(fname, '/');
-		xfd = openat(dfd, slash ? slash + 1 : fname,
+		xfd = openat(dfd, leaf,
 			     O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
 		if (xfd < 0) {
 			/* We hold a confined parent dirfd but couldn't pin the

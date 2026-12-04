@@ -527,15 +527,15 @@ int set_file_attrs(const char *fname, struct file_struct *file, stat_x *sxp,
 
 	if (!sxp) {
 		int sret, sdfd;
+		const char *stat_leaf;
 		if (dry_run)
 			return 1;
 		/* Stat through the entry's held dir fd (like gen_entry_stat) so we
 		 * don't re-walk the full path here; link_stat_at folds in no
 		 * fake-super xattr, so only when am_root >= 0. */
-		if (am_root >= 0 && (sdfd = held_dfd_for(fname, file)) >= 0) {
-			const char *sl = strrchr(fname, '/');
-			sret = link_stat_at(sdfd, sl ? sl + 1 : fname, &sx2.st, 0);
-		} else
+		if (am_root >= 0 && (sdfd = held_dfd_for(fname, file, &stat_leaf)) >= 0)
+			sret = link_stat_at(sdfd, stat_leaf, &sx2.st, 0);
+		else
 			sret = link_stat(fname, &sx2.st, 0);
 		if (sret < 0) {
 			rsyserr(FERROR_XFER, errno, "stat %s failed",
@@ -552,11 +552,7 @@ int set_file_attrs(const char *fname, struct file_struct *file, stat_x *sxp,
 	 * issue single-component *at() calls against it instead of re-resolving
 	 * the full path each time.  -1 => fall back to the full-path wrappers
 	 * (cross-tree path such as --temp-dir/--backup-dir, or gated off). */
-	dfd = held_dfd_for(fname, file);
-	if (dfd >= 0) {
-		const char *slash = strrchr(fname, '/');
-		leaf = slash ? slash + 1 : fname;
-	}
+	dfd = held_dfd_for(fname, file, &leaf);
 
 #if defined SUPPORT_XATTRS || defined SUPPORT_ACLS
 	/* Pin a regular-file/dir/fifo entry via the held dir fd with O_NOFOLLOW so

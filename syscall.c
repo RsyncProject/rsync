@@ -1240,26 +1240,18 @@ int do_unlink(const char *path)
 	return unlink(path);
 }
 
-/*
-  Symlink-race-safe variant of do_unlink() for receiver-side use. See
-  the comment on do_chmod_at() for the threat model. unlink() resolves
-  parent components, so a parent-symlink swap can delete an outside
-  file under the daemon's authority. Defence: open the parent of path
-  under secure_relative_open() and use unlinkat() (flags=0) against
-  that dirfd.
-
-  Falls through to do_unlink() for the same dry-run / non-daemon /
-  chrooted / no-parent / absolute-path cases as the other wrappers.
-*/
-int do_unlink_at(const char *path)
+/* Resolve the parent identically for file and directory removal.  The leaf
+ * operation differs only by AT_REMOVEDIR; both retain the same path-policy
+ * fallbacks and close the owned parent descriptor after unlinkat(). */
+static int do_remove_at(const char *path, int remove_dir)
 {
 #ifdef AT_FDCWD
-	extern int am_daemon, am_chrooted;
 	char dirpath[MAXPATHLEN];
 	const char *bname;
 	const char *slash;
 	int dfd, ret, e;
 	size_t dlen;
+	int flags = remove_dir ? AT_REMOVEDIR : 0;
 
 	if (dry_run) return 0;
 	RETURN_ERROR_IF_RO_OR_LO;
@@ -1268,11 +1260,11 @@ int do_unlink_at(const char *path)
 #if defined O_NOFOLLOW && defined O_DIRECTORY
 	if (operator_path_resolve) {
 		if (symlink_optout_allowed())
-			return unlink(path);
+			return remove_dir ? rmdir(path) : unlink(path);
 		dfd = owner_walk_parent(path, &bname);
 		if (dfd < 0)
 			return -1;
-		ret = unlinkat(dfd, bname, 0);
+		ret = unlinkat(dfd, bname, flags);
 		e = errno;
 		close(dfd);
 		errno = e;
@@ -1281,14 +1273,14 @@ int do_unlink_at(const char *path)
 #endif
 
 	if (!secure_relpath_active())
-		return unlink(path);
+		return remove_dir ? rmdir(path) : unlink(path);
 
 	if (!path || !*path || *path == '/')
-		return unlink(path);
+		return remove_dir ? rmdir(path) : unlink(path);
 
 	slash = strrchr(path, '/');
 	if (!slash)
-		return unlink(path);
+		return remove_dir ? rmdir(path) : unlink(path);
 
 	dlen = slash - path;
 	if (dlen >= sizeof dirpath) {
@@ -1303,14 +1295,21 @@ int do_unlink_at(const char *path)
 	if (dfd < 0)
 		return -1;
 
-	ret = unlinkat(dfd, bname, 0);
+	ret = unlinkat(dfd, bname, flags);
 	e = errno;
 	close(dfd);
 	errno = e;
 	return ret;
 #else
-	return do_unlink(path);
+	if (dry_run) return 0;
+	RETURN_ERROR_IF_RO_OR_LO;
+	return remove_dir ? rmdir(path) : unlink(path);
 #endif
+}
+
+int do_unlink_at(const char *path)
+{
+	return do_remove_at(path, 0);
 }
 
 #ifdef SUPPORT_LINKS
@@ -1959,64 +1958,7 @@ int do_rmdir(const char *pathname)
 */
 int do_rmdir_at(const char *pathname)
 {
-#ifdef AT_FDCWD
-	extern int am_daemon, am_chrooted;
-	char dirpath[MAXPATHLEN];
-	const char *bname;
-	const char *slash;
-	int dfd, ret, e;
-	size_t dlen;
-
-	if (dry_run) return 0;
-	RETURN_ERROR_IF_RO_OR_LO;
-	RETURN_ERROR_IF_NULL(pathname);
-
-#if defined O_NOFOLLOW && defined O_DIRECTORY
-	if (operator_path_resolve) {
-		if (symlink_optout_allowed())
-			return do_rmdir(pathname);
-		dfd = owner_walk_parent(pathname, &bname);
-		if (dfd < 0)
-			return -1;
-		ret = unlinkat(dfd, bname, AT_REMOVEDIR);
-		e = errno;
-		close(dfd);
-		errno = e;
-		return ret;
-	}
-#endif
-
-	if (!secure_relpath_active())
-		return rmdir(pathname);
-
-	if (!pathname || !*pathname || *pathname == '/')
-		return rmdir(pathname);
-
-	slash = strrchr(pathname, '/');
-	if (!slash)
-		return rmdir(pathname);
-
-	dlen = slash - pathname;
-	if (dlen >= sizeof dirpath) {
-		errno = ENAMETOOLONG;
-		return -1;
-	}
-	memcpy(dirpath, pathname, dlen);
-	dirpath[dlen] = '\0';
-	bname = slash + 1;
-
-	dfd = secure_relative_dirfd(NULL, dirpath);
-	if (dfd < 0)
-		return -1;
-
-	ret = unlinkat(dfd, bname, AT_REMOVEDIR);
-	e = errno;
-	close(dfd);
-	errno = e;
-	return ret;
-#else
-	return do_rmdir(pathname);
-#endif
+	return do_remove_at(pathname, 1);
 }
 
 int do_open(const char *pathname, int flags, mode_t mode)
@@ -4440,11 +4382,12 @@ int open_sender_root_entry(int root_fd, const char *relpath, int flags)
  * is opened once and cached.
  *
  * file->basename is NOT assumed to equal `path`'s leaf (a temp file has a
- * different basename), so the caller derives the leaf from `path`. */
-int held_dfd_for(const char *path, const struct file_struct *file)
+ * different basename).  On success, optionally return the leaf of `path`. */
+int held_dfd_for(const char *path, const struct file_struct *file, const char **leaf)
 {
 	const char *slash, *dn;
 	size_t plen;
+	int fd;
 
 	if (!path || *path == '/')
 		return -1;
@@ -4453,7 +4396,10 @@ int held_dfd_for(const char *path, const struct file_struct *file)
 	plen = slash ? (size_t)(slash - path) : 0;
 	if (strlen(dn) != plen || memcmp(path, dn, plen) != 0)
 		return -1;
-	return get_dir_fd(file ? file->dirname : NULL);
+	fd = get_dir_fd(file ? file->dirname : NULL);
+	if (fd >= 0 && leaf)
+		*leaf = slash ? slash + 1 : path;
+	return fd;
 }
 
 /* No symlink means the receiver's checked directory also satisfies an
@@ -4465,7 +4411,7 @@ int held_plain_dfd_for(const char *path, const struct file_struct *file)
 
 	if (am_daemon || confine_root || strlen(path) >= MAXPATHLEN - 1)
 		return -1;
-	fd = held_dfd_for(path, file);
+	fd = held_dfd_for(path, file, NULL);
 	if (fd >= 0 && dpc_plain_depth == dpc_depth)
 		return fd;
 #else

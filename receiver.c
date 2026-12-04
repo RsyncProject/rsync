@@ -456,7 +456,7 @@ int open_tmpfile(char *fnametmp, const char *fname, struct file_struct *file)
 	 * (it may legitimately point outside the tree); the deep-entry-dir fallback,
 	 * when the held-dirfd cache declines, gets the strict transfer-path one. */
 	if (secure_relpath_active()) {
-		int dfd = held_dfd_for(fnametmp, file);
+		int dfd = held_dfd_for(fnametmp, file, NULL);
 		if (dfd >= 0) {
 			char *slash = strrchr(fnametmp, '/');
 			fd = do_mkstemp_atfd(dfd, slash ? slash + 1 : fnametmp,
@@ -1150,6 +1150,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			basis_has_stat = True;
 		} else {
 			int bdfd;
+			const char *basis_leaf;
 			BOOL backup_basis = fnamecmp_type == FNAMECMP_BACKUP && inplace && make_backups > 0;
 
 			if (backup_basis && !begin_backup_read())
@@ -1161,11 +1162,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				/* The relative partial path contains peer-derived directory
 				 * components.  It is not an operator-trusted path as a whole. */
 				fd1 = secure_relative_open(NULL, fnamecmp, O_RDONLY, 0);
-			} else if (!basedir && (bdfd = held_dfd_for(fnamecmp, file)) >= 0) {
-				const char *slash;
+			} else if (!basedir && (bdfd = held_dfd_for(fnamecmp, file, &basis_leaf)) >= 0) {
 				assert(fnamecmp != NULL); /* set on every path above */
-				slash = strrchr(fnamecmp, '/');
-				fd1 = do_open_atfd(bdfd, slash ? slash + 1 : fnamecmp, O_RDONLY, 0);
+				fd1 = do_open_atfd(bdfd, basis_leaf, O_RDONLY, 0);
 			} else {
 				/* An operator-supplied basis -- a --partial-dir, or an
 				 * alt-dest basedir (--copy-dest/--compare-dest/--link-dest) --
