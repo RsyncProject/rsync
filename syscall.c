@@ -50,6 +50,9 @@
 #ifdef HAVE_SYS_ATTR_H
 #include <sys/attr.h>
 #endif
+#ifdef HAVE_SYS_RANDOM_H
+#include <sys/random.h>
+#endif
 
 #if defined HAVE_SYS_FALLOCATE && !defined HAVE_FALLOCATE
 #include <sys/syscall.h>
@@ -3959,12 +3962,18 @@ int secure_relative_dirfd_at_beneath(int anchor_fd, const char *relpath)
 }
 
 #if defined O_NOFOLLOW && defined AT_FDCWD
-/* Fill buf with len random bytes.  Prefers /dev/urandom for cryptographic
- * quality; falls back to rand() if /dev/urandom cannot be opened or read
+/* Fill buf with len random bytes.  Prefer getentropy() to avoid opening
+ * /dev/urandom per file.  Fall back to rand() if neither source is available
  * (e.g. inside a chroot or container without /dev populated). */
 static void rand_bytes(unsigned char *buf, size_t len)
 {
-	int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+	int fd;
+
+#ifdef HAVE_GETENTROPY
+	if (getentropy(buf, len) == 0)
+		return;
+#endif
+	fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		ssize_t n = read(fd, buf, len);
 		close(fd);
