@@ -24,6 +24,31 @@ def restore_access(*paths):
             path.chmod(0o700)
 
 
+def check_readonly_tree(context, cleanup):
+    source = context.scratch / 'readonly-source'
+    dest = context.scratch / 'readonly-dest'
+    directories = ('.', 'a', 'b', 'a/nested', 'b/nested')
+    for branch, data in (('a', b'123'), ('b', b'4567')):
+        nested = source / branch / 'nested'
+        nested.mkdir(parents=True)
+        (nested / 'payload').write_bytes(data)
+    cleanup.callback(restore_access, *(root / name for root in (source, dest)
+                                       for name in directories))
+    for name in reversed(directories):
+        path = source / name
+        path.chmod(0o555)
+        os.utime(path, (1600000000, 1600000000))
+
+    run_rsync('-rptx', '--inc-recursive', '--file-transfer-budget=7', f'{source}/', f'{dest}/')
+    for name in directories:
+        if directory_metadata(dest / name) != directory_metadata(source / name):
+            test_fail(f'budgeted copy did not restore directory metadata for {name}')
+    for branch in ('a', 'b'):
+        relative = f'{branch}/nested/payload'
+        if (dest / relative).read_bytes() != (source / relative).read_bytes():
+            test_fail(f'budgeted copy lost the payload for {branch}')
+
+
 def check_directories(context, cleanup):
     failures = []
     for mode in ('--inc-recursive', '--no-inc-recursive'):
@@ -86,32 +111,38 @@ def check_directories(context, cleanup):
 
     if (forced_protocol() or 30) >= 30:
         for permissions in (0o555, 0o750):
-            case = context.scratch / f'placeholder-{permissions:o}'
+            case = context.scratch / f'unvisited-{permissions:o}'
             source = case / 'from'
             dest = case / 'to'
             source.mkdir(parents=True)
             dest.mkdir()
-            for relative in ('a-stop', 'z-created'):
+            for relative in ('a-stop', 'z-absent', 'zz-existing'):
                 (source / relative).mkdir()
             (dest / 'a-stop').mkdir()
             (source / 'a-stop/refused').write_bytes(b'x')
-            (source / 'z-created/unscheduled').write_bytes(b'x')
-            cleanup.callback(restore_access, source / 'a-stop', source / 'z-created',
-                             dest / 'a-stop', dest / 'z-created')
-            for relative in ('a-stop', 'z-created'):
-                os.chmod(source / relative, permissions)
-                os.utime(source / relative, (1600000000, 1600000000))
+            (source / 'z-absent/unscheduled').write_bytes(b'x')
+            (source / 'zz-existing/unscheduled').write_bytes(b'x')
+            existing = dest / 'zz-existing'
+            existing.write_bytes(b'keep the existing file')
+            before = existing.stat()
+            cleanup.callback(restore_access, source / 'a-stop', dest / 'a-stop')
+            os.chmod(source / 'a-stop', permissions)
+            os.utime(source / 'a-stop', (1600000000, 1600000000))
             os.chmod(dest / 'a-stop', permissions)
             result = run_rsync('-rpt', '--inc-recursive', '--file-transfer-budget=0',
                                f'{source}/', f'{dest}/', capture_output=True, check=False)
             if result.returncode != 23 or 'a-stop/refused' not in result.stderr:
-                test_fail(f'placeholder: missing budget refusal: {result.stderr}')
-            for relative in ('a-stop', 'z-created'):
-                actual = directory_metadata(dest / relative)
-                if actual != directory_metadata(source / relative):
-                    failures.append(f'placeholder: {relative} was not finalised: {actual}')
-            if (dest / 'a-stop/refused').exists() or (dest / 'z-created/unscheduled').exists():
-                test_fail('directory finalisation scheduled contents after refusal')
+                test_fail(f'unvisited directories: missing budget refusal: {result.stderr}')
+            if directory_metadata(dest / 'a-stop') != directory_metadata(source / 'a-stop'):
+                failures.append('the entered directory did not receive its final metadata')
+            if (dest / 'a-stop/refused').exists() or (dest / 'z-absent').exists():
+                failures.append('an unadmitted file or directory was created')
+            if not existing.is_file() or existing.read_bytes() != b'keep the existing file':
+                failures.append('an unvisited directory replaced the existing file')
+            elif (existing.stat().st_ino, directory_metadata(existing)) != (
+                before.st_ino, (stat.S_IMODE(before.st_mode), before.st_mtime_ns)
+            ):
+                failures.append('an unvisited directory changed the existing file metadata')
 
     if failures:
         test_fail('\n'.join(failures))
@@ -122,6 +153,8 @@ def check_directories(context, cleanup):
 def test(context: TestContext):
     with ExitStack() as cleanup:
         check_directories(context, cleanup)
+        if (forced_protocol() or 30) >= 30:
+            check_readonly_tree(context, cleanup)
 
 
 if __name__ == '__main__':

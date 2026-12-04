@@ -121,8 +121,8 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev openssl
+          sh .github/scripts/ubuntu-apt.sh update
+          sh .github/scripts/ubuntu-apt.sh install -y clang acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev openssl
           echo "/usr/local/bin" >>"$GITHUB_PATH"
       - name: Configure
         # Exercise release behaviour with assertions disabled
@@ -165,8 +165,8 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl gcovr
+          sh .github/scripts/ubuntu-apt.sh update
+          sh .github/scripts/ubuntu-apt.sh install -y acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl gcovr
           echo "/usr/local/bin" >>"$GITHUB_PATH"
       - name: Configure
         run: ./configure --enable-coverage --with-rrsync
@@ -209,15 +209,17 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: |
+          llvm_sources=$(mktemp -d "$RUNNER_TEMP/rsync-llvm.XXXXXXXX")
+          trap 'rm -f -- "$llvm_sources/llvm.list"; rmdir -- "$llvm_sources"' EXIT
           curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 30 \
             --output "$RUNNER_TEMP/llvm.asc" https://apt.llvm.org/llvm-snapshot.gpg.key
           sudo install -D -m 644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/llvm.asc
           printf '%s %s\n' \
             'deb [signed-by=/etc/apt/keyrings/llvm.asc,6084F3CF814B57C1CF12EFD515CF4D18AF4F7421] https://apt.llvm.org/resolute/' \
-            "llvm-toolchain-resolute-$LLVM_MAJOR main" |
-            sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            "llvm-toolchain-resolute-$LLVM_MAJOR main" > "$llvm_sources/llvm.list"
+          set -- -o "Dir::Etc::SourceParts=$llvm_sources" -o Acquire::Retries=3
+          sh .github/scripts/ubuntu-apt.sh "$@" update
+          sh .github/scripts/ubuntu-apt.sh "$@" install -y --no-install-recommends \
             "clang-$LLVM_MAJOR" "clang-tools-$LLVM_MAJOR" cppcheck acl libacl1-dev attr libattr1-dev \
             liblz4-dev libidn2-dev libzstd-dev libxxhash-dev libpopt-dev libssl-dev openssl
       - name: Tool versions
@@ -254,8 +256,8 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl
+          sh .github/scripts/ubuntu-apt.sh update
+          sh .github/scripts/ubuntu-apt.sh install acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl
           echo "/usr/local/bin" >>"$GITHUB_PATH"
       - name: Configure
         run: ./configure --with-rrsync

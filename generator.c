@@ -1720,25 +1720,7 @@ static BOOL create_incremental_dir(char *fname, struct file_struct *file)
 	if (gen_entry_mkdir(fname, file, mode) < 0)
 		return False;
 	file->flags |= FLAG_DIR_CREATED;
-	if (file_transfer_budget >= 0 && !dry_run) {
-		STRUCT_STAT st;
-		if (gen_entry_stat(fname, file, &st, 0) == 0 && S_ISDIR(st.st_mode)) {
-			struct budget_dir_identity id = { st.st_dev, st.st_ino, st.st_ctime, True };
-			memcpy(F_DIR_BUDGET_ID_P(file, one_file_system), &id, sizeof id);
-		}
-	}
 	return True;
-}
-
-static BOOL budget_placeholder_matches(const struct file_struct *file, const STRUCT_STAT *st)
-{
-	struct budget_dir_identity id;
-
-	if (!S_ISDIR(st->st_mode))
-		return False;
-	memcpy(&id, F_DIR_BUDGET_ID_P(file, one_file_system), sizeof id);
-	return id.recorded && id.device == st->st_dev && id.inode == st->st_ino
-	    && id.changed == st->st_ctime;
 }
 
 static BOOL incremental_parent_created(void)
@@ -1822,7 +1804,7 @@ static int no_atfd_mknod_primitive(mode_t mode)
 static int gen_entry_mknod(const char *path, struct file_struct *file, mode_t mode, dev_t rdev)
 {
 	int dfd;
-	/* do_mknod_atfd can't create a socket (no portable bindat); fall back. */
+	/* Let the path wrapper select the socket backend for this parent. */
 	if (!S_ISSOCK(mode) && (dfd = held_dfd_for(path, file)) >= 0) {
 		const char *slash = strrchr(path, '/');
 		int ret = do_mknod_atfd(dfd, slash ? slash + 1 : path, mode, rdev);
@@ -2006,19 +1988,17 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	int is_dir = ftype != FT_DIR ? 0
 		   : inc_recurse && ndx != cur_flist->ndx_start - 1 ? -1
 		   : 1;
-	BOOL finishing_budget_dir = False;
 
 #ifndef SUPPORT_HARD_LINKS
 	(void)replacing_hlink;
 #endif
+	/* A budgeted copy must not create a child before entering it. */
+	if (file_transfer_budget >= 0 && is_dir < 0)
+		return;
 	if (budget_refused && !budget_redo) {
-		/* No contents will be scheduled and a surviving placeholder is
-		 * finished here, so these directories need no later touch-up. */
 		if (is_dir)
 			file->flags |= FLAG_MISSING_DIR;
-		if (is_dir <= 0 || !(file->flags & FLAG_DIR_CREATED))
-			return;
-		finishing_budget_dir = True;
+		return;
 	}
 
 	if (DEBUG_GTE(GENR, 1))
@@ -2104,7 +2084,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 					exit_cleanup(RERR_PROTOCOL);
 				}
 			}
-			if (relative_paths && !implied_dirs && file->mode != 0 && !finishing_budget_dir) {
+			if (relative_paths && !implied_dirs && file->mode != 0) {
 				int parent_stat = do_stat_at(dn, &sx.st);
 				if (ignore_non_existing_dirs > 0
 				 && (parent_stat < 0 || !S_ISDIR(sx.st.st_mode))) {
@@ -2161,12 +2141,9 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 				fresh_link_fallback_flist = cur_flist->flist_num;
 		}
 #endif
-		statret = gen_entry_stat(fname, file, &sx.st, !finishing_budget_dir && keep_dirlinks && is_dir);
+		statret = gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir);
 		stat_errno = errno;
 	}
-
-	if (finishing_budget_dir && (statret != 0 || !budget_placeholder_matches(file, &sx.st)))
-		goto cleanup;
 
 	if (missing_args == 2 && file->mode == 0) {
 		if (filter_list.head && check_filter(&filter_list, FINFO, fname, is_dir) < 0)
@@ -2341,7 +2318,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		 * putting files within them.  This is then restored to the
 		 * former permissions after the transfer is done. */
 #ifdef HAVE_CHMOD
-		if (!am_root && !finishing_budget_dir && (file->mode & S_IRWXU) != S_IRWXU && dir_tweaking) {
+		if (!am_root && (file->mode & S_IRWXU) != S_IRWXU && dir_tweaking) {
 			mode_t mode = file->mode | S_IRWXU;
 			if (gen_entry_chmod(fname, file, mode) < 0) {
 				rsyserr(FERROR_XFER, errno,
@@ -2926,13 +2903,8 @@ int atomic_create(struct file_struct *file, char *fname, const char *slnk, const
 	} else {
 		if (gen_entry_mknod(create_name, file, file->mode, rdev) < 0) {
 			int e = errno;
-			/* A nested socket can't be created race-safely where there is no
-			 * bindat() (the BSDs, macOS, Solaris): syscall.c returns EOPNOTSUPP
-			 * rather than re-resolving an unsafe parent.  A socket inode is only
-			 * a placeholder -- a live socket isn't usefully transferred -- so
-			 * skip it with a warning instead of failing the whole transfer
-			 * (got_xfer_error -> exit 23).  Top-level sockets still create via
-			 * the path-based bind() fallback. */
+			/* A socket inode is only a placeholder. If the platform cannot
+			 * create one safely, warn without failing other files. */
 			if (S_ISSOCK(file->mode) && (e == EOPNOTSUPP || e == ENOSYS)) {
 				rprintf(FWARNING, "skipping socket (creation unsupported here): %s\n",
 					full_fname(create_name));
@@ -2994,6 +2966,12 @@ static void handle_skipped_hlink(struct file_struct *file, int itemizing,
 		save_flist->in_progress--;
 }
 #endif
+
+static BOOL defer_dir_touch_up(void)
+{
+	/* Keep parents writable until later admitted children can be created. */
+	return delete_during == 2 || file_transfer_budget >= 0;
+}
 
 static void touch_up_dirs(struct file_list *flist, int ndx)
 {
@@ -3138,10 +3116,8 @@ void check_for_finished_files(int itemizing, enum logcode code, int check_redo)
 			maybe_flush_socket(!flist_eof && file_total - old_total < MIN_FILECNT_LOOKAHEAD/2);
 		}
 
-		if (delete_during == 2 || !dir_tweaking) {
-			/* Skip directory touch-up. */
-		} else if (first_flist->parent_ndx >= 0
-			&& first_flist->parent_ndx < dir_flist->used)
+		if (!defer_dir_touch_up() && dir_tweaking && first_flist->parent_ndx >= 0
+		 && first_flist->parent_ndx < dir_flist->used)
 			touch_up_dirs(dir_flist, first_flist->parent_ndx);
 
 		flist_free(first_flist); /* updates first_flist */
@@ -3405,7 +3381,7 @@ void generate_files(int f_out, const char *local_name)
 	}
 
 	if ((need_retouch_dir_perms || need_retouch_dir_times)
-	 && dir_tweaking && (!inc_recurse || delete_during == 2))
+	 && dir_tweaking && (!inc_recurse || defer_dir_touch_up()))
 		touch_up_dirs(dir_flist, -1);
 
 	if (DEBUG_GTE(GENR, 1))
