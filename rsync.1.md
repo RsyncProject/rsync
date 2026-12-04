@@ -2792,10 +2792,10 @@ sign) if you want the local shell to expand it.
     the file.  In both cases, if the
     [`-r`](#opt) option was enabled, that directory's entire hierarchy would also be
     transferred (keep in mind that [`-r`](#opt) needs to be specified
-    explicitly with `--files-from`, since it is not implied by [`-a`](#opt).
-    Also note that the effect of the (enabled by default) [`-r`](#opt) option
-    is to duplicate only the path info that is read from the file -- it does
-    not force the duplication of the source-spec path (/usr in this case).
+    explicitly with `--files-from` because [`-a`](#opt) does not imply it).
+    The [`--relative`](#opt) (`-R`) option, implied by `--files-from`, preserves
+    the path from each list entry in the destination. It does not prepend the
+    source directory path (`/usr` in this example).
 
     In addition, the `--files-from` file can be read from the remote host
     instead of the local host if you specify a "host:" in front of the file
