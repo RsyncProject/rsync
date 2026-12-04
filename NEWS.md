@@ -23,6 +23,11 @@
   verified sender root. Avoid a redundant directory probe for sender file
   reads. Set close-on-exec at open time where supported.
 - Avoid redundant stats when creating children of a fresh receiver directory.
+- Keep the `--info=progress2` time field as an estimate on intermediate rows
+  with an `xfr#` suffix. Earlier releases showed elapsed progress time on
+  those rows. Now only the final progress row shows elapsed progress time.
+  An ETA with data left to transfer and a zero measured rate is shown as
+  `??:??:??`. The time field's format is unchanged.
 - Without incremental recursion (for example with `--no-inc-recursive`), the
   `--info=progress2` percentage and time remaining leave out files that
   needed no transfer once the transfer has passed them. Pushes with `--iconv`
@@ -48,6 +53,8 @@
 
 ## Bug fixes
 
+- Restore nested Unix sockets under `--specials` on platforms where rsync can
+  bind through a checked destination directory descriptor.
 - Fixed `-X` transfers of user xattrs on NetBSD by using the native BSD
   extended attribute interface. Retain the requested modification time when
   writing fake-super metadata. Refuse to grow an existing xattr on NetBSD
@@ -633,10 +640,9 @@ under `--fake-super` too (previously it fell back to a path-based set for a
   destination into a symlink.  `--insecure-links` restores the unconditional
   follow.
 
-- On platforms without a race-safe way to create a unix socket in a subdirectory
-  (the BSDs, macOS, Solaris, which lack `bindat()`), a nested socket transferred
-  under `--specials` is skipped with a warning instead of failing the whole
-  transfer.  Top-level sockets are unaffected.
+- Builds without confined socket creation skip nested Unix sockets transferred
+  under `--specials` with a warning instead of failing the whole transfer.
+  Top-level sockets are unaffected.
 
 - `proxy protocol = true` with no `proxy protocol hosts` rejects all connections
   (fail-closed); the daemon now warns about this at startup.
