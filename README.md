@@ -30,7 +30,7 @@ local named pipe into a regular file. The writer must produce exactly `SIZE`
 bytes and close the pipe before rsync can publish the file.
 
 FreeBSD builds with descriptor-based file flag support can preserve the
-`nodump` flag in local transfers with `--fileflags`.
+`nodump` flag in local transfers with `--preserve-nodump`.
 
 For local transfers to an existing directory, `--compare-dest-per-dir` and
 `--copy-dest-per-dir` can use files in that tree as bases for missing regular

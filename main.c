@@ -1618,7 +1618,7 @@ static int start_client(int argc, char *argv[])
 	}
 
 	if (preserve_fileflags && (!local_server || list_only)) {
-		rprintf(FERROR, "--fileflags is only supported for local transfers\n");
+		rprintf(FERROR, "--preserve-nodump is only supported for local transfers\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
 

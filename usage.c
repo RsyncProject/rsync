@@ -137,7 +137,7 @@ static void print_info_flags(enum logcode f)
 #ifndef SUPPORT_FILEFLAGS
 		"no "
 #endif
-			"fileflags",
+			"preserve-nodump",
 
 #ifdef RSYNC_USE_SECLUDED_ARGS
 		"default "
