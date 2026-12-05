@@ -9,6 +9,7 @@
    ftp://ftp.rpm.org/pub/rpm/dist. */
 
 #include "system.h"
+#include <limits.h>
 
 #define        POPT_USE_TIOCGWINSZ
 #ifdef POPT_USE_TIOCGWINSZ
@@ -93,12 +94,12 @@ typedef struct columns_s {
  * @param fp           FILE
  * @return             no. of columns 
  */ 
-static size_t maxColumnWidth(FILE *fp)
+static size_t maxColumnWidth(UNUSED(FILE *fp))
 {   
     size_t maxcols = _POPTHELP_MAXLINE;
 #if defined(TIOCGWINSZ)
     struct winsize ws;
-    int fdno = fileno(fp ? fp : stdout);
+    int fdno = fileno(fp);
 
     memset(&ws, 0, sizeof(ws));
     if (fdno >= 0 && !ioctl(fdno, (unsigned long)TIOCGWINSZ, &ws)) {
@@ -157,6 +158,7 @@ getArgDescrip(const struct poptOption * opt,
 		/* FIX: i18n macros disabled with lclint */
 		const char * translation_domain)
 {
+    (void)translation_domain;
     if (!poptArgType(opt)) return NULL;
 
     if (poptArgType(opt) == POPT_ARG_MAINCALL)
@@ -206,73 +208,87 @@ getArgDescrip(const struct poptOption * opt,
 static char *
 singleOptionDefaultValue(size_t lineLength,
 		const struct poptOption * opt,
-		/* FIX: i18n macros disabled with lclint */
 		const char * translation_domain)
 {
     const char * defstr = D_(translation_domain, "default");
-    char * le = malloc(4*lineLength + 1);
-    char * l = le;
+    char *l, *le;
+    size_t capacity, room;
+    int n;
 
-    if (le == NULL) return NULL;	/* XXX can't happen */
-    *le = '\0';
-    *le++ = '(';
-    le = stpcpy(le, defstr);
-    *le++ = ':';
-    *le++ = ' ';
-  if (opt->arg) {	/* XXX programmer error */
-    poptArg arg = { .ptr = opt->arg };
-    switch (poptArgType(opt)) {
-    case POPT_ARG_VAL:
-    case POPT_ARG_INT:
-	le += sprintf(le, "%d", arg.intp[0]);
-	break;
-    case POPT_ARG_SHORT:
-	le += sprintf(le, "%hd", arg.shortp[0]);
-	break;
-    case POPT_ARG_LONG:
-	le += sprintf(le, "%ld", arg.longp[0]);
-	break;
-    case POPT_ARG_LONGLONG:
-	le += sprintf(le, "%lld", arg.longlongp[0]);
-	break;
-    case POPT_ARG_FLOAT:
-    {	double aDouble = (double) arg.floatp[0];
-	le += sprintf(le, "%g", aDouble);
-    }	break;
-    case POPT_ARG_DOUBLE:
-	le += sprintf(le, "%g", arg.doublep[0]);
-	break;
-    case POPT_ARG_MAINCALL:
-	le += sprintf(le, "%p", opt->arg);
-	break;
-    case POPT_ARG_ARGV:
-	le += sprintf(le, "%p", opt->arg);
-	break;
-    case POPT_ARG_STRING:
-    {	const char * s = arg.argv[0];
-	if (s == NULL)
-	    le = stpcpy(le, "null");
-	else {
-	    size_t limit = 4*lineLength - (le - l) - sizeof("\"\")");
-	    size_t slen;
-	    *le++ = '"';
-	    strncpy(le, s, limit); le[limit] = '\0'; le += (slen = strlen(le));
-	    if (slen == limit && s[limit])
-		le[-1] = le[-2] = le[-3] = '.';
-	    *le++ = '"';
-	}
-    }	break;
-    case POPT_ARG_NONE:
-    default:
-	l = _free(l);
+    (void)translation_domain;
+    if (lineLength > (INT_MAX - 1) / 4)
 	return NULL;
-	break;
+    capacity = 4 * lineLength + 1;
+    l = malloc(capacity);
+    if (l == NULL)
+	return NULL;
+    n = snprintf(l, capacity, "(%s: ", defstr);
+    if (n < 0 || (size_t)n >= capacity - 1)
+	goto fail;
+    le = l + n;
+    room = capacity - (size_t)n - 1;	/* Reserve room for the closing ')'. */
+    n = 0;
+
+    if (opt->arg) {
+	poptArg arg = { .ptr = opt->arg };
+	switch (poptArgType(opt)) {
+	case POPT_ARG_VAL:
+	case POPT_ARG_INT:
+	    n = snprintf(le, room, "%d", arg.intp[0]);
+	    break;
+	case POPT_ARG_SHORT:
+	    n = snprintf(le, room, "%hd", arg.shortp[0]);
+	    break;
+	case POPT_ARG_LONG:
+	    n = snprintf(le, room, "%ld", arg.longp[0]);
+	    break;
+	case POPT_ARG_LONGLONG:
+	    n = snprintf(le, room, "%lld", arg.longlongp[0]);
+	    break;
+	case POPT_ARG_FLOAT:
+	    n = snprintf(le, room, "%g", (double)arg.floatp[0]);
+	    break;
+	case POPT_ARG_DOUBLE:
+	    n = snprintf(le, room, "%g", arg.doublep[0]);
+	    break;
+	case POPT_ARG_MAINCALL:
+	case POPT_ARG_ARGV:
+	    n = snprintf(le, room, "%p", opt->arg);
+	    break;
+	case POPT_ARG_STRING: {
+	    const char *s = arg.argv[0];
+	    if (s == NULL)
+		n = snprintf(le, room, "%s", "null");
+	    else {
+		size_t limit, length, shown;
+		if (room < 4)
+		    goto fail;
+		limit = room - 4;
+		length = strlen(s);
+		shown = length < limit ? length : limit;
+		le[0] = '"';
+		memcpy(le + 1, s, shown);
+		if (shown < length && shown >= 3)
+		    memcpy(le + 1 + shown - 3, "...", 3);
+		le[shown + 1] = '"';
+		n = (int)shown + 2;
+	    }
+	    break;
+	}
+	default:
+	    goto fail;
+	}
     }
-  }
+    if (n < 0 || (size_t)n >= room)
+	goto fail;
+    le += n;
     *le++ = ')';
     *le = '\0';
-
     return l;
+
+fail:
+    free(l);
+    return NULL;
 }
 
 /**
@@ -297,12 +313,14 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
     char * defs = NULL;
     char * left;
     size_t nb = maxLeftCol + 1;
+    size_t arglen = argDescrip ? strlen(argDescrip) : 0;
+    int len;
     int displaypad = 0;
 
     /* Make sure there's more than enough room in target buffer. */
     if (opt->longName)	nb += strlen(opt->longName);
     if (F_ISSET(opt, TOGGLE)) nb += sizeof("[no]") - 1;
-    if (argDescrip)	nb += strlen(argDescrip);
+    nb += arglen;
 
     left = malloc(nb);
     if (left == NULL) return;	/* XXX can't happen */
@@ -314,14 +332,10 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 	goto out;
     if (prtshort && prtlong) {
 	const char *dash = F_ISSET(opt, ONEDASH) ? "-" : "--";
-	left[0] = '-';
-	left[1] = opt->shortName;
-	(void) stpcpy(stpcpy(stpcpy(left+2, ", "), dash), opt->longName);
+	len = snprintf(left, nb, "-%c, %s%s", opt->shortName, dash, opt->longName);
     } else if (prtshort) {
-	left[0] = '-';
-	left[1] = opt->shortName;
-	left[2] = '\0';
-    } else if (prtlong) {
+	len = snprintf(left, nb, "-%c", opt->shortName);
+    } else {
 	/* XXX --long always padded for alignment with/without "-X, ". */
 	const char *dash = poptArgType(opt) == POPT_ARG_MAINCALL ? ""
 			 : (F_ISSET(opt, ONEDASH) ? "-" : "--");
@@ -336,13 +350,19 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 	    }
 	} else
 	    toggle = "";
-	(void) stpcpy(stpcpy(stpcpy(stpcpy(left, "    "), dash), toggle), longName);
+	len = snprintf(left, nb, "    %s%s%s", dash, toggle, longName);
     }
 #undef	prtlong
+    if (len < 0 || (size_t)len >= nb)
+	goto out;
 
     if (argDescrip) {
-	char * le = left + strlen(left);
+	char * le = left + len;
+	size_t room = nb - (size_t)len;
+	size_t extra = F_ISSET(opt, OPTIONAL) ? 3 : 1;
 
+	if (room <= extra || arglen >= room - extra)
+	    goto out;
 	if (F_ISSET(opt, OPTIONAL))
 	    *le++ = '[';
 
@@ -350,15 +370,17 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 	if (F_ISSET(opt, SHOW_DEFAULT)) {
 	    defs = singleOptionDefaultValue(lineLength, opt, translation_domain);
 	    if (defs) {
-		char * t = malloc((help ? strlen(help) : 0) +
-				strlen(defs) + sizeof(" "));
+		size_t helplen = help ? strlen(help) : 0;
+		size_t deflen = strlen(defs);
+		char *t = helplen <= SIZE_MAX - deflen - 2
+			? malloc(helplen + deflen + 2) : NULL;
 		if (t) {
-		    char * te = t;
-		    if (help)
-			te = stpcpy(te, help);
-		    *te++ = ' ';
-		    strcpy(te, defs);
-		    defs = _free(defs);
+		    if (helplen)
+			memcpy(t, help, helplen);
+		    t[helplen] = ' ';
+		    memcpy(t + helplen + 1, defs, deflen);
+		    t[helplen + deflen + 1] = '\0';
+		    free(defs);
 		    defs = t;
 		}
 	    }
@@ -406,7 +428,8 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 	    case POPT_ARG_DOUBLE:
 	    case POPT_ARG_STRING:
 		*le++ = (opt->longName != NULL ? '=' : ' ');
-		le = stpcpy(le, argDescrip);
+		memcpy(le, argDescrip, arglen);
+		le += arglen;
 		break;
 	    default:
 		break;
@@ -419,7 +442,9 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 		*le++ = ((poptArgType(opt) == POPT_ARG_MAINCALL) ? ' ' :
 			 (poptArgType(opt) == POPT_ARG_ARGV) ? ' ' :
 			 opt->longName == NULL ? ' ' : '=');
-	    le = stpcpy(leo = le, argDescrip);
+	    leo = le;
+	    memcpy(le, argDescrip, arglen);
+	    le += arglen;
 
 	    /* Adjust for (possible) wide characters. */
 	    displaypad = (int)((le - leo) - stringDisplayWidth(argDescrip));
@@ -443,7 +468,6 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
     helpLength = strlen(help);
     while (helpLength > lineLength) {
 	const char * ch;
-	char format[16];
 
 	ch = help + lineLength - 1;
 	while (ch > help && !_isspaceptr(ch))
@@ -460,8 +484,7 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
 	{   char * fmthelp = xstrdup(help);
 	    if (fmthelp) {
 		fmthelp[ch - help] = '\0';
-		sprintf(format, "%%s\n%%%ds", (int) indentLength);
-		POPT_fprintf(fp, format, fmthelp, " ");
+		POPT_fprintf(fp, "%s\n%*s", fmthelp, (int)indentLength, " ");
 		free(fmthelp);
 	    }
 	}
@@ -473,11 +496,10 @@ static void singleOptionHelp(FILE * fp, columns_t columns,
     }
 
     if (helpLength) fprintf(fp, "%s\n", help);
-    help = NULL;
 
 out:
-    defs = _free(defs);
-    left = _free(left);
+    free(defs);
+    free(left);
 }
 
 /**
@@ -632,7 +654,11 @@ static size_t showHelpIntro(poptContext con, FILE * fp)
 
 void poptPrintHelp(poptContext con, FILE * fp, UNUSED(int flags))
 {
-    columns_t columns = calloc((size_t)1, sizeof(*columns));
+    columns_t columns;
+
+    if (fp == NULL)
+	return;
+    columns = calloc((size_t)1, sizeof(*columns));
 
     (void) showHelpIntro(con, fp);
     if (con->otherHelp)
@@ -848,9 +874,13 @@ static size_t showShortOptions(const struct poptOption * opt, FILE * fp,
 
 void poptPrintUsage(poptContext con, FILE * fp, UNUSED(int flags))
 {
-    columns_t columns = calloc((size_t)1, sizeof(*columns));
+    columns_t columns;
     struct poptDone_s done_buf;
     poptDone done = &done_buf;
+
+    if (fp == NULL)
+	return;
+    columns = calloc((size_t)1, sizeof(*columns));
 
     memset(done, 0, sizeof(*done));
     done->nopts = 0;

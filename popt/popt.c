@@ -235,6 +235,28 @@ void poptResetContext(poptContext con)
     return;
 }
 
+static char *formatOptionName(const char *longName, char shortName, int oneDash)
+{
+    size_t prefix = longName && !oneDash ? 2 : 1;
+    size_t len = longName ? strlen(longName) : 1;
+    char *s;
+
+    if (len >= SIZE_MAX - prefix)
+	return NULL;
+    s = malloc(prefix + len + 1);
+    if (s == NULL)
+	return NULL;
+    s[0] = '-';
+    if (prefix == 2)
+	s[1] = '-';
+    if (longName)
+	memcpy(s + prefix, longName, len);
+    else
+	s[prefix] = shortName;
+    s[prefix + len] = '\0';
+    return s;
+}
+
 /* Only one of longName, shortName should be set, not both. */
 static int handleExec(poptContext con,
 		const char * longName, char shortName)
@@ -274,19 +296,8 @@ static int handleExec(poptContext con,
     }
 
     i = con->finalArgvCount++;
-    if (con->finalArgv != NULL)	/* XXX can't happen */
-    {	char *s  = malloc((longName ? strlen(longName) : 0) + sizeof("--"));
-	if (s != NULL) {	/* XXX can't happen */
-	    con->finalArgv[i] = s;
-	    *s++ = '-';
-	    if (longName)
-		s = stpcpy( stpcpy(s, "-"), longName);
-	    else
-		*s++ = shortName;
-	    *s = '\0';
-	} else
-	    con->finalArgv[i] = NULL;
-    }
+    if (con->finalArgv != NULL)
+	con->finalArgv[i] = formatOptionName(longName, shortName, 0);
 
     return 1;
 }
@@ -408,9 +419,9 @@ static int handleAlias(poptContext con,
 static
 const char * findProgramPath(const char * argv0)
 {
-    char *path = NULL, *se;
-    const char *s = NULL;
+    char *path = NULL, *s = NULL, *se;
     char *t = NULL;
+    size_t size;
 
     if (argv0 == NULL) return NULL;	/* XXX can't happen */
 
@@ -423,25 +434,27 @@ const char * findProgramPath(const char * argv0)
 	return NULL;
 
     /* The return buffer in t is big enough for any path. */
-    if ((t = malloc(strlen(path) + strlen(argv0) + sizeof("/"))) != NULL)
+    size = strlen(path) + strlen(argv0) + sizeof("/");
+    if ((t = malloc(size)) != NULL)
     for (s = path; s && *s; s = se) {
+	int len;
 
 	/* Snip PATH element into [s,se). */
 	if ((se = strchr(s, ':')))
 	    *se++ = '\0';
 
 	/* Append argv0 to PATH element. */
-	(void) stpcpy(stpcpy(stpcpy(t, s), "/"), argv0);
+	len = snprintf(t, size, "%s/%s", s, argv0);
 
 	/* If file is executable, bingo! */
-	if (!access(t, X_OK))
+	if (len >= 0 && (size_t)len < size && !access(t, X_OK))
 	    break;
     }
 
     /* If no executable was found in PATH, return NULL. */
     if (!(s && *s) && t != NULL)
 	t = _free(t);
-    path = _free(path);
+    free(path);
 
     return t;
 }
@@ -451,7 +464,6 @@ static int execCommand(poptContext con)
     poptItem item = con->doExec;
     poptArgv argv = NULL;
     int argc = 0;
-    int rc;
     int ec = POPT_ERROR_ERRNO;
 
     if (item == NULL) /*XXX can't happen*/
@@ -466,9 +478,13 @@ static int execCommand(poptContext con)
     if (argv == NULL) return POPT_ERROR_MALLOC;
 
     if (!strchr(item->argv[0], '/') && con->execPath != NULL) {
-	char *s = malloc(strlen(con->execPath) + strlen(item->argv[0]) + sizeof("/"));
-	if (s)
-	    (void)stpcpy(stpcpy(stpcpy(s, con->execPath), "/"), item->argv[0]);
+	size_t size = strlen(con->execPath) + strlen(item->argv[0]) + sizeof("/");
+	char *s = malloc(size);
+	if (s) {
+	    int len = snprintf(s, size, "%s/%s", con->execPath, item->argv[0]);
+	    if (len < 0 || (size_t)len >= size)
+		s = _free(s);
+	}
 
 	argv[argc] = s;
     } else
@@ -497,10 +513,9 @@ static int execCommand(poptContext con)
     argv[argc] = NULL;
 
 #if defined(hpux) || defined(__hpux)
-    rc = setresgid(getgid(), getgid(),-1);
-    if (rc) goto exit;
-    rc = setresuid(getuid(), getuid(),-1);
-    if (rc) goto exit;
+    if (setresgid(getgid(), getgid(), -1) != 0
+     || setresuid(getuid(), getuid(), -1) != 0)
+	goto exit;
 #else
 /*
  * XXX " ... on BSD systems setuid() should be preferred over setreuid()"
@@ -508,15 +523,11 @@ static int execCommand(poptContext con)
  * XXX	from Norbert Warmuth <nwarmuth@privat.circular.de>
  */
 #if defined(HAVE_SETUID)
-    rc = setgid(getgid());
-    if (rc) goto exit;
-    rc = setuid(getuid());
-    if (rc) goto exit;
+    if (setgid(getgid()) != 0 || setuid(getuid()) != 0)
+	goto exit;
 #elif defined (HAVE_SETREUID)
-    rc = setregid(getgid(), getgid());
-    if (rc) goto exit;
-    rc = setreuid(getuid(), getuid());
-    if (rc) goto exit;
+    if (setregid(getgid(), getgid()) != 0 || setreuid(getuid(), getuid()) != 0)
+	goto exit;
 #else
     /* refuse to exec if we cannot drop suid/sgid privileges */
     if (getuid() != geteuid() || getgid() != getegid()) {
@@ -536,7 +547,7 @@ if (_popt_debug)
     }
 #endif
 
-    rc = execvp(argv[0], (char *const *)argv);
+    execvp(argv[0], (char *const *)argv);
 
     /* only reached on execvp() failure */
     con->execFail = xstrdup(argv[0]);
@@ -672,14 +683,19 @@ expandNextArg(poptContext con, const char * s)
 	    }
 	    s += sizeof("#:+") - 1;
 
-	    tn += strlen(a);
-	    {   size_t pos = (size_t) (te - t);
+	    {   size_t pos = (size_t) (te - t), len = strlen(a);
+		if (len > SIZE_MAX - tn) {
+		    free(t);
+		    return NULL;
+		}
+		tn += len;
 		if ((t_tmp = realloc(t, tn)) == NULL) {	/* XXX can't happen */
 		    free(t);
 		    return NULL;
 		}
 		t = t_tmp;
-		te = stpcpy(t + pos, a);
+		memcpy(t + pos, a, len);
+		te = t + pos + len;
 	    }
 	    continue;
 	    break;
@@ -891,7 +907,7 @@ int poptSaveBits(poptBits * bitsp,
 	if (rc)
 	    break;
     }
-    tbuf = _free(tbuf);
+    free(tbuf);
     return rc;
 }
 
@@ -929,6 +945,7 @@ static long long poptRandomValue(long long limit)
     return random() % limit + 1;
 #else
     /* XXX avoid adding POPT_ERROR_UNIMPLEMENTED to minimize i18n churn. */
+    (void)limit;
     return POPT_ERROR_BADOPERATION;
 #endif
 }
@@ -1439,21 +1456,8 @@ int poptGetNextOpt(poptContext con)
 	}
 
 	if (con->finalArgv != NULL)
-	{   char *s = malloc((opt->longName ? strlen(opt->longName) : 0) + sizeof("--"));
-	    if (s != NULL) {	/* XXX can't happen */
-		con->finalArgv[con->finalArgvCount++] = s;
-		*s++ = '-';
-		if (opt->longName) {
-		    if (!F_ISSET(opt, ONEDASH))
-			*s++ = '-';
-		    s = stpcpy(s, opt->longName);
-		} else {
-		    *s++ = opt->shortName;
-		    *s = '\0';
-		}
-	    } else
-		con->finalArgv[con->finalArgvCount++] = NULL;
-	}
+	    con->finalArgv[con->finalArgvCount++] =
+		formatOptionName(opt->longName, opt->shortName, F_ISSET(opt, ONEDASH));
 
 	if (opt->arg && poptArgType(opt) == POPT_ARG_NONE)
 	    ;
