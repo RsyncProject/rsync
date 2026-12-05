@@ -25,8 +25,12 @@ elif ! sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no
 fi
 
 real_ssh=$(command -v ssh)
+case "$real_ssh" in
+    /*) ;;
+    *) real_ssh="$PWD/$real_ssh" ;;
+esac
 bin="${RUNNER_TEMP:?}/rsync-vm-bin"
 mkdir "$bin"
+ln -s "$real_ssh" "$bin/ssh-real"
 install -m 0755 .github/scripts/vm-ssh.sh "$bin/ssh"
-printf 'RSYNC_VM_SSH=%s\n' "$real_ssh" >>"${GITHUB_ENV:?}"
 printf '%s\n' "$bin" >>"${GITHUB_PATH:?}"

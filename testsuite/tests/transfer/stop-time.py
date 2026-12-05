@@ -27,6 +27,19 @@ proc = run_rsync('-a', '--stop-at=2000-01-01T00:00', f'{src}/', f'{TODIR}/',
 if proc.returncode == 0:
     test_fail("--stop-at with a past time was not rejected")
 
+for opt in (
+    '--stop-at=20270101000000',
+    '--stop-at=2147483648-01-01T00:00',
+    '--stop-at=4294969333-01-01T00:00',
+    '--stop-at=2037-01-01T4294967296:00',
+):
+    rmtree(TODIR)
+    proc = run_rsync('-a', opt, f'{src}/', f'{TODIR}/',
+                     check=False, capture_output=True)
+    if proc.returncode == 0 or 'invalid --stop-at format' not in proc.stderr:
+        test_fail(f"{opt} was not rejected cleanly "
+                  f"(rc={proc.returncode}, stderr={proc.stderr!r})")
+
 rmtree(TODIR)
 run_rsync('-a', '--stop-after=60', f'{src}/', f'{TODIR}/')
 for rel in rels:
