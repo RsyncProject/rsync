@@ -33,7 +33,7 @@ def _test(context: TestContext):
     target.write_text('old data\n', encoding='ascii')
     batch = context.scratch / 'batch'
     version = json.loads(run_rsync('-VV', capture_output=True).stdout)
-    native = version['capabilities'].get('fileflags', False)
+    native = version['capabilities']['preserve_nodump']
 
     def refuse(options, *paths, diagnostic):
         result = subprocess.run(rsync_argv(*options, *map(str, paths)), input='',
@@ -42,10 +42,15 @@ def _test(context: TestContext):
         assert target.read_text(encoding='ascii') == 'old data\n'
         assert not list(batch.parent.glob('batch*'))
 
-    if not native:
-        refuse(['--fileflags'], source, target, diagnostic='--fileflags is not supported')
+    for flag in ('--fileflags', '--no-fileflags'):
+        refuse([flag], source, target, diagnostic=f'{flag}: unknown option')
 
-    run_rsync('--fileflags', '--no-fileflags', '--ignore-times', str(source), str(target))
+    if not native:
+        refuse(['--preserve-nodump'], source, target,
+               diagnostic='--preserve-nodump is not supported')
+
+    run_rsync('--preserve-nodump', '--no-preserve-nodump', '--ignore-times',
+              str(source), str(target))
     assert target.read_text(encoding='ascii') == 'new data\n'
     target.write_text('old data\n', encoding='ascii')
 
@@ -53,16 +58,17 @@ def _test(context: TestContext):
         return
 
     for flag in ('--write-batch', '--only-write-batch'):
-        refuse(['--fileflags', f'{flag}={batch}'], source, target, diagnostic='batch')
-    refuse(['--fileflags', f'--read-batch={batch}'], target, diagnostic='batch')
-    refuse(['--server', '--fileflags'], '.', target, diagnostic='local transfers')
-    refuse(['--fileflags', '-e', '/no-such-remote-shell'], source, 'host:target',
+        refuse(['--preserve-nodump', f'{flag}={batch}'], source, target, diagnostic='batch')
+    refuse(['--preserve-nodump', f'--read-batch={batch}'], target, diagnostic='batch')
+    refuse(['--server', '--preserve-nodump'], '.', target, diagnostic='local transfers')
+    refuse(['--preserve-nodump', '-e', '/no-such-remote-shell'], source, 'host:target',
            diagnostic='local transfers')
-    refuse(['--fileflags'], 'host::module/record', target, diagnostic='local transfers')
+    refuse(['--preserve-nodump'], 'host::module/record', target, diagnostic='local transfers')
     for flag in ('--inplace', '--partial', '--delay-updates', '--backup', '--hard-links',
-                 '--insecure-links', '-M--no-fileflags', f'--temp-dir={context.scratch}',
+                 '--insecure-links', '-M--no-preserve-nodump', f'--temp-dir={context.scratch}',
                  f'--link-dest={context.source}'):
-        refuse(['--fileflags', flag], source, target, diagnostic='--fileflags cannot be combined')
+        refuse(['--preserve-nodump', flag], source, target,
+               diagnostic='--preserve-nodump cannot be combined')
 
     nodump = stat.UF_NODUMP
     hidden = stat.UF_HIDDEN
@@ -84,7 +90,7 @@ def _test(context: TestContext):
                         if version['capabilities'].get(capability)]
 
     def transfer(*options, check=True):
-        return run_rsync('-a', '--fileflags', *options, f'{context.source}/',
+        return run_rsync('-a', '--preserve-nodump', *options, f'{context.source}/',
                          f'{context.destination}/', check=check, capture_output=True)
 
     try:
@@ -163,7 +169,8 @@ def _test(context: TestContext):
     target.write_text('keep old data\n', encoding='ascii')
     baseline = target.stat()
     entries = sorted(path.name for path in context.destination.iterdir())
-    result = subprocess.run(rsync_argv('--fileflags', '--ignore-times', str(source), str(target)),
+    result = subprocess.run(rsync_argv('--preserve-nodump', '--ignore-times',
+                                      str(source), str(target)),
                             env={**os.environ, 'LD_PRELOAD': str(library)},
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 23 and 'failed to set file flags' in result.stderr, result.stderr

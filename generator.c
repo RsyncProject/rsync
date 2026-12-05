@@ -2230,7 +2230,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		if (preserve_fileflags && statret == 0 && stype != FT_DIR) {
 			if (is_dir < 0)
 				goto cleanup;
-			rprintf(FERROR_XFER, "--fileflags refuses to replace a non-directory with %s\n",
+			rprintf(FERROR_XFER, "--preserve-nodump refuses to replace a non-directory with %s\n",
 				full_fname(fname));
 			goto skipping_dir_contents;
 		}
@@ -2585,7 +2585,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
       }
       /* Do not remove the old entry before the receiver can set the staged flags. */
       if (preserve_fileflags) {
-          rprintf(FERROR_XFER, "--fileflags refuses to replace a non-regular file with %s\n",
+          rprintf(FERROR_XFER, "--preserve-nodump refuses to replace a non-regular file with %s\n",
               full_fname(fname));
           goto cleanup;
       }

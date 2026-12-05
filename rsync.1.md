@@ -575,7 +575,7 @@ has its own detailed description later in this manpage.
 --chmod-dest=CHMOD       set backup permissions with --fake-super
 --acls, -A               preserve ACLs (implies --perms)
 --xattrs, -X             preserve extended attributes
---fileflags              preserve FreeBSD nodump flags in local transfers
+--preserve-nodump        preserve the FreeBSD nodump flag in local transfers
 --owner, -o              preserve owner (super-user only)
 --group, -g              preserve group
 --devices                preserve device files (super-user only)
@@ -997,7 +997,7 @@ sign) if you want the local shell to expand it.
     This is equivalent to `-rlptgoD`.  It is a quick way of saying you want
     recursion and want to preserve almost everything.  Be aware that it does
     **not** include preserving ACLs (`-A`), xattrs (`-X`), atimes (`-U`),
-    creation times (`-N`), [`--fileflags`](#opt) or hard links (`-H`).
+    creation times (`-N`), [`--preserve-nodump`](#opt) or hard links (`-H`).
 
     The only exception to the above equivalence is when [`--files-from`](#opt)
     is specified, in which case [`-r`](#opt) is not implied.
@@ -1769,7 +1769,7 @@ sign) if you want the local shell to expand it.
     those used by [`--fake-super`](#opt)) unless you repeat the option (e.g. `-XX`).
     This "copy all xattrs" mode cannot be used with [`--fake-super`](#opt).
 
-0.  `--fileflags`
+0.  `--preserve-nodump`
 
     Preserve the native FreeBSD `nodump` flag (`UF_NODUMP`) on regular files
     and directories. Other source flags are ignored. A flag-only update keeps
@@ -1787,7 +1787,7 @@ sign) if you want the local shell to expand it.
     `--partial-dir`, `--delay-updates`, `--temp-dir`, `--compare-dest`,
     `--copy-dest`, `--link-dest`, `--hard-links`, `--fake-super`,
     `--copy-devices`, `--write-devices`, `--keep-dirlinks`, `--insecure-links`
-    or `--remote-option`. Disable it with `--no-fileflags`.
+    or `--remote-option`. Disable it with `--no-preserve-nodump`.
 
 0.  `--chmod=CHMOD`
 
@@ -3732,7 +3732,7 @@ sign) if you want the local shell to expand it.
       changed value.  Note that if you are sending files to an rsync prior to
       3.0.1 (April 2008), this change flag will be present only for checksum-differing
       regular files.
-      In a local [`--fileflags`](#opt) transfer, `c` also reports a `nodump`
+      In a local [`--preserve-nodump`](#opt) transfer, `c` also reports a `nodump`
       difference on a regular file or directory.
     - A `s` means the size of a regular file is different and will be updated
       by the file transfer.

@@ -95,7 +95,7 @@ static BOOL fileflags_allow_delete(const char *path)
 			return True;
 		errno = EPERM;
 	}
-	rsyserr(FERROR_XFER, errno, "refusing to delete %s with --fileflags", full_fname(path));
+	rsyserr(FERROR_XFER, errno, "refusing to delete %s with --preserve-nodump", full_fname(path));
 	return False;
 }
 #endif
