@@ -1154,21 +1154,19 @@ int idn_to_ascii(const char *name, int from_locale, char *buf, size_t buflen)
  * Split a string into tokens based (usually) on whitespace & commas.  If the
  * string starts with a comma (after skipping any leading whitespace), then
  * splitting is done only on commas. No empty tokens are ever returned. */
-char *conf_strtok(char *str)
+char *conf_strtok(char *str, struct conf_token_state *state)
 {
-	static int commas_only = 0;
-
 	if (str) {
-		while (isSpace(str)) str++;
-		if (*str == ',') {
-			commas_only = 1;
+		while (isSpace(str))
 			str++;
-		} else
-			commas_only = 0;
+		state->commas_only = *str == ',';
 	}
 
-	while (commas_only) {
-		char *end, *tok = strtok(str, ",");
+	if (!state->commas_only)
+		return strtok_r(str, " ,\t\r\n", &state->next);
+
+	for (;; str = NULL) {
+		char *end, *tok = strtok_r(str, ",", &state->next);
 		if (!tok)
 			return NULL;
 		/* Trim just leading and trailing whitespace. */
@@ -1179,10 +1177,7 @@ char *conf_strtok(char *str)
 			*--end = '\0';
 		if (*tok)
 			return tok;
-		str = NULL;
 	}
-
-	return strtok(str, " ,\t\r\n");
 }
 
 /* Join strings p1 & p2 into "dest" with a guaranteed '/' between them.  (If
@@ -1852,10 +1847,11 @@ char *timestring(time_t t)
 		strlcpy(TimeBuf, "(time out of range)", sizeof buffers[0]);
 		return TimeBuf;
 	}
-	len = snprintf(TimeBuf, sizeof buffers[0], "%4d/%02d/%02d %02d:%02d:%02d",
-		 (int)tm->tm_year + 1900, (int)tm->tm_mon + 1, (int)tm->tm_mday,
-		 (int)tm->tm_hour, (int)tm->tm_min, (int)tm->tm_sec);
-	assert(len > 0); /* Silence gcc warning */
+	len = snprintf(TimeBuf, sizeof buffers[0], "%4lld/%02d/%02d %02d:%02d:%02d",
+		 (long long)tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+		 tm->tm_hour, tm->tm_min, tm->tm_sec);
+	if (len < 0 || (size_t)len >= sizeof buffers[0])
+		strlcpy(TimeBuf, "(time out of range)", sizeof buffers[0]);
 
 	return TimeBuf;
 }

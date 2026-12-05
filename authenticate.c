@@ -252,7 +252,8 @@ static const char *check_secret(int module, const char *user, const char *group,
 	/* Try to find a line that starts with the user (or @group) name and a ':'. */
 	err = "secret not found";
 	while ((user || group) && fgets(line, sizeof line, fh) != NULL) {
-		const char **ptr, *s = strtok(line, "\n\r");
+		char *save = NULL;
+		const char **ptr, *s = strtok_r(line, "\n\r", &save);
 		int len;
 		if (!s)
 			continue;
@@ -361,6 +362,7 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 	int group_match = -1;
 	char *tok, *pass;
 	char opt_ch = '\0';
+	struct conf_token_state tokens = {0};
 
 	if (use_pam) {
 #ifndef SUPPORT_PAM
@@ -428,7 +430,7 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 	 * on whitespace here tore such an entry apart, so the rule the admin wrote
 	 * never matched and a rule they never wrote appeared from its tail.  The
 	 * daemon's gid field already uses this parser (clientserver.c). */
-	for (tok = conf_strtok(users); tok; tok = conf_strtok(NULL)) {
+	for (tok = conf_strtok(users, &tokens); tok; tok = conf_strtok(NULL, &tokens)) {
 		char *opts;
 		/* See if the user appended :deny, :ro, or :rw. */
 		if ((opts = strchr(tok, ':')) != NULL) {

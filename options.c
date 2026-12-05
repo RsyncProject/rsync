@@ -359,7 +359,10 @@ static int itemize_changes = 0;
 static int refused_delete, refused_archive_part, refused_compress;
 static int refused_partial, refused_progress, refused_delete_before;
 static int refused_delete_during;
-static int refused_inplace, refused_no_iconv;
+static int refused_inplace;
+#ifdef ICONV_OPTION
+static int refused_no_iconv;
+#endif
 static BOOL usermap_via_chown, groupmap_via_chown;
 static char *outbuf_mode;
 static char *bwlimit_arg, *max_size_arg, *min_size_arg;
@@ -1192,8 +1195,10 @@ static void set_refuse_options(void)
 				refused_progress = op->val;
 			else if (strcmp("inplace", op->longName) == 0)
 				refused_inplace = op->val;
+#ifdef ICONV_OPTION
 			else if (strcmp("no-iconv", op->longName) == 0)
 				refused_no_iconv = op->val;
+#endif
 			break;
 		}
 	}

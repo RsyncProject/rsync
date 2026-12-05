@@ -85,7 +85,7 @@ init_stat_x(stat_x *sx_p)
 }
 
 static inline void
-free_stat_x(stat_x *sx_p)
+free_stat_x(UNUSED(stat_x *sx_p))
 {
 #ifdef SUPPORT_ACLS
     {

@@ -510,11 +510,15 @@ void match_sums(int f, struct sum_struct *s, struct map_struct *buf, OFF_T len)
 	 * off as long as the checksum doesn't happen to be that, in
 	 * which case we turn the last 0 bit into a 1. */
 	if (buf && buf->status != 0) {
+		const int sum_len = xfer_sum_len;
 		int i;
-		for (i = 0; i < xfer_sum_len && sender_file_sum[i] == 0; i++) {}
-		memset(sender_file_sum, 0, xfer_sum_len);
-		if (i == xfer_sum_len && i > 0)
-			sender_file_sum[i-1]++;
+
+		if (sum_len < 0 || (size_t)sum_len > sizeof sender_file_sum)
+			exit_cleanup(RERR_UNSUPPORTED);
+		for (i = 0; i < sum_len && sender_file_sum[i] == 0; i++) {}
+		memset(sender_file_sum, 0, (size_t)sum_len);
+		if (i == sum_len && i > 0)
+			sender_file_sum[i-1] = 1;
 	}
 
 	if (DEBUG_GTE(DELTASUM, 2))

@@ -251,7 +251,7 @@ static void print_info_flags(enum logcode f)
 static void output_nno_list(enum logcode f, const char *name, struct name_num_obj *nno)
 {
 	char namebuf[64], tmpbuf[256];
-	char *tok, *next_tok;
+	char *tok, *next_tok, *save = NULL;
 	static const char * const comma = ",";
 	char *cp;
 
@@ -273,8 +273,8 @@ static void output_nno_list(enum logcode f, const char *name, struct name_num_ob
 
 	printf(",\n  \"%s\": [\n   ", namebuf);
 
-	for (tok = strtok(tmpbuf, " "); tok; tok = next_tok) {
-		next_tok = strtok(NULL, " ");
+	for (tok = strtok_r(tmpbuf, " ", &save); tok; tok = next_tok) {
+		next_tok = strtok_r(NULL, " ", &save);
 		if (*tok != '(') /* Ignore the aliases in the JSON output */
 			printf(" \"%s\"%s", tok, comma + (next_tok ? 0 : 1));
 	}

@@ -245,8 +245,10 @@ struct sender_source_root {
 };
 
 static struct sender_source_root *sender_source_roots;
+#if defined AT_FDCWD && defined O_NOFOLLOW && defined O_DIRECTORY
 static struct sender_source_root *sender_source_root_fd_owner;
 static int sender_source_root_fd = -1;
+#endif
 
 static int sender_source_full_path(const char *path, char *full, size_t full_size)
 {
@@ -402,12 +404,14 @@ int open_sender_source_path(const char *path, int flags, int *matched)
 
 void clear_sender_source_roots(void)
 {
+#if defined AT_FDCWD && defined O_NOFOLLOW && defined O_DIRECTORY
 	if (sender_source_root_fd >= 0) {
 		reset_dir_fd_cache();
 		close(sender_source_root_fd);
 	}
 	sender_source_root_fd = -1;
 	sender_source_root_fd_owner = NULL;
+#endif
 	while (sender_source_roots) {
 		struct sender_source_root *root = sender_source_roots;
 		sender_source_roots = root->next;

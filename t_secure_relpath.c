@@ -216,8 +216,10 @@ int main(int argc, char **argv)
 	check_unc_root("//server//path", 0);
 	check_unc_root(NULL, 0);
 
-	mkdir("subdir", 0755);
-	symlink("subdir", "alias");
+	if (mkdir("subdir", 0755) < 0 || symlink("subdir", "alias") < 0) {
+		perror("create subdir and alias");
+		return 2;
+	}
 
 	/* Each of these relpaths must be rejected with EINVAL at the
 	 * secure_relative_open() front door. ".." is the actual one-level
