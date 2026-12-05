@@ -11,7 +11,8 @@ coproc FILTER {
 filter_pid=$!
 coproc_fd=${FILTER[1]}
 exec {stderr_fd}>&"$coproc_fd"
-"$RSYNC_VM_SSH" "$@" 2>&"$stderr_fd" &
+# An asynchronous command would otherwise read from /dev/null.
+"$RSYNC_VM_SSH" "$@" <&0 2>&"$stderr_fd" &
 ssh_pid=$!
 exec {coproc_fd}>&-
 exec {stderr_fd}>&-

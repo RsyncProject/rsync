@@ -3,6 +3,8 @@ from io import StringIO
 import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,18 @@ diagnostics = runpy.run_path(str(Path(__file__).with_name('diagnostics.py')))
 
 
 class Diagnostics(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('bash') and shutil.which('sh'), 'VM SSH test needs bash and sh')
+    def test_vm_ssh_preserves_binary_stdin(self):
+        wrapper = Path(__file__).with_name('vm-ssh.sh')
+        payload = b'rsync protocol\0\xff\n'
+        result = subprocess.run(
+            ['bash', str(wrapper), '-c', 'cat; printf "%s\\n" "transport diagnostic" >&2; exit 13'],
+            env=dict(os.environ, RSYNC_VM_SSH=shutil.which('sh')),
+            input=payload, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 13)
+        self.assertEqual(result.stdout, payload)
+        self.assertEqual(result.stderr, b'transport diagnostic\n')
+
     def test_helper_runner_covers_the_roster(self):
         with tempfile.TemporaryDirectory(prefix='rsync-helpers-') as directory:
             root = Path(directory)
