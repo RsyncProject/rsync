@@ -4,7 +4,7 @@
 
 - Add local FIFO transfers on supported Linux builds with `--stream-source`.
   Require an exact byte count and EOF before replacing a regular destination.
-- Add `--fileflags` to preserve the native `nodump` flag on regular files and
+- Add `--preserve-nodump` to preserve the native `nodump` flag on regular files and
   directories in local FreeBSD transfers.
 - Accept `TCP_CONGESTION=NAME` in socket options on supported Linux builds.
   Distinguish unknown names, unavailable options and malformed values.

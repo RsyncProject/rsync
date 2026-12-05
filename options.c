@@ -671,8 +671,8 @@ static struct poptOption long_options[] = {
   {"xattrs",          'X', POPT_ARG_NONE,   0, 'X', 0, 0 },
   {"no-xattrs",        0,  POPT_ARG_VAL,    &preserve_xattrs, 0, 0, 0 },
   {"no-X",             0,  POPT_ARG_VAL,    &preserve_xattrs, 0, 0, 0 },
-  {"fileflags",        0,  POPT_ARG_VAL,    &preserve_fileflags, 1, 0, 0 },
-  {"no-fileflags",     0,  POPT_ARG_VAL,    &preserve_fileflags, 0, 0, 0 },
+  {"preserve-nodump",  0,  POPT_ARG_VAL,    &preserve_fileflags, 1, 0, 0 },
+  {"no-preserve-nodump", 0, POPT_ARG_VAL,   &preserve_fileflags, 0, 0, 0 },
   {"times",           't', POPT_ARG_VAL,    &preserve_mtimes, 1, 0, 0 },
   {"no-times",         0,  POPT_ARG_VAL,    &preserve_mtimes, 0, 0, 0 },
   {"no-t",             0,  POPT_ARG_VAL,    &preserve_mtimes, 0, 0, 0 },
@@ -2433,7 +2433,7 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 	if (preserve_fileflags) {
 #ifndef SUPPORT_FILEFLAGS
-		strlcpy(err_buf, "--fileflags is not supported by this build\n", sizeof err_buf);
+		strlcpy(err_buf, "--preserve-nodump is not supported by this build\n", sizeof err_buf);
 		goto cleanup;
 #else
 		const char *conflict = read_batch ? "--read-batch"
@@ -2450,11 +2450,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		    : keep_dirlinks ? "--keep-dirlinks"
 		    : insecure_links ? "--insecure-links" : NULL;
 		if (am_server || am_daemon) {
-			strlcpy(err_buf, "--fileflags is only supported for local transfers\n", sizeof err_buf);
+			strlcpy(err_buf, "--preserve-nodump is only supported for local transfers\n", sizeof err_buf);
 			goto cleanup;
 		}
 		if (conflict) {
-			snprintf(err_buf, sizeof err_buf, "--fileflags cannot be combined with %s\n", conflict);
+			snprintf(err_buf, sizeof err_buf, "--preserve-nodump cannot be combined with %s\n", conflict);
 			goto cleanup;
 		}
 #endif
