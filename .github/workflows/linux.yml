@@ -231,7 +231,7 @@ jobs:
               xxhash xxhash-devel \
               libidn2 libidn2-devel
           alternatives --set python3 /usr/bin/python3.9
-          pip3 install commonmark
+          sh .github/scripts/prepare-manpages.sh
       - name: Platform
         run: python3 -S .github/scripts/check-platform.py almalinux --release 8 --arch x86_64
       - name: Configure

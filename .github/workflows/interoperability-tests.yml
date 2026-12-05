@@ -152,7 +152,7 @@ jobs:
           cache: false
       - name: Install dependencies
         run: |
-          brew install automake openssl xxhash zstd lz4 libidn2
+          sh .github/scripts/prepare-macos.sh
           echo "$(brew --prefix openssl)/bin" >>"$GITHUB_PATH"
       - name: Configure
         run: |

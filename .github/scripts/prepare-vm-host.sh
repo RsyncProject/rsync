@@ -18,11 +18,15 @@ esac
 
 if [ "$mode" = update-first ]; then
     sh .github/scripts/ubuntu-apt.sh update
-    exec sh .github/scripts/ubuntu-apt.sh install -y "$@"
+    sh .github/scripts/ubuntu-apt.sh install -y "$@"
+elif ! sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"; then
+    sh .github/scripts/ubuntu-apt.sh update -q
+    sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
 fi
 
-if sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"; then
-    exit 0
-fi
-sh .github/scripts/ubuntu-apt.sh update -q
-exec sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
+real_ssh=$(command -v ssh)
+bin="${RUNNER_TEMP:?}/rsync-vm-bin"
+mkdir "$bin"
+install -m 0755 .github/scripts/vm-ssh.sh "$bin/ssh"
+printf 'RSYNC_VM_SSH=%s\n' "$real_ssh" >>"${GITHUB_ENV:?}"
+printf '%s\n' "$bin" >>"${GITHUB_PATH:?}"
