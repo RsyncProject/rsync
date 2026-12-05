@@ -30,9 +30,5 @@ struct test {
 #define ACTUAL_SIZE	SIZEOF(struct test)
 #define EXPECTED_SIZE	(SIZEOF(union file_extras) * ARRAY_LEN + SIZEOF(int64))
 
- int main(UNUSED(int argc), UNUSED(char *argv[]))
-{
-	static int test_array[1 - 2 * (ACTUAL_SIZE != EXPECTED_SIZE)];
-	test_array[0] = 0;
-	return 0;
-}
+/* Reject a candidate layout at compile time without allocating storage. */
+typedef char check_extra_rounding[ACTUAL_SIZE == EXPECTED_SIZE ? 1 : -1];

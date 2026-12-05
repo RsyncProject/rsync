@@ -255,34 +255,40 @@ static ssize_t read_xattr(int attrfd, void *buf, size_t buflen)
 {
 	STRUCT_STAT sb;
 	ssize_t ret;
+	int saved_errno;
 
 	if (fstat(attrfd, &sb) < 0)
 		ret = -1;
-	else if (sb.st_size > SSIZE_MAX) {
+	else if (sb.st_size < 0 || sb.st_size > SSIZE_MAX) {
 		errno = ERANGE;
 		ret = -1;
 	} else if (buflen == 0)
 		ret = sb.st_size;
-	else if (sb.st_size > buflen) {
+	else if ((size_t)sb.st_size > buflen) {
 		errno = ERANGE;
 		ret = -1;
 	} else {
+		size_t size = (size_t)sb.st_size;
 		size_t bufpos;
-		for (bufpos = 0; bufpos < sb.st_size; ) {
-			ssize_t cnt = read(attrfd, (char*)buf + bufpos, sb.st_size - bufpos);
+
+		ret = (ssize_t)size;
+		for (bufpos = 0; bufpos < size; ) {
+			ssize_t cnt = read(attrfd, (char*)buf + bufpos, size - bufpos);
 			if (cnt <= 0) {
 				if (cnt < 0 && errno == EINTR)
 					continue;
-				bufpos = -1;
+				if (cnt == 0)
+					errno = EIO;
+				ret = -1;
 				break;
 			}
 			bufpos += cnt;
 		}
-		ret = bufpos;
 	}
 
+	saved_errno = errno;
 	close(attrfd);
-
+	errno = saved_errno;
 	return ret;
 }
 

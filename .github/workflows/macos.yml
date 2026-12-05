@@ -38,9 +38,9 @@ jobs:
         run: python3 -S .github/scripts/check-platform.py macos --release "${{ matrix.release }}" --arch "${{ matrix.arch }}"
       - name: Install dependencies
         run: |
-          brew install automake openssl xxhash zstd lz4 libidn2
-          pip3 install --user --break-system-packages commonmark
+          sh .github/scripts/prepare-macos.sh
           echo "$(brew --prefix)/bin" >>"$GITHUB_PATH"
+          sh .github/scripts/prepare-manpages.sh
           mkdir -p test-results
       - name: Configure
         run: |

@@ -887,7 +887,7 @@ static BOOL parse_socket_integer(const char *text, int *value)
 /* Set user socket options. */
 void set_socket_options(int fd, char *options)
 {
-	char *tok;
+	char *tok, *save = NULL;
 
 	if (!options || !*options)
 		return;
@@ -896,7 +896,7 @@ void set_socket_options(int fd, char *options)
 	if (!options)
 		out_of_memory("set_socket_options");
 
-	for (tok = strtok(options, " \t,"); tok; tok = strtok(NULL, " \t,")) {
+	for (tok = strtok_r(options, " \t,", &save); tok; tok = strtok_r(NULL, " \t,", &save)) {
 		const struct socket_option *option;
 		int number = 1;
 		char *value = strchr(tok, '=');

@@ -3,6 +3,8 @@ from io import StringIO
 import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,37 @@ diagnostics = runpy.run_path(str(Path(__file__).with_name('diagnostics.py')))
 
 
 class Diagnostics(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('sh'),
+                         'VM SSH test needs POSIX, bash and sh')
+    def test_installed_vm_ssh_in_forwarding_environment(self):
+        scripts = Path(__file__).resolve().parent
+        payload = b'rsync protocol\0\xff\n'
+        with tempfile.TemporaryDirectory(prefix='rsync-vm-ssh-') as directory:
+            root = Path(directory)
+            setup_scripts = root / '.github/scripts'
+            setup_scripts.mkdir(parents=True)
+            for name in ('prepare-vm-host.sh', 'vm-ssh.sh'):
+                shutil.copyfile(scripts / name, setup_scripts / name)
+            (setup_scripts / 'ubuntu-apt.sh').write_text('exit 0\n', encoding='ascii')
+            original_bin = root / 'original-bin'
+            original_bin.mkdir()
+            (original_bin / 'ssh').symlink_to(shutil.which('sh'))
+            path_file = root / 'github-path'
+            path = os.environ['PATH']
+            subprocess.run(['sh', str(setup_scripts / 'prepare-vm-host.sh'), 'update-first', 'base'],
+                           cwd=root, env=dict(os.environ, PATH=os.pathsep.join((str(original_bin), path)),
+                                              RUNNER_TEMP=str(root), GITHUB_PATH=str(path_file),
+                                              GITHUB_ENV=str(root / 'github-env')),
+                           check=True, timeout=10)
+            # The detached forwarder keeps PATH and the tracking ID, not the job environment.
+            env = dict(PATH=os.pathsep.join((path_file.read_text().strip(), path)),
+                       RUNNER_TRACKING_ID='test')
+            result = subprocess.run(['ssh', '-c', 'cat; echo "transport diagnostic" >&2; exit 13'],
+                                    env=env, input=payload, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 13)
+        self.assertEqual(result.stdout, payload)
+        self.assertEqual(result.stderr, b'transport diagnostic\n')
+
     def test_helper_runner_covers_the_roster(self):
         with tempfile.TemporaryDirectory(prefix='rsync-helpers-') as directory:
             root = Path(directory)

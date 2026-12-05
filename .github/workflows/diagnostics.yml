@@ -221,7 +221,7 @@ jobs:
           sh .github/scripts/ubuntu-apt.sh "$@" update
           sh .github/scripts/ubuntu-apt.sh "$@" install -y --no-install-recommends \
             "clang-$LLVM_MAJOR" "clang-tools-$LLVM_MAJOR" cppcheck acl libacl1-dev attr libattr1-dev \
-            liblz4-dev libidn2-dev libzstd-dev libxxhash-dev libpopt-dev libssl-dev openssl
+            liblz4-dev libidn2-dev libzstd-dev libxxhash-dev libssl-dev openssl
       - name: Tool versions
         run: |
           "clang-$LLVM_MAJOR" --version
@@ -229,7 +229,13 @@ jobs:
       - name: Configure
         run: |
           "scan-build-$LLVM_MAJOR" --use-cc="clang-$LLVM_MAJOR" --use-c++="clang++-$LLVM_MAJOR" \
-            ./configure --with-rrsync --disable-md2man
+            ./configure --with-rrsync --disable-md2man --with-included-popt
+      - name: Bundled popt hash
+        run: |
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -o "$RUNNER_TEMP/t_popt_hash" t_popt_hash.c
+          "$RUNNER_TEMP/t_popt_hash"
       - name: Clang static analyser
         run: python3 -B -S .github/scripts/diagnostics.py scan "$LLVM_MAJOR"
       - name: Cppcheck

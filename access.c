@@ -329,12 +329,12 @@ enum unix_access { UNIX_ACCESS_NONE, UNIX_ACCESS_MODULE, UNIX_ACCESS_PROXY };
 static int access_match(const char *list, const char *addr, const char **host_ptr,
 			int deny, enum unix_access unix_access)
 {
-	char *tok;
+	char *tok, *save = NULL;
 	char *list2 = strdup(list);
 
 	strlower(list2);
 
-	for (tok = strtok(list2, " ,\t"); tok; tok = strtok(NULL, " ,\t")) {
+	for (tok = strtok_r(list2, " ,\t", &save); tok; tok = strtok_r(NULL, " ,\t", &save)) {
 		int match;
 		if (strcmp(tok, "unix:") == 0)
 			match = unix_access != UNIX_ACCESS_NONE;

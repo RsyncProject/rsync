@@ -507,7 +507,7 @@ static int same_mtime(struct file_struct *file, STRUCT_STAT *st, int extra_accur
 }
 
 int set_file_attrs(const char *fname, struct file_struct *file, stat_x *sxp,
-		   const char *fnamecmp, int flags)
+		   UNUSED(const char *fnamecmp), int flags)
 {
 	int updated = 0;
 	int attr_error = 0;
