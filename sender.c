@@ -481,7 +481,7 @@ void successful_send(int ndx)
 }
 
 static void write_ndx_and_attrs(int f_out, int ndx, int iflags,
-				const char *fname, struct file_struct *file,
+				UNUSED(const char *fname), UNUSED(struct file_struct *file),
 				uchar fnamecmp_type, char *buf, int len)
 {
 	write_ndx(f_out, ndx);

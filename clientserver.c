@@ -792,6 +792,7 @@ static int rsync_module(int f_in, int f_out, int i, const char *addr, const char
 	int save_munge_symlinks;
 	pid_t pre_exec_pid = 0;
 	char *request = NULL;
+	struct conf_token_state gid_tokens = {0};
 
 	set_env_str("RSYNC_MODULE_NAME", name);
 
@@ -880,7 +881,7 @@ static int rsync_module(int f_in, int f_out, int i, const char *addr, const char
 	} else
 		set_uid = 0;
 
-	p = *lp_gid(module_id) ? conf_strtok(lp_gid(module_id)) : NULL;
+	p = *lp_gid(module_id) ? conf_strtok(lp_gid(module_id), &gid_tokens) : NULL;
 	if (p) {
 		/* The "*" gid must be the first item in the list. */
 		if (strcmp(p, "*") == 0) {
@@ -897,7 +898,7 @@ static int rsync_module(int f_in, int f_out, int i, const char *addr, const char
 #endif
 		} else if (add_a_group(f_out, p) < 0)
 			return -1;
-		while ((p = conf_strtok(NULL)) != NULL) {
+		while ((p = conf_strtok(NULL, &gid_tokens)) != NULL) {
 #if defined HAVE_INITGROUPS && !defined HAVE_GETGROUPLIST
 			if (pw) {
 				rprintf(FLOG, "This rsync cannot add groups after \"*\".\n");

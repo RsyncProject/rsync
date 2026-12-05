@@ -1281,6 +1281,11 @@ struct name_num_obj {
 	struct name_num_item *list;
 };
 
+struct conf_token_state {
+	char *next;
+	BOOL commas_only;
+};
+
 #ifdef EXTERNAL_ZLIB
 #define read_buf read_buf_
 #endif

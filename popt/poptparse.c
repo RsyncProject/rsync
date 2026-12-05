@@ -13,30 +13,38 @@
 int poptDupArgv(int argc, const char **argv,
 		int * argcPtr, const char *** argvPtr)
 {
-    size_t nb = (argc + 1) * sizeof(*argv);
+    size_t nb, argv_bytes;
     const char ** argv2;
     char * dst;
     int i;
 
     if (argc <= 0 || argv == NULL)	/* XXX can't happen */
 	return POPT_ERROR_NOARG;
+    if ((size_t)argc >= SIZE_MAX / sizeof(*argv))
+	return POPT_ERROR_OVERFLOW;
+    nb = argv_bytes = ((size_t)argc + 1) * sizeof(*argv);
     for (i = 0; i < argc; i++) {
+	size_t len;
+
 	if (argv[i] == NULL)
 	    return POPT_ERROR_NOARG;
-	nb += strlen(argv[i]) + 1;
+	len = strlen(argv[i]);
+	if (len >= SIZE_MAX - nb)
+	    return POPT_ERROR_OVERFLOW;
+	nb += len + 1;
     }
 	
     dst = malloc(nb);
     if (dst == NULL)			/* XXX can't happen */
 	return POPT_ERROR_MALLOC;
     argv2 = (void *) dst;
-    dst += (argc + 1) * sizeof(*argv);
-    *dst = '\0';
+    dst += argv_bytes;
 
     for (i = 0; i < argc; i++) {
+	size_t len = strlen(argv[i]) + 1;
 	argv2[i] = dst;
-	dst = stpcpy(dst, argv[i]);
-	dst++;	/* trailing NUL */
+	memcpy(dst, argv[i], len);
+	dst += len;
     }
     argv2[argc] = NULL;
 
@@ -135,105 +143,87 @@ int poptConfigFileToString(FILE *fp, char ** argstrp,
 {
     char line[999];
     char * argstr;
-    char * argstr_tmp;
-    char * p;
-    char * q;
-    char * x;
-    size_t t;
-    size_t argvlen = 0;
-    size_t maxlinelen = sizeof(line);
-    size_t linelen;
-    size_t maxargvlen = (size_t)480;
+    size_t used = 0;
+    size_t maxargvlen = 480;
 
     *argstrp = NULL;
-
-    /*   |   this_is   =   our_line
-     *	     p             q      x
-     */
-
     if (fp == NULL)
 	return POPT_ERROR_NULLARG;
 
     argstr = calloc(maxargvlen, sizeof(*argstr));
     if (argstr == NULL) return POPT_ERROR_MALLOC;
 
-    while (fgets(line, (int)maxlinelen, fp) != NULL) {
-	p = line;
+    while (fgets(line, (int)sizeof(line), fp) != NULL) {
+	char *p = line, *q, *dst;
+	const char *value = NULL;
+	size_t linelen, namelen, valuelen, added, needed;
 
-	/* loop until first non-space char or EOL */
-	while( *p != '\0' && _isspaceptr(p) )
+	while (*p != '\0' && _isspaceptr(p))
 	    p++;
 
 	linelen = strlen(p);
-	if (linelen >= maxlinelen-1) {
+	if (linelen >= sizeof(line)-1) {
 	    free(argstr);
-	    return POPT_ERROR_OVERFLOW;	/* XXX line too long */
+	    return POPT_ERROR_OVERFLOW;
 	}
-
-	if (*p == '\0' || *p == '\n') continue;	/* line is empty */
-	if (*p == '#') continue;		/* comment line */
-
-	q = p;
-
-	while (*q != '\0' && (!_isspaceptr(q)) && *q != '=')
-	    q++;
-
-	if (_isspaceptr(q)) {
-	    /* a space after the name, find next non space */
-	    *q++='\0';
-	    while( *q != '\0' && _isspaceptr(q) ) q++;
-	}
-	if (*q == '\0') {
-	    /* single command line option (ie, no name=val, just name) */
-	    q[-1] = '\0';		/* kill off newline from fgets() call */
-	    argvlen += (t = (size_t)(q - p)) + (sizeof(" --")-1);
-	    if (argvlen >= maxargvlen) {
-		maxargvlen = (t > maxargvlen) ? t*2 : maxargvlen*2;
-		argstr_tmp = realloc(argstr, maxargvlen);
-		if (argstr_tmp == NULL) {
-		    free(argstr);
-		    return POPT_ERROR_MALLOC;
-		}
-		argstr = argstr_tmp;
-	    }
-	    strcat(argstr, " --");
-	    strcat(argstr, p);
+	if (*p == '\0' || *p == '\n' || *p == '#')
 	    continue;
+
+	for (q = p; *q && !_isspaceptr(q) && *q != '='; q++) {}
+	if (_isspaceptr(q)) {
+	    *q++ = '\0';
+	    while (*q && _isspaceptr(q))
+		q++;
 	}
-	if (*q != '=')
-	    continue;	/* XXX for now, silently ignore bogus line */
-		
-	/* *q is an equal sign. */
-	*q++ = '\0';
+	if (*q) {
+	    char *end = p + linelen;
+	    if (*q != '=')
+		continue;
+	    *q++ = '\0';
+	    while (*q && _isspaceptr(q))
+		q++;
+	    if (!*q)
+		continue;
+	    while (_isspaceptr(--end))
+		*end = '\0';
+	    value = q;
+	}
 
-	/* find next non-space letter of value */
-	while (*q != '\0' && _isspaceptr(q))
-	    q++;
-	if (*q == '\0')
-	    continue;	/* XXX silently ignore missing value */
-
-	/* now, loop and strip all ending whitespace */
-	x = p + linelen;
-	while (_isspaceptr(--x))
-	    *x = '\0';	/* null out last char if space (including fgets() NL) */
-
-	/* rest of line accept */
-	t = (size_t)(x - p);
-	argvlen += t + (sizeof("' --='")-1);
-	if (argvlen >= maxargvlen) {
-	    maxargvlen = (t > maxargvlen) ? t*2 : maxargvlen*2;
-	    argstr_tmp = realloc(argstr, maxargvlen);
-	    if (argstr_tmp == NULL) {
+	namelen = strlen(p);
+	valuelen = value ? strlen(value) : 0;
+	added = sizeof(" --") - 1 + namelen + (value ? 3 + valuelen : 0);
+	if (added >= SIZE_MAX - used) {
+	    free(argstr);
+	    return POPT_ERROR_OVERFLOW;
+	}
+	needed = used + added + 1;
+	if (needed > maxargvlen) {
+	    char *resized;
+	    maxargvlen = maxargvlen <= SIZE_MAX / 2 ? maxargvlen * 2 : needed;
+	    if (maxargvlen < needed)
+		maxargvlen = needed;
+	    resized = realloc(argstr, maxargvlen);
+	    if (resized == NULL) {
 		free(argstr);
 		return POPT_ERROR_MALLOC;
 	    }
-	    argstr = argstr_tmp;
+	    argstr = resized;
 	}
-	strcat(argstr, " --");
-	strcat(argstr, p);
-	strcat(argstr, "=\"");
-	strcat(argstr, q);
-	strcat(argstr, "\"");
+
+	dst = argstr + used;
+	memcpy(dst, " --", sizeof(" --") - 1);
+	dst += sizeof(" --") - 1;
+	memcpy(dst, p, namelen);
+	dst += namelen;
+	if (value) {
+	    *dst++ = '=';
+	    *dst++ = '"';
+	    memcpy(dst, value, valuelen);
+	    dst += valuelen;
+	    *dst++ = '"';
+	}
+	*dst = '\0';
+	used += added;
     }
 
     *argstrp = argstr;

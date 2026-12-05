@@ -139,7 +139,7 @@ int poptReadFile(const char * fn, char ** bp, size_t * nbp, int flags)
     if ((nb = lseek(fdno, 0, SEEK_END)) == (off_t)-1
      || (uintmax_t)nb >= SIZE_MAX
      || lseek(fdno, 0, SEEK_SET) == (off_t)-1
-     || (b = calloc(sizeof(*b), (size_t)nb + 1)) == NULL
+     || (b = calloc((size_t)nb + 1, sizeof(*b))) == NULL
      || read(fdno, (char *)b, (size_t)nb) != (ssize_t)nb)
     {
 	int oerrno = errno;
@@ -220,7 +220,8 @@ static int configAppMatch(poptContext con, const char * s)
     return rc;
 }
 
-static int poptConfigLine(poptContext con, char * line)
+/* Individual malformed or unsupported config entries are ignored. */
+static void poptConfigLine(poptContext con, char * line)
 {
     char *b = NULL;
     size_t nb = 0;
@@ -230,8 +231,7 @@ static int poptConfigLine(poptContext con, char * line)
     const char * opt;
     struct poptItem_s item_buf;
     poptItem item = &item_buf;
-    int i, j;
-    int rc = POPT_ERROR_BADCONFIG;
+    int i, j, is_exec;
 
     if (con->appName == NULL)
 	goto exit;
@@ -251,6 +251,12 @@ static int poptConfigLine(poptContext con, char * line)
     entryType = se;
     while (*se != '\0' && !_isspaceptr(se)) se++;
     if (*se != '\0') *se++ = '\0';
+    if (!strcmp(entryType, "alias"))
+	is_exec = 0;
+    else if (!strcmp(entryType, "exec"))
+	is_exec = 1;
+    else
+	goto exit;
 
     while (*se != '\0' && _isspaceptr(se)) se++;
     if (*se == '\0') goto exit;
@@ -270,7 +276,7 @@ static int poptConfigLine(poptContext con, char * line)
 	const char * fn = opt;
 
 	/* XXX handle globs and directories in fn? */
-	if ((rc = poptReadFile(fn, &b, &nb, POPT_READFILE_TRIMNEWLINES)) != 0)
+	if (poptReadFile(fn, &b, &nb, POPT_READFILE_TRIMNEWLINES) != 0)
 	    goto exit;
 	if (b == NULL || nb == 0)
 	    goto exit;
@@ -278,11 +284,15 @@ static int poptConfigLine(poptContext con, char * line)
 	/* Append remaining text to the interpolated file option text. */
 	if (*se != '\0') {
 	    size_t nse = strlen(se) + 1;
-	    char *resized = realloc(b, nb + nse);
+	    char *resized;
+	    if (nse > SIZE_MAX - nb)
+		goto exit;
+	    resized = realloc(b, nb + nse);
 	    if (resized == NULL)
 		goto exit;
 	    b = resized;
-	    (void) stpcpy( stpcpy(&b[nb-1], " "), se);
+	    b[nb-1] = ' ';
+	    memcpy(b + nb, se, nse);
 	    nb += nse;
 	}
 	se = b;
@@ -331,15 +341,10 @@ static int poptConfigLine(poptContext con, char * line)
 	item->argc = j;
     }
 	
-    if (!strcmp(entryType, "alias"))
-	rc = poptAddItem(con, item, 0);
-    else if (!strcmp(entryType, "exec"))
-	rc = poptAddItem(con, item, 1);
+    if (poptAddItem(con, item, is_exec) != 0)
+	free(item->argv);
 exit:
-    rc = 0;	/* XXX for now, always return success */
-    if (b)
-	free(b);
-    return rc;
+    free(b);
 }
 
 int poptReadConfigFile(poptContext con, const char * fn)
@@ -370,8 +375,7 @@ int poptReadConfigFile(poptContext con, const char * fn)
 	    te = t;
 	    while (*te && _isspaceptr(te)) te++;
 	    if (*te && *te != '#')
-		if ((rc = poptConfigLine(con, te)) != 0)
-		    goto exit;
+		poptConfigLine(con, te);
 	    break;
 	  case '\\':
 	    *te = *se++;
@@ -398,7 +402,7 @@ exit:
 int poptReadConfigFiles(poptContext con, const char * paths)
 {
     char * buf = (paths ? xstrdup(paths) : NULL);
-    const char * p;
+    char * p;
     char * pe;
     int rc = 0;		/* assume success */
 
@@ -406,30 +410,28 @@ int poptReadConfigFiles(poptContext con, const char * paths)
 	const char ** av = NULL;
 	int ac = 0;
 	int i;
-	int xx;
 
 	/* locate start of next path element */
 	pe = strchr(p, ':');
 	if (pe != NULL && *pe == ':')
 	    *pe++ = '\0';
 	else
-	    pe = (char *) (p + strlen(p));
+	    pe = p + strlen(p);
 
-	xx = poptGlob(con, p, &ac, &av);
+	if (poptGlob(con, p, &ac, &av) != 0 || av == NULL)
+	    continue;
 
 	/* work-off each resulting file from the path element */
 	for (i = 0; i < ac; i++) {
 	    const char * fn = av[i];
-	    if (!poptSaneFile(fn))
-		continue;
-	    xx = poptReadConfigFile(con, fn);
-	    if (xx && rc == 0)
-		rc = xx;
-	    free((void *)av[i]);
-	    av[i] = NULL;
+	    if (poptSaneFile(fn)) {
+		int result = poptReadConfigFile(con, fn);
+		if (result && rc == 0)
+		    rc = result;
+	    }
+	    free((void *)fn);
 	}
 	free(av);
-	av = NULL;
     }
 
     if (buf)
@@ -441,7 +443,6 @@ int poptReadConfigFiles(poptContext con, const char * paths)
 int poptReadDefaultConfig(poptContext con, UNUSED(int useEnv))
 {
     const char * home;
-    struct stat sb;
     int rc = 0;		/* assume success */
 
     if (con->appName == NULL) goto exit;
@@ -450,31 +451,32 @@ int poptReadDefaultConfig(poptContext con, UNUSED(int useEnv))
     if (rc) goto exit;
 
 #if defined(HAVE_GLOB_H)
+    struct stat sb;
+
     if (!stat(POPT_SYSCONFDIR "/popt.d", &sb) && S_ISDIR(sb.st_mode)) {
 	const char ** av = NULL;
 	int ac = 0;
 	int i;
 
 	if ((rc = poptGlob(con, POPT_SYSCONFDIR "/popt.d/*", &ac, &av)) == 0) {
-	    for (i = 0; rc == 0 && i < ac; i++) {
+	    for (i = 0; av && i < ac; i++) {
 		const char * fn = av[i];
-		if (!poptSaneFile(fn))
-		    continue;
-		rc = poptReadConfigFile(con, fn);
-		free((void *)av[i]);
-		av[i] = NULL;
+		if (rc == 0 && poptSaneFile(fn))
+		    rc = poptReadConfigFile(con, fn);
+		free((void *)fn);
 	    }
 	    free(av);
-	    av = NULL;
 	}
     }
     if (rc) goto exit;
 #endif
 
     if ((home = getenv("HOME"))) {
-	char * fn = malloc(strlen(home) + 20);
+	size_t len = strlen(home);
+	char * fn = malloc(len + sizeof("/.popt"));
 	if (fn != NULL) {
-	    (void) stpcpy(stpcpy(fn, home), "/.popt");
+	    memcpy(fn, home, len);
+	    memcpy(fn + len, "/.popt", sizeof("/.popt"));
 	    rc = poptReadConfigFile(con, fn);
 	    free(fn);
 	} else

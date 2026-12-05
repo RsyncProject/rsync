@@ -1363,7 +1363,7 @@ int set_stat_xattr(const char *fname, struct file_struct *file, mode_t new_mode,
 
 	/* Dump the special permissions and enable full owner access. */
 	mode = (fst.st_mode & _S_IFMT)
-	     | ((override_mode ? tweak_mode(fmode, dest_chmod_modes) : fmode) & ACCESSPERMS)
+	     | ((override_mode ? (mode_t)tweak_mode(fmode, dest_chmod_modes) : fmode) & ACCESSPERMS)
 	     | (S_ISDIR(fst.st_mode) ? 0700 : 0600);
 	if (override_mode) {
 		if (fd < 0 || (fmode & _S_IFMT) != (fst.st_mode & _S_IFMT)) {

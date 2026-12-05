@@ -15,6 +15,7 @@
 #include <mcheck.h>
 #endif
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -46,7 +47,7 @@ static inline char * stpcpy (char *dest, const char * src) {
 #define	xmalloc(_size) 		(malloc(_size) ? : vmefail())
 #define	xcalloc(_nmemb, _size)	(calloc((_nmemb), (_size)) ? : vmefail())
 #define	xrealloc(_ptr, _size)	(realloc((_ptr), (_size)) ? : vmefail())
-#define xstrdup(_str)   (strcpy((malloc(strlen(_str)+1) ? : vmefail()), (_str)))
+#define	xstrdup(_str)		(strdup(_str) ? : vmefail())
 #else
 #define	xmalloc(_size) 		malloc(_size)
 #define	xcalloc(_nmemb, _size)	calloc((_nmemb), (_size))

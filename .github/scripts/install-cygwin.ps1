@@ -31,3 +31,5 @@ if (-not (Test-Path -LiteralPath $bash)) { throw 'Cygwin setup did not install b
 & $bash -lc 'command -v make aclocal gcc /usr/bin/git python3 >/dev/null'
 if ($LASTEXITCODE -ne 0) { throw 'Cygwin setup did not install all required build tools' }
 'C:/tools/cygwin/bin' >>$Env:GITHUB_PATH
+# The version wrapper cannot infer an Autoconf version from rsync's handwritten configure script.
+'WANT_AUTOCONF=latest' >>$Env:GITHUB_ENV
