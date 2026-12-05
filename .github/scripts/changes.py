@@ -107,7 +107,13 @@ def script(selected, name):
         enable(selected, 'linux', 'diagnostics')
     elif name == 'install-cygwin.ps1':
         enable(selected, 'other', 'diagnostics')
-    elif name == 'prepare-vm-host.sh':
+    elif name == 'prepare-macos.sh':
+        enable(selected, 'macos', 'interoperability', 'diagnostics')
+    elif name == 'prepare-manpages.sh':
+        enable(selected, 'linux', 'macos', 'diagnostics')
+    elif name == 'unpack-android-artifact.sh':
+        enable(selected, 'android', 'diagnostics')
+    elif name in ('prepare-vm-host.sh', 'vm-ssh.sh'):
         enable(selected, 'bsd', 'other', 'diagnostics', 'interoperability')
     elif name == 'ubuntu-apt.sh':
         enable(selected, 'linux', 'bsd', 'other', 'android', 'archive', 'diagnostics', 'versions',
