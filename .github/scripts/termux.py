@@ -16,10 +16,13 @@ PACKAGE = 'com.termux'
 VERSION = '0.118.3'
 APK_SHA256 = '3550e61f4d9eb49b712fd1bd9519dc37085a4d8eb597c57a340f0a64859b7144'
 PREFIX = '/data/data/com.termux/files/usr'
+STAGING = PREFIX + '-staging'
 HOME = '/data/data/com.termux/files/home'
 INSTALLER_LOG = re.compile(r'([A-Z])/Termux:TermuxInstaller\(\s*\d+\): (.*)')
 MISSING_STAGED_FILE = re.compile(r'java\.io\.FileNotFoundException: '
-                                + re.escape(PREFIX + '-staging/') + r'(.+): open failed: ENOENT\b')
+                                + re.escape(STAGING + '/') + r'(.+): open failed: ENOENT\b')
+STAGING_DELETE_FAILED = f'Deleting termux prefix staging directory file at path "{STAGING}" failed.'
+STAGING_NOT_EMPTY = 'Suppressed: java.nio.file.DirectoryNotEmptyException'
 
 
 class BootstrapFailure(ValueError):
@@ -63,7 +66,7 @@ def staging_disappeared(message):
 
 def bootstrap_outcome(log):
     active = 0
-    overlap = failed_overlap = missing_staging = False
+    overlap = failed_overlap = staging_conflict = staging_delete_failed = False
     outcome = None
     for line in log.splitlines():
         record = INSTALLER_LOG.fullmatch(line)
@@ -81,10 +84,14 @@ def bootstrap_outcome(log):
             failed_overlap = overlap and active > 0
             active = max(0, active - 1)
             outcome = 'failed'
-            missing_staging = staging_disappeared(message.partition(':')[2].lstrip())
+            detail = message.partition(':')[2].lstrip()
+            staging_delete_failed = detail == STAGING_DELETE_FAILED
+            staging_conflict = staging_disappeared(detail)
         elif level == 'E' and outcome == 'failed':
-            missing_staging |= staging_disappeared(message)
-    return outcome, outcome == 'failed' and failed_overlap and missing_staging
+            staging_delete_failed |= message == STAGING_DELETE_FAILED
+            staging_conflict |= (staging_disappeared(message)
+                                 or (staging_delete_failed and message.lstrip() == STAGING_NOT_EMPTY))
+    return outcome, outcome == 'failed' and failed_overlap and staging_conflict
 
 
 def wait_for_bootstrap(adb, timeout=180):
