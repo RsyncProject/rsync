@@ -3,7 +3,8 @@ set -eu
 
 set --
 for formula in automake openssl xxhash zstd lz4 libidn2; do
-    if ! brew --prefix --installed "$formula" >/dev/null; then
+    prefix=$(brew --prefix "$formula")
+    if [ ! -L "$prefix" ] || [ ! -d "$prefix" ]; then
         set -- "$@" "$formula"
     fi
 done

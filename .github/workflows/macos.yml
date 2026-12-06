@@ -77,9 +77,11 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: sudo python3 -S testsuite/tools/check.py "$PWD" "$PWD/rsync" "non-asan,root,self-peer,macos" "$PWD/test-results/root/tcp" --use-tcp --daemon-tests-only -j8
       - name: Upload binaries
+        id: upload-binaries
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
+        with: &binaries
           retention-days: 45
           name: macos-${{ matrix.release }}-${{ matrix.arch }}-bin
           if-no-files-found: error
@@ -91,10 +93,16 @@ jobs:
             rsyncd.conf.5
             rrsync.1
             rrsync
-      - name: Upload results
-        if: always()
+      - name: Retry binaries upload
+        if: ${{ !cancelled() && steps.upload-binaries.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
+        with: *binaries
+      - name: Upload results
+        id: upload-results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: &results
           retention-days: 45
           name: macos-${{ matrix.release }}-${{ matrix.arch }}-results
           if-no-files-found: error
@@ -104,3 +112,7 @@ jobs:
             test-results/dirfd-probe.tsv
             test-results/*/*/receipt.json
             test-results/*/*/run.log
+      - name: Retry results upload
+        if: ${{ !cancelled() && steps.upload-results.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *results

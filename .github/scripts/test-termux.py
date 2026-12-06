@@ -20,6 +20,9 @@ BOOTSTRAP_ERROR = 'Bootstrap Error:'
 CHMOD_GONE = 'android.system.ErrnoException: chmod failed: ENOENT'
 OPEN_GONE = ('java.io.FileNotFoundException: /data/data/com.termux/files/usr-staging/bin/termux-open: '
              'open failed: ENOENT (No such file or directory)')
+DELETE_FAILED = ('Deleting termux prefix staging directory file at path '
+                 '"/data/data/com.termux/files/usr-staging" failed.')
+NOT_EMPTY = '\tSuppressed: java.nio.file.DirectoryNotEmptyException'
 
 
 def installer_log(*messages):
@@ -169,6 +172,19 @@ class Sandbox(unittest.TestCase):
             termux['wait_for_bootstrap'](adb)
         sleep.assert_called_once()
 
+    def test_bootstrap_staging_delete_requires_overlap_and_matching_error(self):
+        for messages, retryable in (
+                ((INSTALL, INSTALL, BOOTSTRAP_ERROR, DELETE_FAILED, NOT_EMPTY), True),
+                ((INSTALL, BOOTSTRAP_ERROR, DELETE_FAILED, NOT_EMPTY), False),
+                ((INSTALL, INSTALL, BOOTSTRAP_ERROR, NOT_EMPTY), False),
+                ((INSTALL, INSTALL, BOOTSTRAP_ERROR, DELETE_FAILED, 'permission denied'), False),
+                ((INSTALL, INSTALL, BOOTSTRAP_ERROR,
+                  DELETE_FAILED.replace('/usr-staging', '/usr'), NOT_EMPTY), False),
+                ((INSTALL, INSTALL, BOOTSTRAP_ERROR, DELETE_FAILED, BOOTSTRAP_ERROR, NOT_EMPTY), False)):
+            with self.subTest(messages=messages):
+                self.assertEqual(termux['bootstrap_outcome'](installer_log(*messages)),
+                                 ('failed', retryable))
+
     def test_refuses_an_existing_installation(self):
         adb = Mock(return_value=SimpleNamespace(stdout='package:com.termux\n'))
         with patch.dict(termux['check_transfer'].__globals__, download_apk=Mock(side_effect=AssertionError('Downloaded over an existing install'))), \
@@ -183,7 +199,8 @@ class Sandbox(unittest.TestCase):
             binary.write_bytes(b'candidate')
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
             for failure in ('install', 'identity', 'transfer', 'cleanup', 'remaining', 'running',
-                            'process-check', 'bootstrap-chmod', 'bootstrap-open', 'bootstrap-single',
+                            'process-check', 'bootstrap-chmod', 'bootstrap-open',
+                            'bootstrap-delete', 'bootstrap-single',
                             'bootstrap-outside', 'bootstrap-foreign', 'bootstrap-stale',
                             'bootstrap-after-success',
                             'bootstrap-clear', 'bootstrap-repeat', None):
@@ -194,6 +211,8 @@ class Sandbox(unittest.TestCase):
                 bootstrap_logs = {
                     'bootstrap-chmod': installer_log(INSTALL, INSTALL, BOOTSTRAP_ERROR, CHMOD_GONE),
                     'bootstrap-open': installer_log(INSTALL, INSTALL, BOOTSTRAP_ERROR, OPEN_GONE),
+                    'bootstrap-delete': installer_log(INSTALL, INSTALL, BOOTSTRAP_ERROR,
+                                                      DELETE_FAILED, NOT_EMPTY),
                     'bootstrap-single': installer_log(INSTALL, BOOTSTRAP_ERROR, OPEN_GONE),
                     'bootstrap-outside': installer_log(INSTALL, INSTALL, BOOTSTRAP_ERROR,
                                                       OPEN_GONE.replace('usr-staging/', 'usr/')),
@@ -207,7 +226,7 @@ class Sandbox(unittest.TestCase):
                 }
                 bootstrap_log = bootstrap_logs.get(failure)
                 recovery = ('shell', '-T', 'pm clear com.termux')
-                recovers = failure in ('bootstrap-chmod', 'bootstrap-open')
+                recovers = failure in ('bootstrap-chmod', 'bootstrap-open', 'bootstrap-delete')
                 def adb(*args, **kwargs):
                     calls.append(args)
                     if args[0] == 'install' and failure == 'install':

@@ -2,11 +2,11 @@
 set -eu
 
 case "${1-}" in
-    retry|update-first) mode=$1; shift ;;
-    *) echo 'usage: prepare-vm-host.sh {retry|update-first} {base|autotools}' >&2; exit 2 ;;
+    minimal|recommended) mode=$1; shift ;;
+    *) echo 'usage: prepare-vm-host.sh {minimal|recommended} {base|autotools}' >&2; exit 2 ;;
 esac
 if [ "$#" -ne 1 ]; then
-    echo 'usage: prepare-vm-host.sh {retry|update-first} {base|autotools}' >&2
+    echo 'usage: prepare-vm-host.sh {minimal|recommended} {base|autotools}' >&2
     exit 2
 fi
 
@@ -16,13 +16,11 @@ case "${1-}" in
     *) echo 'unknown VM host package set' >&2; exit 2 ;;
 esac
 
-if [ "$mode" = update-first ]; then
-    sh .github/scripts/ubuntu-apt.sh update
-    sh .github/scripts/ubuntu-apt.sh install -y "$@"
-elif ! sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"; then
-    sh .github/scripts/ubuntu-apt.sh update -q
-    sh .github/scripts/ubuntu-apt.sh install -y -q -o Acquire::Retries=3 --no-install-recommends "$@"
+sh .github/scripts/ubuntu-apt.sh update -q
+if [ "$mode" = minimal ]; then
+    set -- -q -o Acquire::Retries=3 --no-install-recommends "$@"
 fi
+sh .github/scripts/ubuntu-apt.sh install -y "$@"
 
 real_ssh=$(command -v ssh)
 case "$real_ssh" in

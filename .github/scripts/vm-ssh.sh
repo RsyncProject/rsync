@@ -2,11 +2,11 @@
 set -u
 
 # OpenSSH writes host-key acceptance at info level and prefixes it with "Warning:".
-# Normalise only that message for loopback VM connections.
+# Normalise only that message for loopback VM connections, preserving OpenSSH's CRLF.
 transport="$(dirname -- "$0")/ssh-real"
 command -v sed >/dev/null || exit 127
 coproc FILTER {
-    LC_ALL=C sed -u -E "s/^Warning: Permanently added '(\[127\.0\.0\.1\]:[0-9]+)' \(([A-Za-z0-9_-]+)\) to the list of known hosts\.$/VM SSH accepted the host key for \1 (\2)./" >&2
+    LC_ALL=C sed -u -E "s/^Warning: Permanently added '(\[127\.0\.0\.1\]:[0-9]+)' \(([A-Za-z0-9_-]+)\) to the list of known hosts\.(\r?)$/VM SSH accepted the host key for \1 (\2).\3/" >&2
 }
 filter_pid=$!
 coproc_fd=${FILTER[1]}

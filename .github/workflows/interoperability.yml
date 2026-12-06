@@ -46,7 +46,7 @@ jobs:
         if: ${{ steps.source.outputs.enabled == 'true' }}
         run: python3 -B -S .github/scripts/interop-broker.py broker --root "$RUNNER_TEMP/interoperability"
       - name: Upload encrypted enrolment
-        if: ${{ steps.keys.outcome == 'success' }}
+        if: ${{ steps.keys.outcome == 'success' && steps.keys.outputs.enrolment_ready == 'true' }}
         uses: ./.github/actions/interop-upload
         with:
           name: interoperability-enrolment-attempt-${{ steps.source.outputs.attempt }}
@@ -55,7 +55,7 @@ jobs:
       - name: Validate endpoint membership
         id: membership
         continue-on-error: true
-        if: ${{ steps.keys.outcome == 'success' }}
+        if: ${{ steps.keys.outcome == 'success' && steps.keys.outputs.enrolment_ready == 'true' }}
         run: python3 -B -S .github/scripts/interop-broker.py prepare --root "$RUNNER_TEMP/interoperability"
       - name: Attest admission lease
         id: lease
