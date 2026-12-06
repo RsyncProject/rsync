@@ -26,6 +26,10 @@ class NotSelected(NetworkError):
     pass
 
 
+class CIWithdrawn(NotSelected):
+    pass
+
+
 class PeerUnavailable(NetworkError):
     pass
 
@@ -59,7 +63,7 @@ def api(path, array=False):
     return value
 
 
-def pull_paths(run):
+def associated_pull_request(run):
     requests = run.get('pull_requests')
     if not isinstance(requests, list) or len(requests) != 1:
         return None
@@ -76,6 +80,14 @@ def pull_paths(run):
             or not re.fullmatch(r'[0-9a-f]{40}', base.get('sha', ''))
             or not re.fullmatch(r'[0-9a-f]{40}', head.get('sha', ''))):
         return None
+    return request
+
+
+def pull_paths(run):
+    request = associated_pull_request(run)
+    if request is None:
+        return None
+    number, base, head = request['number'], request['base'], request['head']
     current = api('/pulls/' + str(number))
     if (not isinstance(current, dict) or current.get('number') != number
             or not isinstance(current.get('base'), dict)
@@ -201,28 +213,63 @@ def validate(record, state=None):
     return record
 
 
-def check_ci():
-    state = identity()
-    current = api('/actions/runs/' + state['run_id'])
-    if (current.get('run_attempt') != int(state['run_attempt'])
+def check_ci_status(current, attempt):
+    current_attempt = current.get('run_attempt')
+    if type(current_attempt) is int:
+        if current_attempt > attempt:
+            raise CIWithdrawn('CI attempt was superseded')
+        if current_attempt == attempt and current.get('conclusion') == 'cancelled':
+            raise CIWithdrawn('CI attempt was cancelled')
+    if (type(current_attempt) is not int or current_attempt != attempt
             or current.get('conclusion') in ('failure', 'cancelled', 'timed_out')
             or current.get('status') == 'completed'):
         raise NotSelected('CI has completed, was cancelled or was superseded')
-    jobs = api('/actions/runs/' + state['run_id'] + '/attempts/' + state['run_attempt'] + '/jobs?per_page=100')
+
+
+def superseded_pull_request(run):
+    if run.get('event') != 'pull_request':
+        return False
+    request = associated_pull_request(run)
+    if request is None:
+        return False
+    head = request['head']
+    repository, head_repo = run.get('head_repository'), head.get('repo')
+    branch, sha = run.get('head_branch'), run.get('head_sha')
+    # GitHub reports the associated PR head separately from the run's original commit.
+    return (isinstance(repository, dict) and isinstance(head_repo, dict)
+            and type(repository.get('id')) is int and repository['id'] > 0
+            and type(head_repo.get('id')) is int and head_repo['id'] == repository['id']
+            and isinstance(branch, str) and bool(branch) and head.get('ref') == branch
+            and isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha) is not None
+            and head['sha'] != sha)
+
+
+def check_ci():
+    state = identity()
+    path, attempt = '/actions/runs/' + state['run_id'], state['run_attempt']
+    check_ci_status(api(path), int(attempt))
+    jobs_path = path + '/attempts/' + attempt + '/jobs?per_page=100'
+    jobs = api(jobs_path)
     count = jobs.get('total_count')
     if type(count) is not int or not 0 <= count <= 1000:
         raise NetworkError('CI job listing exceeds limit')
     listing = list(jobs.get('jobs', []))
     for page in range(2, (count + 99) // 100 + 1):
-        listing += api('/actions/runs/' + state['run_id'] + '/attempts/' + state['run_attempt']
-                       + '/jobs?per_page=100&page=' + str(page))['jobs']
-    failed = [job['name'][len('Interoperability / '):] for job in listing
-              if job.get('name', '').startswith('Interoperability / ') and job.get('conclusion') in (
-                  'failure', 'cancelled', 'timed_out', 'action_required')]
+        listing += api(jobs_path + '&page=' + str(page))['jobs']
+    interop = [job for job in listing if job.get('name', '').startswith('Interoperability / ')]
+    failed = [job for job in interop if job.get('conclusion') in (
+        'failure', 'cancelled', 'timed_out', 'action_required')]
+    failed_endpoints = [job for job in failed if job['name'] != 'Interoperability / Result']
+    if failed_endpoints and all(job['conclusion'] == 'cancelled' for job in failed_endpoints):
+        # Endpoint jobs can reach a terminal state before the parent run does.
+        current = api(path)
+        check_ci_status(current, int(attempt))
+        if superseded_pull_request(current):
+            raise CIWithdrawn('PR head changed; CI attempt was superseded')
     if failed:
-        raise PeerUnavailable('Unavailable endpoints: ' + ', '.join(failed))
-    return [job for job in listing if job.get('name', '').startswith('Interoperability / ')
-            and job['name'] != 'Interoperability / Result']
+        raise PeerUnavailable('Unavailable endpoints: '
+                              + ', '.join(job['name'][len('Interoperability / '):] for job in failed))
+    return [job for job in interop if job['name'] != 'Interoperability / Result']
 
 
 def started_endpoints(jobs):

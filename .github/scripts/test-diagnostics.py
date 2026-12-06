@@ -15,6 +15,37 @@ diagnostics = runpy.run_path(str(Path(__file__).with_name('diagnostics.py')))
 
 
 class Diagnostics(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('sh'), 'macOS setup test needs POSIX sh')
+    def test_macos_setup_uses_resolved_prefixes(self):
+        setup = Path(__file__).with_name('prepare-macos.sh').resolve()
+        with tempfile.TemporaryDirectory(prefix='rsync-brew-') as directory:
+            root = Path(directory)
+            keg = root / 'keg'
+            keg.mkdir()
+            for formula in ('openssl@3', 'zstd', 'lz4', 'libidn2'):
+                (root / formula).symlink_to(keg, target_is_directory=True)
+            brew = root / 'brew'
+            brew.write_text(
+                '#!/bin/sh\n'
+                'case "$1" in\n'
+                '    --prefix)\n'
+                '        [ "$#" -eq 2 ] || exit 97\n'
+                '        [ "$2" != "$FAIL_FORMULA" ] || exit 29\n'
+                '        case "$2" in openssl) set -- "$1" openssl@3 ;; esac\n'
+                '        printf "%s/%s\\n" "$BREW_ROOT" "$2" ;;\n'
+                '    install) shift; printf "%s\\n" "$@" ;;\n'
+                '    *) exit 97 ;;\n'
+                'esac\n', encoding='ascii')
+            brew.chmod(0o755)
+            env = dict(os.environ, PATH=os.pathsep.join((str(root), os.environ['PATH'])),
+                       BREW_ROOT=str(root), FAIL_FORMULA='')
+            result = subprocess.run(['sh', str(setup)], env=env, capture_output=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (0, b'automake\nxxhash\n', b''))
+            result = subprocess.run(['sh', str(setup)], env=dict(env, FAIL_FORMULA='openssl'),
+                                    capture_output=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout), (29, b''))
+
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('sh'),
                          'VM SSH test needs POSIX, bash and sh')
     def test_installed_vm_ssh_in_forwarding_environment(self):
@@ -26,25 +57,36 @@ class Diagnostics(unittest.TestCase):
             setup_scripts.mkdir(parents=True)
             for name in ('prepare-vm-host.sh', 'vm-ssh.sh'):
                 shutil.copyfile(scripts / name, setup_scripts / name)
-            (setup_scripts / 'ubuntu-apt.sh').write_text('exit 0\n', encoding='ascii')
+            (setup_scripts / 'ubuntu-apt.sh').write_text(
+                'printf "%s\\n" "$*" >>"$APT_CALLS"\n', encoding='ascii')
             original_bin = root / 'original-bin'
             original_bin.mkdir()
             (original_bin / 'ssh').symlink_to(shutil.which('sh'))
             path_file = root / 'github-path'
+            apt_calls = root / 'apt-calls'
             path = os.environ['PATH']
-            subprocess.run(['sh', str(setup_scripts / 'prepare-vm-host.sh'), 'update-first', 'base'],
+            subprocess.run(['sh', str(setup_scripts / 'prepare-vm-host.sh'), 'minimal', 'base'],
                            cwd=root, env=dict(os.environ, PATH=os.pathsep.join((str(original_bin), path)),
                                               RUNNER_TEMP=str(root), GITHUB_PATH=str(path_file),
-                                              GITHUB_ENV=str(root / 'github-env')),
+                                              APT_CALLS=str(apt_calls)),
                            check=True, timeout=10)
+            self.assertEqual(apt_calls.read_text().splitlines(), [
+                'update -q',
+                'install -y -q -o Acquire::Retries=3 --no-install-recommends qemu-utils qemu-system-x86 ovmf',
+            ])
             # The detached forwarder keeps PATH and the tracking ID, not the job environment.
             env = dict(PATH=os.pathsep.join((path_file.read_text().strip(), path)),
                        RUNNER_TRACKING_ID='test')
-            result = subprocess.run(['ssh', '-c', 'cat; echo "transport diagnostic" >&2; exit 13'],
+            notice = ("Warning: Permanently added '[127.0.0.1]:10022' (ED25519) "
+                      "to the list of known hosts.")
+            result = subprocess.run(['ssh', '-c',
+                                     'cat; printf "%s\\n%s\\r\\n%s\\r\\n" "$1" "$1" "$2" >&2; exit 13',
+                                     'fixture', notice, 'transport diagnostic'],
                                     env=env, input=payload, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 13)
         self.assertEqual(result.stdout, payload)
-        self.assertEqual(result.stderr, b'transport diagnostic\n')
+        normalised = b'VM SSH accepted the host key for [127.0.0.1]:10022 (ED25519).'
+        self.assertEqual(result.stderr, normalised + b'\n' + normalised + b'\r\ntransport diagnostic\r\n')
 
     def test_helper_runner_covers_the_roster(self):
         with tempfile.TemporaryDirectory(prefix='rsync-helpers-') as directory:

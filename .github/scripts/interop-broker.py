@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-from interop_ci import (ROLES, STARTUP_TIMEOUT, NotSelected, PeerUnavailable, bind, check_ci,
+from interop_ci import (ROLES, STARTUP_TIMEOUT, CIWithdrawn, NotSelected, PeerUnavailable, bind, check_ci,
                         controller_binding, find_controller, identity, records, source, write)
 from interop_enrol import seal
 from interop_network import NetworkError, Tailnet, download_records, workflow_event
@@ -287,6 +287,9 @@ def main():
                 encrypted[role] = seal(root, role, recipients[role], key_id, key, state)
             check_ci()
             write(root, 'enrolment', recipients=encrypted)
+            if os.environ.get('GITHUB_OUTPUT'):
+                with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+                    stream.write('enrolment_ready=true\n')
         elif args.phase == 'prepare':
             prepare(root, api)
         elif args.phase == 'admit':
@@ -337,6 +340,9 @@ def main():
             else:
                 raise NetworkError('No admission lease was created')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        if args.phase == 'broker' and isinstance(error, CIWithdrawn) and os.environ.get('GITHUB_OUTPUT'):
+            print('Network controller skipped enrolment: ' + str(error))
+            return 0
         detail = str(error) if isinstance(error, NetworkError) else type(error).__name__
         print('Network controller failed: ' + detail, file=sys.stderr)
         return 1
