@@ -457,9 +457,10 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 			 * if it is in a group that matches tok+1 wildmat. */
 			if (auth_uid_groups_cnt < 0) {
 				item_list gid_list = EMPTY_ITEM_LIST;
-				uid_t auth_uid;
-				if (!user_to_uid(line, &auth_uid, False)
-				 || getallgroups(auth_uid, &gid_list) != NULL)
+				struct passwd *pw = getpwnam(line);
+				/* Some name services ignore case, so require the system spelling. */
+				if (!pw || strcmp(pw->pw_name, line) != 0
+				 || getallgroups(pw->pw_uid, &gid_list) != NULL)
 					auth_uid_groups_cnt = 0;
 				else {
 					gid_t *gid_array = gid_list.items;
