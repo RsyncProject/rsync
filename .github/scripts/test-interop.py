@@ -705,30 +705,35 @@ class Network(unittest.TestCase):
 
     def test_cancelled_startup_never_obtains_network_authority(self):
         authority = Mock(side_effect=AssertionError('Cancelled startup obtained network authority'))
-        recipients = {role: dict(public_key=role) for role in ROLES}
-        check = Mock(side_effect=ci.NotSelected('CI finished during startup'))
+        recipients = Mock(side_effect=ci.CIWithdrawn('CI was cancelled during startup'))
+        output = self.root / 'output'
         with patch.object(sys, 'argv', ['interop-broker.py', 'broker', '--root', str(self.root)]), \
-                patch.dict(broker['main'].__globals__, Tailnet=authority, check_ci=check,
-                           records=Mock(return_value=recipients)), \
-                patch('sys.stderr', new_callable=io.StringIO):
-            self.assertEqual(broker['main'](), 1)
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output)), \
+                patch.dict(broker['main'].__globals__, Tailnet=authority, records=recipients), \
+                patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(broker['main'](), 0)
         authority.assert_not_called()
+        self.assertFalse(output.exists())
+        self.assertFalse((self.root / 'enrolment.json').exists())
 
     def test_cancelled_key_issuance_is_cleaned_before_delivery(self):
         api = Mock()
         api.policy.return_value = ({}, {})
         api.create_key.return_value = ('key1', 'tskey-auth-fixture')
-        check = Mock(side_effect=[None, None, ci.NotSelected('CI finished')])
+        check = Mock(side_effect=[None, None, ci.CIWithdrawn('CI was cancelled')])
         recipients = {role: {'public_key': role} for role in ROLES}
-        with patch.dict(broker['main'].__globals__, Tailnet=lambda: api, check_ci=check,
+        output = self.root / 'output'
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), \
+                patch.dict(broker['main'].__globals__, Tailnet=lambda: api, check_ci=check,
                         records=lambda *args, **kwargs: recipients, check_policy=lambda policy: None,
-                        seal=lambda *args: {'fixture': True}), patch('sys.stderr', new_callable=io.StringIO):
+                        seal=lambda *args: {'fixture': True}), patch('sys.stdout', new_callable=io.StringIO):
             with patch.object(sys, 'argv', ['interop-broker.py', 'broker', '--root', str(self.root)]):
-                self.assertEqual(broker['main'](), 1)
+                self.assertEqual(broker['main'](), 0)
             with patch.object(sys, 'argv', ['interop-broker.py', 'finish', '--root', str(self.root)]):
                 self.assertEqual(broker['main'](), 0)
         api.create_key.assert_called_once()
         api.delete_key.assert_called_once_with('key1')
+        self.assertFalse(output.exists())
         self.assertFalse((self.root / 'enrolment.json').exists())
         self.assertEqual(json.loads((self.root / 'result.json').read_text()),
                          dict(self.state, passed=False, cleaned=True, roles=[]))
@@ -801,6 +806,7 @@ class Network(unittest.TestCase):
                     self.assertEqual(len(api.policy_value['grants']), 1)
                     self.assertEqual(len(api.registered), len(ROLES))
             self.assertTrue((self.root / 'enrolment.json').exists())
+            self.assertIn('enrolment_ready=true', (self.root / 'output').read_text().splitlines())
         self.assertEqual(api.policy_value['grants'], [])
         self.assertEqual(api.registered, [])
         self.assertEqual(api.keys, set())
@@ -993,16 +999,18 @@ class Network(unittest.TestCase):
                 host['check_endpoint_jobs']({**jobs, 'linux': result})
 
     def test_cancelled_or_superseded_ci_aborts_rendezvous(self):
-        for current in (dict(run_attempt=3), dict(run_attempt=2, conclusion='cancelled'),
-                        dict(run_attempt=2, status='completed')):
+        for current, error in (
+                (dict(run_attempt=3), ci.CIWithdrawn),
+                (dict(run_attempt=2, conclusion='cancelled'), ci.CIWithdrawn),
+                (dict(run_attempt=2, status='completed'), ci.NotSelected)):
             def downloading(*args, **kwargs):
                 kwargs['progress']()
                 self.fail('Failed CI did not abort')
             with self.subTest(current=current), patch.object(ci, 'api', return_value=current), \
                     patch.object(ci, 'download_records', side_effect=downloading), patch.object(time, 'monotonic', return_value=100):
-                with self.assertRaises(network.NetworkError) as caught:
+                with self.assertRaises(error) as caught:
                     ci.records('ready')
-                self.assertNotIsInstance(caught.exception, ci.PeerUnavailable)
+                self.assertIs(type(caught.exception), error)
 
     def test_failed_peer_blocks_rendezvous(self):
         def downloading(*args, **kwargs):
@@ -1010,10 +1018,56 @@ class Network(unittest.TestCase):
             self.fail('Missing peer did not block the phase')
         for conclusion in ('failure', 'cancelled', 'timed_out', 'action_required'):
             jobs = dict(total_count=1, jobs=[dict(name='Interoperability / NetBSD', conclusion=conclusion)])
-            with self.subTest(conclusion=conclusion), patch.object(ci, 'api', side_effect=[dict(run_attempt=2), jobs]), \
+            running = dict(run_attempt=2, status='in_progress')
+            with self.subTest(conclusion=conclusion), patch.object(ci, 'api', side_effect=[running, jobs, running]) as api, \
                     patch.object(ci, 'download_records', side_effect=downloading), patch.object(time, 'monotonic', return_value=100), \
                     self.assertRaisesRegex(ci.PeerUnavailable, 'NetBSD'):
                 ci.records('ready')
+            self.assertEqual(api.call_count, 3 if conclusion == 'cancelled' else 2)
+
+    def test_cancelled_endpoints_recheck_the_parent(self):
+        running = dict(run_attempt=2, status='in_progress')
+        jobs = dict(total_count=2, jobs=[
+            dict(name='Interoperability / NetBSD', conclusion='cancelled'),
+            dict(name='Interoperability / Result', conclusion='failure'),
+        ])
+        cancelled = dict(running, status='completed', conclusion='cancelled')
+        with patch.object(ci, 'api', side_effect=[running, jobs, cancelled]) as api, \
+                self.assertRaisesRegex(ci.CIWithdrawn, 'cancelled'):
+            ci.check_ci()
+        self.assertEqual(api.call_count, 3)
+
+    def test_cancelled_endpoints_identify_a_superseded_pull_request(self):
+        running = dict(run_attempt=2, status='in_progress', event='pull_request',
+                       head_sha='b' * 40, head_branch='topic', head_repository=dict(id=99))
+        jobs = dict(total_count=2, jobs=[
+            dict(name='Interoperability / NetBSD', conclusion='cancelled'),
+            dict(name='Interoperability / Result', conclusion='failure'),
+        ])
+        for ref, repo, head_sha, error in (
+                ('topic', 99, 'c' * 40, ci.CIWithdrawn),
+                ('topic', 99, 'b' * 40, ci.PeerUnavailable),
+                ('topic', 100, 'c' * 40, ci.PeerUnavailable),
+                ('another-topic', 99, 'c' * 40, ci.PeerUnavailable)):
+            pull = dict(number=1, base=dict(sha='a' * 40, repo=dict(id=266877886)),
+                        head=dict(sha=head_sha, ref=ref, repo=dict(id=repo)))
+            current = dict(running, pull_requests=[pull])
+            with self.subTest(ref=ref, repo=repo, head_sha=head_sha), \
+                    patch.object(ci, 'api', side_effect=[running, jobs, current]) as api, \
+                    self.assertRaises(error):
+                ci.check_ci()
+            self.assertEqual(api.call_count, 3)
+
+    def test_a_real_endpoint_failure_does_not_enter_the_cancellation_path(self):
+        running = dict(run_attempt=2, status='in_progress')
+        jobs = dict(total_count=2, jobs=[
+            dict(name='Interoperability / NetBSD', conclusion='cancelled'),
+            dict(name='Interoperability / FreeBSD', conclusion='failure'),
+        ])
+        with patch.object(ci, 'api', side_effect=[running, jobs]) as api, \
+                self.assertRaisesRegex(ci.PeerUnavailable, 'FreeBSD'):
+            ci.check_ci()
+        self.assertEqual(api.call_count, 2)
 
     def test_failed_controller_blocks_its_dependants(self):
         for conclusion in ('failure', 'cancelled', 'timed_out'):
