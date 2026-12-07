@@ -458,9 +458,12 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 			if (auth_uid_groups_cnt < 0) {
 				item_list gid_list = EMPTY_ITEM_LIST;
 				struct passwd *pw = getpwnam(line);
-				/* Some name services ignore case, so require the system spelling. */
-				if (!pw || strcmp(pw->pw_name, line) != 0
-				 || getallgroups(pw->pw_uid, &gid_list) != NULL)
+				/* Do not let an alternate spelling skip a deny or ro rule. */
+				if (pw && (!pw->pw_name || strcmp(pw->pw_name, line) != 0)) {
+					err = "username differs from system account name";
+					break;
+				}
+				if (!pw || getallgroups(pw->pw_uid, &gid_list) != NULL)
 					auth_uid_groups_cnt = 0;
 				else {
 					gid_t *gid_array = gid_list.items;
@@ -486,13 +489,15 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 
 	free(users);
 
-	if (!tok)
-		err = "no matching rule";
-	else if (opt_ch == 'd')
-		err = "denied by rule";
-	else {
-		const char *group = group_match >= 0 ? auth_uid_groups[group_match] : NULL;
-		err = check_secret(module, line, group, challenge, pass);
+	if (!err) {
+		if (!tok)
+			err = "no matching rule";
+		else if (opt_ch == 'd')
+			err = "denied by rule";
+		else {
+			const char *group = group_match >= 0 ? auth_uid_groups[group_match] : NULL;
+			err = check_secret(module, line, group, challenge, pass);
+		}
 	}
 
 	force_memzero(challenge, sizeof challenge);

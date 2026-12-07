@@ -735,10 +735,11 @@ in the values of parameters.  See that section for details.
 
     In addition to username matching, you can specify groupname matching via a
     '@' prefix.  When using groupname matching, the authenticating username
-    must be a real user on the system, spelled exactly as the system spells it,
-    or it will be assumed to be a member of no groups.  For example, specifying
-    "@rsync" will match the authenticating user if the named user is a member
-    of the rsync group.
+    must be a real user on the system. A name that does not resolve is assumed
+    to have no groups. A name that resolves to a differently spelled system
+    account is refused when a group rule is evaluated, rather than continuing
+    to a later rule. For example, specifying "@rsync" will match the
+    authenticating user if the named user is a member of the rsync group.
 
     Finally, options may be specified after a colon (:).  The options allow you
     to "deny" a user or a group, set the access to "ro" (read-only), or set the

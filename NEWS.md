@@ -80,9 +80,9 @@
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
 - Align names in daemon module listings where the padding fits the line limit.
-- Match daemon `@group` rules only for login names spelled exactly as the
-  system spells them. A different case no longer skips a user's `deny` or `ro`
-  rule on macOS or other systems whose name lookups ignore case.
+- Refuse a daemon login that resolves to a differently spelled system account
+  when evaluating an `@group` rule. This prevents it from bypassing a group
+  `deny` or `ro` rule through a later fallback rule.
 
 ## 3.5 maintenance line
 
