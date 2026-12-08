@@ -463,14 +463,18 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 					err = "username differs from system account name";
 					break;
 				}
-				if (!pw || getallgroups_for_user(line, pw->pw_gid, &gid_list) != NULL)
+				if (!pw)
 					auth_uid_groups_cnt = 0;
-				else {
+				else if ((err = getallgroups_for_user(line, pw->pw_gid, &gid_list)) != NULL) {
+					free(gid_list.items);
+					break;
+				} else {
 					gid_t *gid_array = gid_list.items;
 					auth_uid_groups_cnt = gid_list.count;
 					auth_uid_groups = new_array(const char *, auth_uid_groups_cnt);
 					for (j = 0; j < auth_uid_groups_cnt; j++)
 						auth_uid_groups[j] = gid_to_group(gid_array[j]);
+					free(gid_list.items);
 				}
 			}
 			for (j = 0; j < auth_uid_groups_cnt; j++) {

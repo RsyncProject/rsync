@@ -55,6 +55,7 @@ def test(context: TestContext):
                      'auth users': f'@{primary.gr_name}:rw'}),
         ('alias-ro', {**options, 'read only': 'no',
                       'auth users': f'@{secondary.gr_name}:ro, *:rw'}),
+        ('alias-deny', {**options, 'auth users': f'@{secondary.gr_name}:deny, *:rw'}),
         ('direct', {**options, 'auth users': alias}),
     ], name='auth-shared-uid.conf')
 
@@ -77,6 +78,8 @@ def test(context: TestContext):
         test_fail('shared-UID alias inherited the canonical account group grant')
     if transfer(alias, 'alias-ro').returncode != 0:
         test_fail('shared-UID alias could not read using its own group rule')
+    if transfer(alias, 'alias-deny').returncode == 0:
+        test_fail('shared-UID alias bypassed its own group deny rule')
 
     source = SCRATCHDIR / 'payload'
     source.write_text('shared-UID check\n', encoding='ascii')
@@ -86,6 +89,23 @@ def test(context: TestContext):
         test_fail('canonical account could not use its write grant')
     if (module / source.name).read_text(encoding='ascii') != 'shared-UID check\n':
         test_fail('canonical account write did not produce the expected file')
+
+    os.environ['RSYNC_TEST_SHARED_FAIL_GROUPS'] = '1'
+    url = start_test_daemon(config, 12950)
+    if transfer(alias, 'direct').returncode != 0:
+        test_fail('a direct alias rule required group enumeration')
+    if transfer(account.pw_name, 'primary').returncode != 0:
+        test_fail('canonical account was affected by alias group lookup failure')
+    if transfer(alias, 'alias-deny').returncode == 0:
+        test_fail('group lookup failure bypassed a deny rule')
+    if transfer(alias, 'alias-ro').returncode == 0:
+        test_fail('group lookup failure bypassed a read-only rule')
+
+    refused_source = SCRATCHDIR / 'failure-payload'
+    refused_source.write_text('must not upload\n', encoding='ascii')
+    if (transfer(alias, 'alias-ro', refused_source).returncode == 0
+            or (module / refused_source.name).exists()):
+        test_fail('group lookup failure allowed a write through the fallback rule')
 
 
 if __name__ == '__main__':

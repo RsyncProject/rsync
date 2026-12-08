@@ -738,8 +738,9 @@ in the values of parameters.  See that section for details.
     must be a real user on the system. A name that does not resolve is assumed
     to have no groups. A name that resolves to a differently spelled system
     account is refused when a group rule is evaluated, rather than continuing
-    to a later rule. For example, specifying "@rsync" will match the
-    authenticating user if the named user is a member of the rsync group.
+    to a later rule. A group lookup failure for a real account also refuses
+    the login. For example, specifying "@rsync" will match the authenticating
+    user if the named user is a member of the rsync group.
 
     Finally, options may be specified after a colon (:).  The options allow you
     to "deny" a user or a group, set the access to "ro" (read-only), or set the

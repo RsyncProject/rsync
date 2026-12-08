@@ -84,6 +84,8 @@
   when evaluating an `@group` rule. This prevents it from bypassing a group
   `deny` or `ro` rule through a later fallback rule. Evaluate group membership
   for the authenticated account rather than another account sharing its UID.
+  When an `@group` rule is reached, refuse a real account if its group lookup
+  fails instead of using a later fallback rule.
 
 ## 3.5 maintenance line
 

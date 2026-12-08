@@ -32,8 +32,13 @@ int getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups)
 {
 	int (*original)(const char *, gid_t, gid_t *, int *) = dlsym(RTLD_NEXT, "getgrouplist");
 	const char *alias = getenv("RSYNC_TEST_SHARED_ALIAS");
+	const char *fail_groups = getenv("RSYNC_TEST_SHARED_FAIL_GROUPS");
 
 	if (alias && strcmp(user, alias) == 0) {
+		if (fail_groups && *fail_groups) {
+			errno = EIO;
+			return -1;
+		}
 		if (*ngroups < 1) {
 			*ngroups = 1;
 			return -1;
