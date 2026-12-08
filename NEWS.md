@@ -82,7 +82,8 @@
 - Align names in daemon module listings where the padding fits the line limit.
 - Refuse a daemon login that resolves to a differently spelled system account
   when evaluating an `@group` rule. This prevents it from bypassing a group
-  `deny` or `ro` rule through a later fallback rule.
+  `deny` or `ro` rule through a later fallback rule. Evaluate group membership
+  for the authenticated account rather than another account sharing its UID.
 
 ## 3.5 maintenance line
 

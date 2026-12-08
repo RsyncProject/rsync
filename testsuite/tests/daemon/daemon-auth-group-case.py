@@ -51,7 +51,8 @@ def test(context: TestContext):
                       'auth users': f'@{group}:ro, *:rw'}),
         ('direct', {**options, 'auth users': alias}),
     ], name='auth-group-case.conf')
-    os.environ.update(LD_PRELOAD=str(library), RSYNC_TEST_GETPWNAM_MARKER=str(marker))
+    os.environ.update(LD_PRELOAD=str(library), RSYNC_TEST_GETPWNAM_MARKER=str(marker),
+                      RSYNC_TEST_GETPWNAM_ALIAS=alias, RSYNC_TEST_GETPWNAM_REAL=user)
     url = start_test_daemon(config, 12948)
     for name, target, allowed in ((user, 'open', True), (alias, 'open', False),
                                   (user, 'denied', False), (alias, 'denied', False),

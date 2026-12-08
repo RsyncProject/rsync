@@ -463,7 +463,7 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 					err = "username differs from system account name";
 					break;
 				}
-				if (!pw || getallgroups(pw->pw_uid, &gid_list) != NULL)
+				if (!pw || getallgroups_for_user(line, pw->pw_gid, &gid_list) != NULL)
 					auth_uid_groups_cnt = 0;
 				else {
 					gid_t *gid_array = gid_list.items;
