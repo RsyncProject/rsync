@@ -50,14 +50,15 @@ def test(context: TestContext):
                'secrets file': str(secrets)}
     if os.geteuid() == 0:
         options.update(uid=str(os.getuid()), gid=str(os.getgid()))
-    config = write_daemon_conf([
+    modules = [
         ('primary', {**options, 'read only': 'yes',
                      'auth users': f'@{primary.gr_name}:rw'}),
         ('alias-ro', {**options, 'read only': 'no',
                       'auth users': f'@{secondary.gr_name}:ro, *:rw'}),
         ('alias-deny', {**options, 'auth users': f'@{secondary.gr_name}:deny, *:rw'}),
         ('direct', {**options, 'auth users': alias}),
-    ], name='auth-shared-uid.conf')
+    ]
+    config = write_daemon_conf(modules, name='auth-shared-uid.conf')
 
     os.environ.update(LD_PRELOAD=str(library), RSYNC_TEST_SHARED_ALIAS=alias,
                       RSYNC_TEST_SHARED_REAL=account.pw_name,
@@ -91,7 +92,15 @@ def test(context: TestContext):
         test_fail('canonical account write did not produce the expected file')
 
     os.environ['RSYNC_TEST_SHARED_FAIL_GROUPS'] = '1'
-    url = start_test_daemon(config, 12950)
+    failure_config = write_daemon_conf(
+        modules,
+        global_options={
+            'pid file': str(SCRATCHDIR / 'rsyncd-failed-groups.pid'),
+            'log file': str(SCRATCHDIR / 'rsyncd-failed-groups.log'),
+        },
+        name='auth-shared-uid-failed-groups.conf',
+    )
+    url = start_test_daemon(failure_config, 12950)
     if transfer(alias, 'direct').returncode != 0:
         test_fail('a direct alias rule required group enumeration')
     if transfer(account.pw_name, 'primary').returncode != 0:
