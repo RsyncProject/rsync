@@ -1,0 +1,159 @@
+#!/bin/sh
+
+# An "@group" rule must use the groups of the name which is logging in, not
+# those of another account with the same uid, and must not be avoided by
+# spelling an account's name differently.
+
+. "$suitedir/rsync.fns"
+
+status=0
+python3 - "$RSYNC" "$scratchdir" <<'PY' || status=$?
+import grp
+import os
+import pwd
+import shlex
+import shutil
+import subprocess
+import sys
+
+rsync = shlex.split(sys.argv[1])
+base = os.path.join(sys.argv[2], "auth")
+
+if not sys.platform.startswith("linux") or os.path.basename(rsync[0]) == "valgrind":
+    raise SystemExit(77)
+
+HOOK = r'''
+#define _GNU_SOURCE 1
+#include <sys/types.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <grp.h>
+#include <pwd.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ALIAS shares REAL's uid but only has the group GID. UPPER finds REAL. */
+struct passwd *getpwnam(const char *name)
+{
+	struct passwd *(*real_getpwnam)(const char *) = (struct passwd *(*)(const char *))
+		dlsym(RTLD_NEXT, "getpwnam");
+	static struct passwd entry;
+	struct passwd *pw;
+
+	if (strcmp(name, getenv("TEST_UPPER")) == 0)
+		return real_getpwnam(getenv("TEST_REAL"));
+	if (strcmp(name, getenv("TEST_ALIAS")) != 0)
+		return real_getpwnam(name);
+	if (!(pw = real_getpwnam(getenv("TEST_REAL"))))
+		return NULL;
+	entry = *pw;
+	entry.pw_name = getenv("TEST_ALIAS");
+	entry.pw_gid = (gid_t)strtoul(getenv("TEST_GID"), NULL, 10);
+	return &entry;
+}
+
+int getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups)
+{
+	int (*real_getgrouplist)(const char *, gid_t, gid_t *, int *) =
+		(int (*)(const char *, gid_t, gid_t *, int *))dlsym(RTLD_NEXT, "getgrouplist");
+
+	if (strcmp(user, getenv("TEST_ALIAS")) != 0)
+		return real_getgrouplist(user, group, groups, ngroups);
+	if (getenv("TEST_FAIL_GROUPS")) {
+		errno = EIO;
+		return -1;
+	}
+	groups[0] = group;
+	*ngroups = 1;
+	return 1;
+}
+'''
+
+account = pwd.getpwuid(os.geteuid())
+real = account.pw_name
+upper = real.upper()
+alias = "rsync-alias-%d" % os.getpid()
+own = grp.getgrgid(account.pw_gid)
+members = set(os.getgrouplist(real, account.pw_gid))
+other = next((group for group in grp.getgrall() if group.gr_gid not in members), None)
+if upper == real or other is None:
+    raise SystemExit(77)
+
+compiler = next((path for path in map(shutil.which, ("cc", "gcc", "clang")) if path), None)
+if not compiler:
+    raise SystemExit(77)
+
+shutil.rmtree(base, ignore_errors=True)
+module = os.path.join(base, "module")
+os.makedirs(module)
+
+
+def write(name, text):
+    path = os.path.join(base, name)
+    with open(path, "w") as stream:
+        stream.write(text)
+    os.chmod(path, 0o600)
+    return path
+
+
+library = os.path.join(base, "hook.so")
+subprocess.check_call([compiler, "-shared", "-fPIC", "-o", library, write("hook.c", HOOK), "-ldl"])
+password = write("password", "secret\n")
+secrets = write("secrets", "".join("%s:secret\n" % name for name in (real, upper, alias)))
+modules = {
+    "own": "@%s" % own.gr_name,
+    "own-deny": "@%s:deny, *" % own.gr_name,
+    "other-deny": "@%s:deny, *" % other.gr_name,
+    "other-ro": "@%s:ro, *:rw" % other.gr_name,
+}
+text = "use chroot = no\nstrict modes = no\n"
+if os.geteuid() == 0:
+    text += "uid = 0\ngid = 0\n"
+for name, users in modules.items():
+    text += "[%s]\npath = %s\nread only = no\nsecrets file = %s\nauth users = %s\n" % (
+        name, module, secrets, users)
+config = write("rsyncd.conf", text)
+
+payload = write("payload", "data\n")
+environment = dict(
+    os.environ, LD_PRELOAD=library, TEST_REAL=real, TEST_UPPER=upper, TEST_ALIAS=alias,
+    TEST_GID=str(other.gr_gid),
+    RSYNC_CONNECT_PROG=" ".join(shlex.quote(arg) for arg in rsync + ["--config=" + config, "--daemon"]))
+
+
+def check(user, name, allowed, upload=False, **extra):
+    url = "%s@localhost::%s/" % (user, name)
+    arguments = [payload, url] if upload else [url]
+    result = subprocess.run(
+        rsync + ["--password-file=" + password] + arguments, env=dict(environment, **extra),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    if (result.returncode == 0) != allowed:
+        raise SystemExit("%s@%s: expected %s, got exit %d: %s" % (
+            user, name, "success" if allowed else "a refusal", result.returncode, result.stdout))
+    uploaded = os.path.join(module, "payload")
+    if upload and os.path.exists(uploaded) != allowed:
+        raise SystemExit("%s@%s: the upload was handled wrongly" % (user, name))
+
+
+check(real, "own", True)
+check(real, "own-deny", False)
+check(real, "other-deny", True)
+check(upper, "own", False)
+check(upper, "own-deny", False)
+check(alias, "own", False)
+check(alias, "own-deny", True)
+check(alias, "other-deny", False)
+check(alias, "other-ro", True)
+check(alias, "other-ro", False, upload=True)
+check(alias, "other-deny", False, TEST_FAIL_GROUPS="1")
+check(alias, "other-ro", False, TEST_FAIL_GROUPS="1")
+check(real, "own", True, upload=True)
+PY
+
+case $status in
+0) ;;
+77) test_skipped "Needs Linux, a compiler and a second group" ;;
+*) test_fail "A daemon group rule was applied to the wrong account" ;;
+esac
+
+exit 0
