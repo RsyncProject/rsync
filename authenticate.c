@@ -457,16 +457,24 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 			 * if it is in a group that matches tok+1 wildmat. */
 			if (auth_uid_groups_cnt < 0) {
 				item_list gid_list = EMPTY_ITEM_LIST;
-				uid_t auth_uid;
-				if (!user_to_uid(line, &auth_uid, False)
-				 || getallgroups(auth_uid, &gid_list) != NULL)
+				struct passwd *pw = getpwnam(line);
+				/* Do not let an alternate spelling skip a deny or ro rule. */
+				if (pw && (!pw->pw_name || strcmp(pw->pw_name, line) != 0)) {
+					err = "username differs from system account name";
+					break;
+				}
+				if (!pw)
 					auth_uid_groups_cnt = 0;
-				else {
+				else if ((err = getallgroups_for_user(line, pw->pw_gid, &gid_list)) != NULL) {
+					free(gid_list.items);
+					break;
+				} else {
 					gid_t *gid_array = gid_list.items;
 					auth_uid_groups_cnt = gid_list.count;
 					auth_uid_groups = new_array(const char *, auth_uid_groups_cnt);
 					for (j = 0; j < auth_uid_groups_cnt; j++)
 						auth_uid_groups[j] = gid_to_group(gid_array[j]);
+					free(gid_list.items);
 				}
 			}
 			for (j = 0; j < auth_uid_groups_cnt; j++) {
@@ -485,13 +493,15 @@ char *auth_server(int f_in, int f_out, int module, const char *host,
 
 	free(users);
 
-	if (!tok)
-		err = "no matching rule";
-	else if (opt_ch == 'd')
-		err = "denied by rule";
-	else {
-		const char *group = group_match >= 0 ? auth_uid_groups[group_match] : NULL;
-		err = check_secret(module, line, group, challenge, pass);
+	if (!err) {
+		if (!tok)
+			err = "no matching rule";
+		else if (opt_ch == 'd')
+			err = "denied by rule";
+		else {
+			const char *group = group_match >= 0 ? auth_uid_groups[group_match] : NULL;
+			err = check_secret(module, line, group, challenge, pass);
+		}
 	}
 
 	force_memzero(challenge, sizeof challenge);
