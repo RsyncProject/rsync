@@ -75,7 +75,7 @@ static inline int id_eq_gid(id_t id, gid_t gid)
 
 static id_t id_parse(const char *num_str)
 {
-	id_t tmp, num = 0;
+	unsigned long tmp, num = 0;
 	const char *cp = num_str;
 
 	while (*cp) {
@@ -85,7 +85,9 @@ static id_t id_parse(const char *num_str)
 			exit_cleanup(RERR_SYNTAX);
 		}
 		tmp = num * 10 + *cp++ - '0';
-		if (tmp < num)
+		/* Refuse a value that wrapped or does not fit in uid_t/gid_t
+		 * (id_t is signed on some systems and wider on others). */
+		if (tmp / 10 != num || (uid_t)tmp != tmp || (gid_t)tmp != tmp)
 			goto invalid_num;
 		num = tmp;
 	}
