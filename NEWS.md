@@ -80,6 +80,12 @@
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
 - Align names in daemon module listings where the padding fits the line limit.
+- Refuse a daemon login that resolves to a differently spelled system account
+  when evaluating an `@group` rule. This prevents it from bypassing a group
+  `deny` or `ro` rule through a later fallback rule. Evaluate group membership
+  for the authenticated account rather than another account sharing its UID.
+  When an `@group` rule is reached, refuse a real account if its group lookup
+  fails instead of using a later fallback rule.
 
 ## 3.5 maintenance line
 
