@@ -194,8 +194,11 @@ static int flush_delete_delay(void)
 {
 	if (deldelay_fd < 0 && !start_delete_delay_temp())
 		return 0;
-	if (write(deldelay_fd, deldelay_buf, deldelay_cnt) != deldelay_cnt) {
-		rsyserr(FERROR, errno, "flush of delete-delay buffer");
+	if (full_write(deldelay_fd, deldelay_buf, deldelay_cnt) < 0) {
+		/* Without inc_recurse, --delete-after redoes the deletions.
+		 * With it, the queued deletions are lost, so the run fails. */
+		rsyserr(inc_recurse ? FERROR_XFER : FERROR, errno,
+			"flush of delete-delay buffer");
 		delete_during = 0;
 		delete_after = !inc_recurse;
 		close(deldelay_fd);
