@@ -32,7 +32,6 @@ extern int log_before_transfer;
 extern int stdout_format_has_i;
 extern int logfile_format_has_i;
 extern int want_xattr_optim;
-extern int xfer_sum_len;
 extern int csum_length;
 extern int append_mode;
 extern int copy_links;
@@ -376,7 +375,8 @@ static struct sum_struct *receive_sums(int f)
 		return(s);
 
 	s->sums = new_array(struct sum_buf, s->count);
-	s->sum2_array = new_array(char, (size_t)s->count * xfer_sum_len);
+	/* A zero-length signature still needs a valid pointer for memcmp. */
+	s->sum2_array = new_array(char, s->s2length ? (size_t)s->count * s->s2length : 1);
 
 	for (i = 0; i < s->count; i++) {
 		s->sums[i].sum1 = read_int(f);

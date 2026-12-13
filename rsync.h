@@ -1046,7 +1046,7 @@ struct sum_buf {
 struct sum_struct {
 	OFF_T flength;		/**< total file length */
 	struct sum_buf *sums;	/**< points to info for each chunk */
-	char *sum2_array;	/**< checksums of length xfer_sum_len */
+	char *sum2_array;	/**< packed strong checksums of s2length bytes each */
 	int32 count;		/**< how many chunks */
 	int32 blength;		/**< block_length */
 	int32 remainder;	/**< flength % block_length */
@@ -1069,7 +1069,7 @@ struct map_struct {
 #endif
 };
 
-#define sum2_at(s, i)	((s)->sum2_array + ((size_t)(i) * xfer_sum_len))
+#define sum2_at(s, i)	((s)->sum2_array + ((size_t)(i) * (s)->s2length))
 
 #define NAME_IS_FILE		(0)    /* filter name as a file */
 #define NAME_IS_DIR		(1<<0) /* filter name as a dir */
