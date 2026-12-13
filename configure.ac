@@ -276,6 +276,7 @@ AC_DEFINE_UNQUOTED(NOBODY_GROUP, "$NOBODY_GROUP", [unprivileged group for unpriv
 
 # rolling-checksum SIMD optimizations
 ROLL_SIMD=
+roll_neon=no
 
 # Autoconf reports x86-64 as amd64 on FreeBSD, while the object-variable
 # suffixes in Makefile.in use x86_64 on every platform.
@@ -286,7 +287,7 @@ fi
 
 AC_MSG_CHECKING([whether to enable rolling-checksum SIMD optimizations])
 AC_ARG_ENABLE(roll-simd,
-    AS_HELP_STRING([--enable-roll-simd],[enable/disable to control rolling-checksum SIMD optimizations (requires c++)]))
+    AS_HELP_STRING([--enable-roll-simd],[enable/disable to control rolling-checksum SIMD optimizations (x86-64 requires c++)]))
 
 # Clag is crashing with -g -O2, so we'll get rid of -g for now.
 CXXFLAGS=`echo "$CXXFLAGS" | sed 's/-g //'`
@@ -341,9 +342,16 @@ if test x"$enable_roll_simd" != x"no"; then
 	    AC_MSG_ERROR(The rolling-checksum SIMD compilation test failed.
 Omit --enable-roll-simd to continue without it.)
 	fi
+    elif test x"$host_cpu" = x"aarch64" || test x"$host_cpu" = x"arm64"; then
+	AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <arm_neon.h>]],
+	    [[return vaddvq_s32(vdupq_n_s32(0));]])], [roll_neon=yes], [
+	    if test x"$enable_roll_simd" = x"yes"; then
+		AC_MSG_RESULT(error)
+		AC_MSG_ERROR(The AArch64 NEON compilation test failed.)
+	    fi])
     elif test x"$enable_roll_simd" = x"yes"; then
         AC_MSG_RESULT(unavailable)
-        AC_MSG_ERROR(The rolling-checksum SIMD optimizations are currently x86_64|amd64 only.
+        AC_MSG_ERROR(The rolling-checksum SIMD optimizations are currently x86_64 or AArch64 only.
 Omit --enable-roll-simd to continue without it.)
     fi
 fi
@@ -359,6 +367,9 @@ if test x"$ROLL_SIMD" != x""; then
     case "$CXX_VERSION" in
     *clang*) CXXFLAGS="$CXXFLAGS -fno-slp-vectorize" ;; # avoid a performance hit
     esac
+elif test x"$roll_neon" = x"yes"; then
+    AC_MSG_RESULT([yes (AArch64 NEON)])
+    AC_DEFINE(USE_ROLL_NEON, 1, [Define to 1 to use AArch64 NEON for rolling checksums])
 else
     AC_MSG_RESULT(no)
 fi
