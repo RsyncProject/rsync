@@ -565,26 +565,41 @@ void rsyserr(enum logcode code, int errcode, const char *format, ...)
 {
 	va_list ap;
 	char buf[BIGPATHBUFLEN];
-	size_t len;
+	char suffix[256];
+	size_t len, msg_len, max_msg, suffix_len;
+	int n;
 
-	/* snprintf returns the would-have-been length on truncation, so
-	 * each cumulative call must be guarded; if not, sizeof buf - len
-	 * can underflow when promoted to size_t and the next call writes
-	 * past the buffer. */
-	len = snprintf(buf, sizeof buf, RSYNC_NAME ": [%s] ", who_am_i());
-
-	if (len < sizeof buf) {
-		va_start(ap, format);
-		len += vsnprintf(buf + len, sizeof buf - len, format, ap);
-		va_end(ap);
+	/* Keep the original error visible even when the diagnostic is too long. */
+	n = snprintf(suffix, sizeof suffix, ": %s (%d)\n", strerror(errcode), errcode);
+	if (n < 0 || (size_t)n >= sizeof suffix) {
+		n = snprintf(suffix, sizeof suffix, ": error %d\n", errcode);
+		if (n < 0 || (size_t)n >= sizeof suffix)
+			exit_cleanup(RERR_MESSAGEIO);
 	}
+	suffix_len = (size_t)n;
 
-	if (len < sizeof buf) {
-		len += snprintf(buf + len, sizeof buf - len,
-				": %s (%d)\n", strerror(errcode), errcode);
+	n = snprintf(buf, sizeof buf, RSYNC_NAME ": [%s] ", who_am_i());
+	if (n < 0 || (size_t)n >= sizeof buf - suffix_len) {
+		rwrite(code, suffix, suffix_len, 0);
+		return;
 	}
-	if (len >= sizeof buf)
-		exit_cleanup(RERR_MESSAGEIO);
+	len = (size_t)n;
+	max_msg = sizeof buf - len - suffix_len - 1;
+
+	va_start(ap, format);
+	n = vsnprintf(buf + len, max_msg + 1, format, ap);
+	va_end(ap);
+	msg_len = n < 0 ? 0 : (size_t)n;
+	if (msg_len > max_msg) {
+		static const char ellipsis[] = "[...]";
+		msg_len = max_msg;
+		if (msg_len >= sizeof ellipsis - 1)
+			memcpy(buf + len + msg_len - (sizeof ellipsis - 1), ellipsis, sizeof ellipsis - 1);
+	}
+	len += msg_len;
+	memcpy(buf + len, suffix, suffix_len);
+	len += suffix_len;
+	buf[len] = '\0';
 
 	rwrite(code, buf, len, 0);
 }
