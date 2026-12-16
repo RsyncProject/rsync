@@ -3416,12 +3416,16 @@ int secure_relative_open(const char *basedir, const char *relpath, int flags, mo
 		}
 	}
 
-	/* Absolute path of the anchor, for the exclude-aware refusal: the cwd (==
-	 * module root for a daemon) when AT_FDCWD, or an operator-trusted absolute
-	 * basedir.  A relative basedir's resolved abspath isn't tracked, so leave it
-	 * unseeded (the refusal is then a no-op for that uncommon case). */
-	const char *anchor_abspath = !basedir ? curr_dir
-				   : (basedir[0] == '/' ? basedir : NULL);
+	/* Track an absolute path only when a configured root must be checked.
+	 * The dirfd walk already confines ordinary relative paths; rebuilding
+	 * cwd + relpath here would reject valid paths once that absolute spelling
+	 * exceeds MAXPATHLEN.  A relative basedir remains untracked. */
+	const char *anchor_abspath = NULL;
+	unsigned int rootlen;
+	if ((operator_path_resolve || filesfrom_owner_walk_active())
+	 && confinement_root(&rootlen) && rootlen > 1)
+		anchor_abspath = !basedir ? curr_dir
+					   : (basedir[0] == '/' ? basedir : NULL);
 	int retfd = secure_walk_at(dirfd, anchor_abspath, relpath, flags, mode, &hops);
 	if (dirfd != AT_FDCWD)
 		close(dirfd);
