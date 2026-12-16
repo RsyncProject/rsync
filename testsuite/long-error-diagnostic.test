@@ -1,0 +1,37 @@
+#!/bin/sh
+
+. "$suitedir/rsync.fns"
+
+mkdir "$fromdir" "$todir"
+printf 'content\n' >"$fromdir/source"
+long_name=$(awk 'BEGIN { for (i = 0; i < 6000; i++) printf "x" }')
+
+# Opening the log file fails recoverably. A long diagnostic must not turn it
+# into exit 13 or hide the original errno.
+if LC_ALL=C $RSYNC --log-file="$scratchdir/$long_name" \
+    "$fromdir/source" "$todir/" >"$outfile" 2>"$scratchdir/stderr"; then
+    :
+else
+    test_fail "overlong diagnostic stopped the transfer: $(tail -c 200 "$scratchdir/stderr")"
+fi
+
+cmp "$fromdir/source" "$todir/source" || test_fail 'transfer did not complete'
+grep -E 'failed to open log-file .*\[\.\.\.\]: .* \([1-9][0-9]*\)$' \
+    "$scratchdir/stderr" >/dev/null || test_fail 'long diagnostic lost the original error'
+
+if LC_ALL=C $RSYNC --log-file="$scratchdir/missing/log" \
+    "$fromdir/source" "$todir/" >"$outfile" 2>"$scratchdir/stderr"; then
+    :
+else
+    test_fail "short diagnostic stopped the transfer: $(tail -c 200 "$scratchdir/stderr")"
+fi
+
+grep -F "failed to open log-file $scratchdir/missing/log" "$scratchdir/stderr" >/dev/null \
+    || test_fail 'short diagnostic lost its path'
+grep -E ': .* \([1-9][0-9]*\)$' "$scratchdir/stderr" >/dev/null \
+    || test_fail 'short diagnostic lost its errno'
+if grep -F '[...]' "$scratchdir/stderr" >/dev/null; then
+    test_fail 'short diagnostic was truncated'
+fi
+
+exit 0

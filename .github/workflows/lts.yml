@@ -143,17 +143,48 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install dependencies
-        run: brew install automake openssl xxhash zstd lz4
+        run: |
+          set -eu
+          for formula in automake openssl zstd lz4; do
+            if ! brew list --versions "$formula" | grep -q .; then
+              brew install "$formula"
+            fi
+          done
+          if brew list --versions xxhash | grep -q .; then
+            xxhash_prefix=$(brew --prefix xxhash)
+          elif [ "$(uname -m)" = x86_64 ]; then
+            # Intel Homebrew has no current bottles; avoid rebuilding CMake for xxHash.
+            brew fetch --build-from-source xxhash
+            archive=$(brew --cache --build-from-source xxhash)
+            xxhash_source="$RUNNER_TEMP/xxhash-source"
+            xxhash_prefix="$RUNNER_TEMP/xxhash-prefix"
+            mkdir -p "$xxhash_source" "$xxhash_prefix"
+            tar -xf "$archive" -C "$xxhash_source" --strip-components=1
+            make -C "$xxhash_source" -j2 libxxhash.a
+            make -C "$xxhash_source" PREFIX="$xxhash_prefix" \
+              install_libxxhash.a install_libxxhash.includes
+          else
+            brew install xxhash
+            xxhash_prefix=$(brew --prefix xxhash)
+          fi
+          printf 'XXHASH_PREFIX=%s\n' "$xxhash_prefix" >>"$GITHUB_ENV"
       - name: Configure
         run: |
           prefix=$(brew --prefix)
           openssl_prefix=$(brew --prefix openssl)
-          CPPFLAGS="-I${prefix}/include -I${openssl_prefix}/include" \
-          LDFLAGS="-L${prefix}/lib -L${openssl_prefix}/lib" \
+          CPPFLAGS="-I${prefix}/include -I${openssl_prefix}/include -I${XXHASH_PREFIX}/include" \
+          LDFLAGS="-L${prefix}/lib -L${openssl_prefix}/lib -L${XXHASH_PREFIX}/lib" \
             ./configure --disable-md2man --with-included-zlib=no --with-rrsync \
               --enable-iconv --enable-acl-support --enable-xattr-support
       - name: Build
         run: make -j2
+      - name: Features
+        run: |
+          set -eu
+          version=$(./rsync --version)
+          printf '%s\n' "$version" | grep -q 'openssl-crypto'
+          printf '%s\n' "$version" | grep -q 'xxh128 xxh3 xxh64 (xxhash)'
+          printf '%s\n' "$version" | grep -q 'zstd lz4'
       - name: Tests
         run: make check
 

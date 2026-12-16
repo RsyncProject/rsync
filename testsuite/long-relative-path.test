@@ -60,4 +60,7 @@ else
     test_fail "long destination rename failed: `tail -c 160 "$scratchdir/receiver.err"`"
 fi
 
+# Restore a short path so the test harness can remove the scratch tree.
+mv "$receiver_dest" "$todir/short" || test_fail 'could not shorten destination fixture'
+
 exit 0
