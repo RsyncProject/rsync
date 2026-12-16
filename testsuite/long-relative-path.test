@@ -1,0 +1,63 @@
+#!/bin/sh
+
+. "$suitedir/rsync.fns"
+
+case `uname -s` in
+Linux) ;;
+*) test_skipped 'requires Linux path-length behaviour' ;;
+esac
+
+pathmax=`getconf PATH_MAX "$scratchdir"` || test_skipped 'PATH_MAX unavailable'
+case $pathmax in
+''|*[!0-9]*) test_skipped 'PATH_MAX is not finite' ;;
+esac
+
+# Keep the source path below PATH_MAX and push the destination's full path
+# beyond it.  The relative names still fit in rsync's path buffers.
+levels=19
+longlen=200
+margin=80
+rel_target=$((pathmax - ${#fromdir} - 1 - 4 - margin))
+lastlen=$((rel_target - levels * (longlen + 1) - 1))
+if [ "$lastlen" -lt 1 ] || [ "$lastlen" -gt 200 ]; then
+    test_skipped 'scratch path cannot form the long-path fixture'
+fi
+long=`awk -v n="$longlen" 'BEGIN { for (i = 0; i < n; i++) printf "x" }'`
+last=`awk -v n="$lastlen" 'BEGIN { for (i = 0; i < n; i++) printf "y" }'`
+pad=`awk 'BEGIN { for (i = 0; i < 220; i++) printf "p" }'`
+
+make_deep_source() {
+    mkdir -p "$1"
+    (
+        cd "$1"
+        i=0
+        while [ "$i" -lt "$levels" ]; do
+            mkdir "$long"
+            cd "$long"
+            i=$((i + 1))
+        done
+        mkdir "$last"
+        cd "$last"
+        printf 'deep path fixture\n' > file
+    )
+}
+
+check_deep() {
+    contents=`(cd "$1" && find . -type f -name file -exec cat {} \;)`
+    [ "$contents" = 'deep path fixture' ] || test_fail "missing or incorrect file in $1"
+}
+
+# An ordinary relative rename must not need the destination's full path.
+receiver_dest="$todir/$pad"
+if [ $(( ${#receiver_dest} + 1 + rel_target + 12 )) -le "$pathmax" ]; then
+    test_fail 'destination fixture does not cross PATH_MAX'
+fi
+make_deep_source "$fromdir"
+mkdir -p "$receiver_dest"
+if $RSYNC -r "$fromdir/" "$receiver_dest/" >"$outfile" 2>"$scratchdir/receiver.err"; then
+    check_deep "$receiver_dest"
+else
+    test_fail "long destination rename failed: `tail -c 160 "$scratchdir/receiver.err"`"
+fi
+
+exit 0
