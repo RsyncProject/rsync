@@ -249,6 +249,7 @@ static int read_delay_line(char *buf, int *flags_p, BOOL can_rescan)
 	int j, len;
 	char *bp, *past_space;
 
+	*flags_p = 0;
 	while (1) {
 		for (j = read_pos; j < deldelay_cnt && deldelay_buf[j]; j++) {}
 		if (j < deldelay_cnt)
@@ -278,8 +279,7 @@ static int read_delay_line(char *buf, int *flags_p, BOOL can_rescan)
 	if (*bp == '!') {
 		bp++;
 		*flags_p = DEL_NO_UID_WRITE;
-	} else
-		*flags_p = 0;
+	}
 
 	if (sscanf(bp, "%x ", &mode) != 1 || mode > INT_MAX) {
 		goto invalid_data;
