@@ -27,6 +27,10 @@
  */
 
 #include "rsync.h"
+#ifdef USE_ROLL_NEON
+#include <arm_neon.h>
+#endif
+
 #include "itypes.h"
 
 #ifdef SUPPORT_XXHASH
@@ -328,7 +332,35 @@ uint32 get_checksum1(char *buf1, int32 len)
 	const schar *buf = (schar *)buf1;
 
 	s1 = s2 = 0;
-	for (i = 0; i < (len-4); i+=4) {
+	i = 0;
+#if defined USE_ROLL_NEON && CHAR_OFFSET == 0
+	if (len >= 16) {
+		static const int8_t byte_weights[] = { 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
+		/* Use the same byte-to-lane order as the input on big-endian targets. */
+		const int8x16_t weights = vld1q_s8(byte_weights);
+		int32x4_t sums = vdupq_n_s32(0);
+		int32x4_t weighted = vdupq_n_s32(0);
+		uint32x4_t prior = vdupq_n_u32(0);
+
+		/* Each preceding byte contributes 16 more times to s2 per vector. */
+		for (; len - i >= 16; i += 16) {
+			int8x16_t bytes = vld1q_s8((const int8_t *)buf + i);
+			prior = vaddq_u32(prior, vreinterpretq_u32_s32(sums));
+#ifdef __ARM_FEATURE_DOTPROD
+			sums = vdotq_s32(sums, bytes, vdupq_n_s8(1));
+			weighted = vdotq_s32(weighted, bytes, weights);
+#else
+			int16x8_t lo = vmull_s8(vget_low_s8(bytes), vget_low_s8(weights));
+			int16x8_t hi = vmull_high_s8(bytes, weights);
+			sums = vpadalq_s16(sums, vpaddlq_s8(bytes));
+			weighted = vpadalq_s16(weighted, vaddq_s16(lo, hi));
+#endif
+		}
+		s1 = vaddvq_u32(vreinterpretq_u32_s32(sums));
+		s2 = (vaddvq_u32(prior) << 4) + vaddvq_u32(vreinterpretq_u32_s32(weighted));
+	}
+#endif
+	for (; i < (len-4); i+=4) {
 		s2 += 4*(s1 + buf[i]) + 3*buf[i+1] + 2*buf[i+2] + buf[i+3] + 10*CHAR_OFFSET;
 		s1 += (buf[i+0] + buf[i+1] + buf[i+2] + buf[i+3] + 4*CHAR_OFFSET);
 	}

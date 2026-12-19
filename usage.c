@@ -173,7 +173,7 @@ static void print_info_flags(enum logcode f)
 
 	"*Optimizations",
 
-#ifndef USE_ROLL_SIMD
+#if !defined USE_ROLL_SIMD && !defined USE_ROLL_NEON
 		"no "
 #endif
 			"SIMD-roll",
