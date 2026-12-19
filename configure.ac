@@ -342,7 +342,7 @@ if test x"$enable_roll_simd" != x"no"; then
 	    AC_MSG_ERROR(The rolling-checksum SIMD compilation test failed.
 Omit --enable-roll-simd to continue without it.)
 	fi
-    elif test x"$host_cpu" = x"aarch64" || test x"$host_cpu" = x"arm64"; then
+    elif test x"$host_cpu" = x"aarch64" || test x"$host_cpu" = x"aarch64_be"; then
 	AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <arm_neon.h>]],
 	    [[return vaddvq_s32(vdupq_n_s32(0));]])], [roll_neon=yes], [
 	    if test x"$enable_roll_simd" = x"yes"; then
@@ -375,6 +375,7 @@ else
 fi
 
 AC_SUBST(ROLL_SIMD)
+AC_SUBST(roll_neon)
 
 AC_MSG_CHECKING([if assembler accepts noexecstack])
 OLD_CFLAGS="$CFLAGS"

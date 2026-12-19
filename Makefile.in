@@ -293,16 +293,15 @@ T_CLEAN_FNAME_OBJ = t_clean_fname.o syscall.o util1.o util2.o t_stub.o lib/compa
 t_clean_fname$(EXEEXT): $(T_CLEAN_FNAME_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(T_CLEAN_FNAME_OBJ) $(LIBS)
 
-# safe_arg lives in options.c alongside the whole option parser.  Rather than
-# rely on a non-portable linker --gc-sections to drop the parser (GNU ld only;
-# macOS ld64 and the cygwin PE linker do not), link the real rsync objects so
-# every dep resolves.  t_safe_arg_main.o is main.c with main() renamed out, to
-# supply main.c's globals while letting t_safe_arg.o provide the test's main().
+# Link the real rsync objects for tests of options.c and checksum.c: not all
+# supported linkers can discard their unrelated functions with --gc-sections.
+# Keep main.c's globals but let each test supply its own main().
 # OBJS minus main.o is spelled out via OBJS1_NO_MAIN because $(filter-out) is
 # GNU-make-only; BSD and Solaris make expand it to nothing.
 t_safe_arg_main.o: main.c $(HEADERS)
 	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -Dmain=rsync_unused_main -c $(srcdir)/main.c -o t_safe_arg_main.o
-T_SAFE_ARG_OBJ = t_safe_arg.o t_safe_arg_main.o $(OBJS1_NO_MAIN) $(OBJS2) $(OBJS3) $(DAEMON_OBJ) $(LIBOBJ) @BUILD_ZLIB@ @BUILD_POPT@
+T_RSYNC_OBJ = t_safe_arg_main.o $(OBJS1_NO_MAIN) $(OBJS2) $(OBJS3) $(DAEMON_OBJ) $(LIBOBJ) @BUILD_ZLIB@ @BUILD_POPT@
+T_SAFE_ARG_OBJ = t_safe_arg.o $(T_RSYNC_OBJ)
 t_safe_arg$(EXEEXT): $(T_SAFE_ARG_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(T_SAFE_ARG_OBJ) $(LIBS)
 
@@ -565,12 +564,15 @@ wildtest.o: wildtest.c t_stub.o lib/wildmatch.c rsync.h config.h
 wildtest$(EXEEXT): wildtest.o lib/compat.o lib/snprintf.o @BUILD_POPT@
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ wildtest.o lib/compat.o lib/snprintf.o @BUILD_POPT@ $(LIBS)
 
-simdtest$(EXEEXT): simd-checksum-x86_64.cpp $(HEADERS)
+NEON_TEST_yes = $(srcdir)/testsuite/fixtures/rolling-checksum.c $(T_RSYNC_OBJ)
+simdtest$(EXEEXT): simd-checksum-x86_64.cpp $(HEADERS) @ROLL_ASM@ $(NEON_TEST_@roll_neon@)
 	@if test x"@ROLL_SIMD@" != x; then \
 	    $(CXX) -I. $(CXXFLAGS) $(CPPFLAGS) $(LDFLAGS) -DTEST_SIMD_CHECKSUM1 \
 	        -o $@ $(srcdir)/simd-checksum-x86_64.cpp @ROLL_ASM@ $(LIBS); \
+	elif test "@roll_neon@" = yes; then \
+	    $(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ $(NEON_TEST_yes) $(LIBS); \
 	else \
-	    touch $@; \
+	    rm -f $@ && touch $@; \
 	fi
 
 testsuite/tests/metadata/chown-fake.py:

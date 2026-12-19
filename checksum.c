@@ -335,7 +335,9 @@ uint32 get_checksum1(char *buf1, int32 len)
 	i = 0;
 #if defined USE_ROLL_NEON && CHAR_OFFSET == 0
 	if (len >= 16) {
-		const int8x16_t weights = {16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+		static const int8_t byte_weights[] = { 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
+		/* Use the same byte-to-lane order as the input on big-endian targets. */
+		const int8x16_t weights = vld1q_s8(byte_weights);
 		int32x4_t sums = vdupq_n_s32(0);
 		int32x4_t weighted = vdupq_n_s32(0);
 		uint32x4_t prior = vdupq_n_u32(0);
