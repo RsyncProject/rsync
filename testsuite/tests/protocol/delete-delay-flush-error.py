@@ -1,43 +1,65 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 
-# A failed write of the --delete-delay temp file must not leave the
-# extraneous files in place while rsync exits 0.
-
-import resource
-import signal
 import subprocess
-from harness.environment import FROMDIR, TODIR
-from harness.filesystem import makepath, rmtree
+import sys
+from functools import partial
+
+from harness import TestContext, requires, run
 from harness.results import test_fail
-from harness.rsync import rsync_argv
-from harness import metadata
-
-metadata(transports={'pipe'})
-
-src = FROMDIR
-dest = TODIR
-rmtree(src)
-rmtree(dest)
-makepath(src)
-makepath(dest)
-
-(src / 'keep').write_text('k\n')
-# More names than the delete-delay buffer holds, so it is flushed.
-for i in range(200):
-    (dest / (f'del{i:03d}-' + 'n' * 240)).write_text('old\n')
+from harness.rsync import forced_protocol, rsync_argv
 
 
-def limit_file_size():
-    # Writes past 8 KiB fail with EFBIG, like a full disk.
+def limit_file_size(limit):
+    import resource
+    import signal
+
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
 
-r = subprocess.run(rsync_argv('-r', '--delete-delay', f'{src}/', f'{dest}/'),
-                   capture_output=True, text=True, preexec_fn=limit_file_size)
-left = [q.name for q in dest.iterdir() if q.name.startswith('del')]
-if left and r.returncode == 0:
-    test_fail(f'{len(left)} extraneous files left but rsync exited 0: {r.stderr.strip()[:200]}')
-if r.returncode not in (0, 23):
-    test_fail(f'unexpected exit code {r.returncode}: {r.stderr.strip()[:200]}')
-print('delete-delay flush error verified')
+@requires(transports={'pipe'}, min_peer='4.0.0', mutates={'filesystem', 'process'}, tags={'regression'})
+def test(context: TestContext):
+    src = context.source
+    (src / 'd').mkdir(parents=True)
+    (src / 'tmp').write_bytes(b'payload\n')
+    names = [f'del{i:03d}-' + 'n' * 240 for i in range(200)]
+
+    def check(recursion, case, status, message='', preexec_fn=None):
+        dest = context.destination / f'{recursion}-{case}'
+        extra = dest / 'd'
+        extra.mkdir(parents=True)
+        for name in names:
+            (extra / name).touch()
+        options = []
+        if case == 'create':
+            # The generator removes tmp to make way for the source file before it scans d.
+            # --inplace lets the transfer itself succeed without a temporary file.
+            tmp = dest / 'tmp'
+            tmp.mkdir()
+            options = ['--inplace', f'--temp-dir={tmp}']
+        result = subprocess.run(
+            rsync_argv('-r', '--delete-delay', recursion, *options, f'{src}/', f'{dest}/'),
+            capture_output=True, text=True, preexec_fn=preexec_fn, timeout=30)
+        left = sum(1 for _ in extra.iterdir())
+        output = result.stdout + result.stderr
+        if result.returncode != status or bool(left) != bool(status) or message not in output:
+            test_fail(f'{recursion} {case}: expected status {status} and {message!r}, got {result.returncode} '
+                      f'with {left} extras left: {output}')
+        if (dest / 'tmp').read_bytes() != b'payload\n':
+            test_fail(f'{recursion} {case}: the source file was not transferred')
+
+    modes = [('--no-inc-recursive', 0)]
+    if (forced_protocol() or 30) >= 30:
+        modes.append(('--inc-recursive', 23))
+
+    for recursion, failure_status in modes:
+        check(recursion, 'success', 0)
+        check(recursion, 'create', failure_status, 'create delete-delay temp file')
+        if sys.platform.startswith('linux'):
+            # The queue is about 50 KiB. Fail its first spill and its final flush separately.
+            for limit in (8192, 40960):
+                check(recursion, limit, failure_status, 'flush of delete-delay buffer', partial(limit_file_size, limit))
+
+
+if __name__ == '__main__':
+    run(test)

@@ -118,6 +118,7 @@ int maybe_ATTRS_ACCURATE_TIME = 0;
 
 static dev_t dev_zero;
 static int deldelay_size = 0, deldelay_cnt = 0;
+static int64 deldelay_entries;
 static char *deldelay_buf = NULL;
 static int deldelay_fd = -1;
 static int loopchk_limit;
@@ -167,52 +168,61 @@ static void handle_skipped_hlink(struct file_struct *file, int itemizing,
  * that phase must not be ended early either, and the deletion stats must wait
  * for any directory that a deferred symlink replaces. */
 #define EARLY_DELAY_DONE_MSG() (!delay_updates && !defer_symlinks)
-#define EARLY_DELETE_DONE_MSG() \
-	(!(delete_during == 2 || delete_after || defer_symlinks))
+
+static int delete_delay_error(const char *msg, int err, BOOL can_rescan)
+{
+	enum logcode code;
+	const char *suffix;
+
+	if (deldelay_fd >= 0) {
+		close(deldelay_fd);
+		deldelay_fd = -1;
+	}
+	delete_during = 0;
+	/* A second pass needs the full list and must not repeat any deletions. */
+	delete_after = !inc_recurse && can_rescan;
+	code = delete_after ? FWARNING : FERROR_XFER;
+	suffix = delete_after ? " -- switching to --delete-after" : "";
+	if (err)
+		rsyserr(code, err, "%s%s", msg, suffix);
+	else
+		rprintf(code, "%s%s.\n", msg, suffix);
+	return -1;
+}
 
 static int start_delete_delay_temp(void)
 {
 	char fnametmp[MAXPATHLEN];
 	int save_dry_run = dry_run;
+	int err = 0;
 
 	dry_run = 0;
-	if (!get_tmpname(fnametmp, "deldelay", False)
-	 || (deldelay_fd = do_mkstemp(fnametmp, 0600)) < 0) {
-		rprintf(FINFO, "NOTE: Unable to create delete-delay temp file%s.\n",
-			inc_recurse ? "" : " -- switching to --delete-after");
-		delete_during = 0;
-		delete_after = !inc_recurse;
-		dry_run = save_dry_run;
-		return 0;
-	}
-	unlink(fnametmp);
+	if (get_tmpname(fnametmp, "deldelay", False)
+	 && (deldelay_fd = do_mkstemp(fnametmp, 0600)) < 0)
+		err = errno;
 	dry_run = save_dry_run;
-	return 1;
+	if (deldelay_fd < 0)
+		return delete_delay_error("Unable to create delete-delay temp file", err, True);
+	if (unlink(fnametmp) < 0)
+		return delete_delay_error("Unable to unlink delete-delay temp file", errno, True);
+	return 0;
 }
 
 static int flush_delete_delay(void)
 {
-	if (deldelay_fd < 0 && !start_delete_delay_temp())
-		return 0;
-	if (full_write(deldelay_fd, deldelay_buf, deldelay_cnt) < 0) {
-		/* Without inc_recurse, --delete-after redoes the deletions.
-		 * With it, the queued deletions are lost, so the run fails. */
-		rsyserr(inc_recurse ? FERROR_XFER : FERROR, errno,
-			"flush of delete-delay buffer");
-		delete_during = 0;
-		delete_after = !inc_recurse;
-		close(deldelay_fd);
-		return 0;
-	}
+	if (deldelay_fd < 0 && start_delete_delay_temp() < 0)
+		return -1;
+	if (full_write(deldelay_fd, deldelay_buf, deldelay_cnt) < 0)
+		return delete_delay_error("flush of delete-delay buffer", errno, True);
 	deldelay_cnt = 0;
-	return 1;
+	return 0;
 }
 
 static int remember_delete(struct file_struct *file, const char *fname, int flags)
 {
 	int len;
 
-	if (deldelay_cnt == deldelay_size && !flush_delete_delay())
+	if (deldelay_cnt == deldelay_size && flush_delete_delay() < 0)
 		return 0;
 
 	if (flags & DEL_NO_UID_WRITE)
@@ -224,14 +234,15 @@ static int remember_delete(struct file_struct *file, const char *fname, int flag
 		if ((deldelay_cnt += len) <= deldelay_size)
 			break;
 		deldelay_cnt -= len;
-		if (!flush_delete_delay())
+		if (flush_delete_delay() < 0)
 			return 0;
 	}
 
+	deldelay_entries++;
 	return 1;
 }
 
-static int read_delay_line(char *buf, int *flags_p)
+static int read_delay_line(char *buf, int *flags_p, BOOL can_rescan)
 {
 	static int read_pos = 0;
 	unsigned int mode;
@@ -242,11 +253,8 @@ static int read_delay_line(char *buf, int *flags_p)
 		for (j = read_pos; j < deldelay_cnt && deldelay_buf[j]; j++) {}
 		if (j < deldelay_cnt)
 			break;
-		if (deldelay_fd < 0) {
-			if (j > read_pos)
-				goto invalid_data;
-			return -1;
-		}
+		if (deldelay_fd < 0)
+			goto invalid_data;
 		deldelay_cnt -= read_pos;
 		if (deldelay_cnt == deldelay_size)
 			goto invalid_data;
@@ -254,19 +262,14 @@ static int read_delay_line(char *buf, int *flags_p)
 			memmove(deldelay_buf, deldelay_buf + read_pos,
 				deldelay_cnt);
 		}
-		len = read(deldelay_fd, deldelay_buf + deldelay_cnt,
-			   deldelay_size - deldelay_cnt);
-		if (len == 0) {
-			if (deldelay_cnt) {
-				rprintf(FERROR, "ERROR: unexpected EOF in delete-delay file.\n");
-			}
-			return -1;
-		}
-		if (len < 0) {
-			rsyserr(FERROR, errno,
-				"reading delete-delay file");
-			return -1;
-		}
+		do {
+			len = read(deldelay_fd, deldelay_buf + deldelay_cnt,
+				   deldelay_size - deldelay_cnt);
+		} while (len < 0 && errno == EINTR);
+		if (!len)
+			return delete_delay_error("unexpected EOF in delete-delay file", 0, can_rescan);
+		if (len < 0)
+			return delete_delay_error("reading delete-delay file", errno, can_rescan);
 		deldelay_cnt += len;
 		read_pos = 0;
 	}
@@ -278,7 +281,7 @@ static int read_delay_line(char *buf, int *flags_p)
 	} else
 		*flags_p = 0;
 
-	if (sscanf(bp, "%x ", &mode) != 1) {
+	if (sscanf(bp, "%x ", &mode) != 1 || mode > INT_MAX) {
 		goto invalid_data;
 	}
 	past_space = strchr(bp, ' ');
@@ -293,10 +296,8 @@ static int read_delay_line(char *buf, int *flags_p)
 	len = (deldelay_buf + j) - past_space + 1;
 	read_pos = j + 1;
 
-	if (len > MAXPATHLEN) {
-		rprintf(FERROR, "ERROR: filename too long in delete-delay file.\n");
-		return -1;
-	}
+	if (len > MAXPATHLEN)
+		return delete_delay_error("filename too long in delete-delay file", 0, can_rescan);
 
 	/* The caller needs the name in a MAXPATHLEN buffer, so we copy it
 	 * instead of returning a pointer to our buffer. */
@@ -305,23 +306,31 @@ static int read_delay_line(char *buf, int *flags_p)
 	return mode;
 
 invalid_data:
-	rprintf(FERROR, "ERROR: invalid data in delete-delay file.\n");
-	return -1;
+	return delete_delay_error("invalid data in delete-delay file", 0, can_rescan);
 }
 
 static void do_delayed_deletions(char *delbuf)
 {
 	int mode, flags;
+	int64 i;
 
 	if (deldelay_fd >= 0) {
-		if (deldelay_cnt && !flush_delete_delay())
+		if (deldelay_cnt && flush_delete_delay() < 0)
 			return;
-		lseek(deldelay_fd, 0, 0);
+		if (lseek(deldelay_fd, 0, SEEK_SET) < 0) {
+			delete_delay_error("rewinding delete-delay file", errno, True);
+			return;
+		}
 	}
-	while ((mode = read_delay_line(delbuf, &flags)) >= 0)
+	for (i = 0; i < deldelay_entries; i++) {
+		if ((mode = read_delay_line(delbuf, &flags, i == 0)) < 0)
+			return;
 		delete_item(delbuf, mode, flags | DEL_RECURSE);
-	if (deldelay_fd >= 0)
+	}
+	if (deldelay_fd >= 0) {
 		close(deldelay_fd);
+		deldelay_fd = -1;
+	}
 }
 
 /* This function is used to implement per-directory deletion, and is used by
@@ -3207,6 +3216,7 @@ void generate_files(int f_out, const char *local_name)
 	int i, ndx, next_loopchk = 0;
 	char fbuf[MAXPATHLEN];
 	int itemizing;
+	BOOL early_delete_done;
 	enum logcode code;
 	int save_info_flist = info_levels[INFO_FLIST];
 	int save_info_progress = info_levels[INFO_PROGRESS];
@@ -3356,7 +3366,9 @@ void generate_files(int f_out, const char *local_name)
 	if (protocol_version >= 29 && EARLY_DELAY_DONE_MSG())
 		write_ndx(f_out, NDX_DONE);
 
-	if (protocol_version >= 31 && EARLY_DELETE_DONE_MSG()) {
+	/* A late spill failure can change the deletion mode but not the phase we promised. */
+	early_delete_done = !(delete_during == 2 || delete_after || defer_symlinks);
+	if (protocol_version >= 31 && early_delete_done) {
 		if (delete_mode || force_delete || read_batch)
 			write_del_stats(f_out);
 		if (EARLY_DELAY_DONE_MSG()) /* Can't send this before delay */
@@ -3383,7 +3395,7 @@ void generate_files(int f_out, const char *local_name)
 			rprintf(FINFO, "generate_files phase=%d\n", phase);
 		if (!EARLY_DELAY_DONE_MSG()) {
 			write_ndx(f_out, NDX_DONE);
-			if (protocol_version >= 31 && EARLY_DELETE_DONE_MSG())
+			if (protocol_version >= 31 && early_delete_done)
 				write_ndx(f_out, NDX_DONE);
 		}
 		/* Read MSG_DONE for delay-updates phase & prior messages. */
@@ -3407,7 +3419,7 @@ void generate_files(int f_out, const char *local_name)
 	}
 
 	if (protocol_version >= 31) {
-		if (!EARLY_DELETE_DONE_MSG()) {
+		if (!early_delete_done) {
 			if (delete_mode || force_delete || read_batch)
 				write_del_stats(f_out);
 			write_ndx(f_out, NDX_DONE);

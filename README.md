@@ -156,6 +156,7 @@ source.
 
 [8]: https://rsync.samba.org/download.html
 
+Read [the contribution guide](CONTRIBUTING.md) before proposing a change.
 
 COPYRIGHT
 ---------
@@ -164,6 +165,8 @@ Rsync was originally written by Andrew Tridgell and Paul Mackerras.  Many
 people from around the world have helped to maintain and improve it.
 
 Special thanks go to Wayne Davison, who maintained rsync from 2004 to 2024.
+
+Note that rsync is currently maintained by [Zen Dodd](https://github.com/steadytao).
 
 Rsync may be used, modified and redistributed only under the terms of
 the GNU General Public License, found in the file [COPYING][9] in this
