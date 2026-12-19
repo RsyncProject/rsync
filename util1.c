@@ -296,7 +296,7 @@ int make_path(char *fname, int flags)
  *
  * @retval len upon success
  *
- * @retval <0 write's (negative) error code
+ * @retval -1 on a write error or if a non-empty write makes no progress
  *
  * Derived from GNU C's cccp.c.
  */
@@ -311,6 +311,10 @@ int full_write(int desc, const char *ptr, size_t len)
 			if (errno == EINTR)
 				continue;
 			return written;
+		}
+		if (written == 0) {
+			errno = EIO;
+			return -1;
 		}
 		total_written += written;
 		ptr += written;
