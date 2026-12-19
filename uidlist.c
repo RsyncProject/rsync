@@ -48,55 +48,65 @@ extern char *groupmap;
 #define NFLAGS_WILD_NAME_MATCH (1<<0)
 #define NFLAGS_NAME_MATCH (1<<1)
 
+#define ID_MAX(type) ((type)-1 > 0 ? (uintmax_t)(type)-1 \
+			: ((uintmax_t)1 << (sizeof (type) * CHAR_BIT - 1)) - 1)
+
+/* The file list holds unsigned 32-bit IDs, irrespective of id_t. */
 union name_or_id {
 	const char *name;
-	id_t max_id;
+	uint32 max_id;
 };
 
 struct idlist {
 	struct idlist *next;
 	union name_or_id u;
-	id_t id, id2;
+	uint32 id, id2;
 	uint16 flags;
 };
 
 static struct idlist *uidlist, *uidmap;
 static struct idlist *gidlist, *gidmap;
 
-static inline int id_eq_uid(id_t id, uid_t uid)
+static inline int id_eq_uid(uint32 id, uid_t uid)
 {
-	return id == (id_t)uid;
+	return id == (uint32)uid;
 }
 
-static inline int id_eq_gid(id_t id, gid_t gid)
+static inline int id_eq_gid(uint32 id, gid_t gid)
 {
-	return id == (id_t)gid;
+	return id == (uint32)gid;
 }
 
-static id_t id_parse(const char *num_str)
+BOOL parse_id_number(const char *num_str, uintmax_t max_id, uintmax_t *id_p)
 {
-	unsigned long tmp, num = 0;
-	const char *cp = num_str;
+	uintmax_t num = 0;
+	const char *cp;
 
-	while (*cp) {
-		if (!isDigit(cp)) {
-		  invalid_num:
-			rprintf(FERROR, "Invalid ID number: %s\n", num_str);
-			exit_cleanup(RERR_SYNTAX);
-		}
-		tmp = num * 10 + *cp++ - '0';
-		/* Refuse a value that wrapped or does not fit in uid_t/gid_t
-		 * (id_t is signed on some systems and wider on others). */
-		if (tmp / 10 != num || (uid_t)tmp != tmp || (gid_t)tmp != tmp)
-			goto invalid_num;
-		num = tmp;
+	if (!*num_str)
+		return False;
+	for (cp = num_str; *cp; cp++) {
+		unsigned int digit = *cp - '0';
+		if (digit > 9 || num > (max_id - digit) / 10)
+			return False;
+		num = num * 10 + digit;
 	}
 
+	*id_p = num;
+	return True;
+}
+
+static uintmax_t id_parse(const char *num_str, uintmax_t max_id)
+{
+	uintmax_t num;
+	if (!parse_id_number(num_str, max_id, &num)) {
+		rprintf(FERROR, "Invalid ID number: %s\n", num_str);
+		exit_cleanup(RERR_SYNTAX);
+	}
 	return num;
 }
 
-static struct idlist *add_to_list(struct idlist **root, id_t id, union name_or_id noiu,
-				  id_t id2, uint16 flags)
+static struct idlist *add_to_list(struct idlist **root, uint32 id, union name_or_id noiu,
+				  uint32 id2, uint16 flags)
 {
 	struct idlist *node = new(struct idlist);
 	node->next = *root;
@@ -114,7 +124,7 @@ const char *uid_to_user(uid_t uid)
 	const char *name = NULL;
 
 	if (namecvt_pid) {
-		id_t id = uid;
+		uintmax_t id = uid;
 		namecvt_call("uid", &name, &id);
 	} else {
 		struct passwd *pass = getpwuid(uid);
@@ -131,7 +141,7 @@ const char *gid_to_group(gid_t gid)
 	const char *name = NULL;
 
 	if (namecvt_pid) {
-		id_t id = gid;
+		uintmax_t id = gid;
 		namecvt_call("gid", &name, &id);
 	} else {
 		struct group *grp = getgrgid(gid);
@@ -149,13 +159,13 @@ int user_to_uid(const char *name, uid_t *uid_p, BOOL num_ok)
 		return 0;
 
 	if (num_ok && name[strspn(name, "0123456789")] == '\0') {
-		*uid_p = id_parse(name);
+		*uid_p = id_parse(name, ID_MAX(uid_t));
 		return 1;
 	}
 
 	if (namecvt_pid) {
-		id_t id;
-		if (!namecvt_call("usr", &name, &id))
+		uintmax_t id;
+		if (!namecvt_call("usr", &name, &id) || id > ID_MAX(uid_t))
 			return 0;
 		*uid_p = id;
 	} else {
@@ -175,13 +185,13 @@ int group_to_gid(const char *name, gid_t *gid_p, BOOL num_ok)
 		return 0;
 
 	if (num_ok && name[strspn(name, "0123456789")] == '\0') {
-		*gid_p = id_parse(name);
+		*gid_p = id_parse(name, ID_MAX(gid_t));
 		return 1;
 	}
 
 	if (namecvt_pid) {
-		id_t id;
-		if (!namecvt_call("grp", &name, &id))
+		uintmax_t id;
+		if (!namecvt_call("grp", &name, &id) || id > ID_MAX(gid_t))
 			return 0;
 		*gid_p = id;
 	} else {
@@ -191,6 +201,35 @@ int group_to_gid(const char *name, gid_t *gid_p, BOOL num_ok)
 		*gid_p = grp->gr_gid;
 	}
 
+	return 1;
+}
+
+static uint32 map_id_max(BOOL usernames)
+{
+	uintmax_t max_id = usernames ? ID_MAX(uid_t) : ID_MAX(gid_t);
+	return max_id < 0xFFFFFFFFU ? (uint32)max_id : 0xFFFFFFFFU;
+}
+
+static int name_to_map_id(const char *name, BOOL usernames, BOOL num_ok, uint32 *id_p)
+{
+	uint32 max_id = map_id_max(usernames);
+	uintmax_t id;
+	if (num_ok && *name && name[strspn(name, "0123456789")] == '\0')
+		id = id_parse(name, max_id);
+	else if (usernames) {
+		uid_t uid;
+		if (!user_to_uid(name, &uid, False))
+			return 0;
+		id = uid;
+	} else {
+		gid_t gid;
+		if (!group_to_gid(name, &gid, False))
+			return 0;
+		id = gid;
+	}
+	if (id > max_id)
+		return 0;
+	*id_p = (uint32)id;
 	return 1;
 }
 
@@ -243,12 +282,12 @@ int is_in_group(gid_t gid)
 
 /* Add a uid/gid to its list of ids.  Only called on receiving side. */
 static struct idlist *recv_add_id(struct idlist **idlist_ptr, struct idlist *idmap,
-				  id_t id, const char *name)
+				  uint32 id, const char *name)
 {
 	struct idlist *node;
 	union name_or_id noiu;
 	int flag;
-	id_t id2;
+	uint32 id2;
 
 	noiu.name = name; /* ensure that add_to_list() gets the raw value. */
 	if (!name)
@@ -272,15 +311,7 @@ static struct idlist *recv_add_id(struct idlist **idlist_ptr, struct idlist *idm
 	}
 	if (node)
 		id2 = node->id2;
-	else if (*name && id) {
-		if (idlist_ptr == &uidlist) {
-			uid_t uid;
-			id2 = user_to_uid(name, &uid, False) ? (id_t)uid : id;
-		} else {
-			gid_t gid;
-			id2 = group_to_gid(name, &gid, False) ? (id_t)gid : id;
-		}
-	} else
+	else if (!*name || !id || !name_to_map_id(name, idlist_ptr == &uidlist, False, &id2))
 		id2 = id;
 
 	flag = idlist_ptr == &gidlist && !am_root && !is_in_group(id2) ? FLAG_SKIP_GROUP : 0;
@@ -372,7 +403,7 @@ const char *add_gid(gid_t gid)
 	return node->u.name;
 }
 
-static void send_one_name(int f, id_t id, const char *name)
+static void send_one_name(int f, uint32 id, const char *name)
 {
 	int len;
 
@@ -463,7 +494,7 @@ gid_t recv_group_name(int f, gid_t gid, uint16 *flags_ptr)
  * in the file list to local names */
 void recv_id_list(int f, struct file_list *flist)
 {
-	id_t id;
+	uint32 id;
 	int i;
 
 	if ((preserve_uid || preserve_acls) && numeric_ids <= 0) {
@@ -504,7 +535,7 @@ void parse_name_map(char *map, BOOL usernames)
 	struct idlist **idlist_ptr = usernames ? &uidlist : &gidlist;
 	char *colon, *cp = map + strlen(map);
 	union name_or_id noiu;
-	id_t id1;
+	uint32 id1, id2, max_id = map_id_max(usernames);
 	uint16 flags;
 
 	/* Parse the list in reverse, so the order in the struct is right. */
@@ -532,11 +563,11 @@ void parse_name_map(char *map, BOOL usernames)
 			}
 			if (dash) {
 				*dash = '\0';
-				noiu.max_id = id_parse(dash+1);
+				noiu.max_id = id_parse(dash+1, max_id);
 			} else
 				noiu.max_id = 0;
 			flags = 0;
-			id1 = id_parse(cp);
+			id1 = id_parse(cp, max_id);
 			if (dash)
 				*dash = '-';
 		} else if (strpbrk(cp, "*[?")) {
@@ -549,21 +580,11 @@ void parse_name_map(char *map, BOOL usernames)
 			id1 = 0;
 		}
 
-		if (usernames) {
-			uid_t uid;
-			if (user_to_uid(colon+1, &uid, True))
-				add_to_list(idmap_ptr, id1, noiu, uid, flags);
-			else {
-				rprintf(FERROR, "Unknown --usermap name on receiver: %s\n", colon+1);
-			}
-		} else {
-			gid_t gid;
-			if (group_to_gid(colon+1, &gid, True))
-				add_to_list(idmap_ptr, id1, noiu, gid, flags);
-			else {
-				rprintf(FERROR, "Unknown --groupmap name on receiver: %s\n", colon+1);
-			}
-		}
+		if (name_to_map_id(colon+1, usernames, True, &id2))
+			add_to_list(idmap_ptr, id1, noiu, id2, flags);
+		else
+			rprintf(FERROR, "Unknown --%smap name on receiver: %s\n",
+				usernames ? "user" : "group", colon+1);
 
 		if (cp == map)
 			break;

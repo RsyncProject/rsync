@@ -20,12 +20,18 @@
 
 #include "rsync.h"
 
- int main(UNUSED(int argc), UNUSED(char *argv[]))
+ int main(int argc, char *argv[])
 {
 	int n, i;
 	gid_t *list;
 	gid_t gid = MY_GID();
 	int gid_in_list = 0;
+
+	if (argc == 2 && strcmp(argv[1], "--id-bits") == 0) {
+		printf("%u %u\n", (unsigned)(sizeof (uid_t) * CHAR_BIT - ((uid_t)-1 < 1)),
+				   (unsigned)(sizeof (gid_t) * CHAR_BIT - ((gid_t)-1 < 1)));
+		return 0;
+	}
 
 #ifdef HAVE_GETGROUPS
 	if ((n = getgroups(0, NULL)) < 0) {
