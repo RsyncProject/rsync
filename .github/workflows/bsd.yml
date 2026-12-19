@@ -99,7 +99,7 @@ jobs:
           sync: tar
           cache-after-prepare: true
           prepare: |
-            export PKG_PATH="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All"
+            export PKG_PATH="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All/"
             for attempt in 1 2 3; do
               PATH=/usr/sbin:$PATH pkg_add -U git-base python312 && break
               test "$attempt" -lt 3 || exit 1
