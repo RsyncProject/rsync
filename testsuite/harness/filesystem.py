@@ -260,6 +260,7 @@ def acl_set(spec: str, path) -> bool:
                           capture_output=True, text=True, env=_acl_env())
     return proc.returncode == 0
 
-def acl_get(path) -> str:
-    return subprocess.run(['getfacl', str(path)], capture_output=True, check=True,
+def acl_get(path, *, numeric: bool = False) -> str:
+    options = ['-n'] if numeric else []
+    return subprocess.run(['getfacl', *options, str(path)], capture_output=True, check=True,
                           text=True, env=_acl_env()).stdout

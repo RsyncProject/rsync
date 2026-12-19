@@ -1244,9 +1244,9 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 
 	if (preserve_uid && !(xflags & XMIT_SAME_UID)) {
 		if (protocol_version < 30)
-			uid = (uid_t)read_int(f);
+			uid = (uint32)read_int(f);
 		else {
-			uid = (uid_t)read_varint(f);
+			uid = (uint32)read_varint(f);
 			if (xflags & XMIT_USER_NAME_FOLLOWS)
 				uid = recv_user_name(f, uid);
 			else if (inc_recurse && am_root && (!numeric_ids || usermap))
@@ -1255,9 +1255,9 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 	}
 	if (preserve_gid && !(xflags & XMIT_SAME_GID)) {
 		if (protocol_version < 30)
-			gid = (gid_t)read_int(f);
+			gid = (uint32)read_int(f);
 		else {
-			gid = (gid_t)read_varint(f);
+			gid = (uint32)read_varint(f);
 			gid_flags = 0;
 			if (xflags & XMIT_GROUP_NAME_FOLLOWS)
 				gid = recv_group_name(f, gid, &gid_flags);
