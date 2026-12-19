@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import os
 import shutil
 import subprocess
 
@@ -49,20 +48,37 @@ for rel in entries:
 
 print("acls-depth: -A reproduced a POSIX ACL on every entry at depth")
 
-# Numeric maps apply to named ACL entries in both file-list modes. Keep the
-# fixture's real owner and group outside the mapping so non-root can set it.
+def check_named_acl(path, uid, gid):
+    named = {entry for entry in acl_get(path, numeric=True).splitlines()
+             if entry.startswith(('user:', 'group:')) and entry.split(':', 2)[1]}
+    expected = {f'user:{uid}:r--', f'group:{gid}:r--'}
+    if named != expected:
+        test_fail(f'{path}: expected {sorted(expected)}, got {sorted(named)}')
+
+# Keep the file's real owner and group outside both maps for non-root runs.
+seed = TODIR / 'acl-seed'
+seed.touch()
+st = seed.stat()
+owner_ids = (st.st_uid, st.st_gid)
+seed_id = 1
+while seed_id in owner_ids:
+    seed_id += 1
 source_id = (min(file_id_limits()) + 1) // 2
-while source_id in (os.getuid(), os.getgid()):
-    source_id -= 1
+while source_id in owner_ids:
+    source_id += 1
+
+# On 32-bit Linux setfacl parses numeric IDs as signed longs. Map a small
+# ID up and read it back before testing the high ID as a mapping source.
+subprocess.run(['setfacl', '-b', '-m', f'u:{seed_id}:r--,g:{seed_id}:r--', str(seed)], check=True)
 leaf = src / 'mapped-acl'
-leaf.touch()
-subprocess.run(['setfacl', '-m', f'u:{source_id}:r--,g:{source_id}:r--', str(leaf)], check=True)
+run_rsync('-aA', '--super', '--numeric-ids', '--no-inc-recursive',
+          f'--usermap={seed_id}:{source_id}', f'--groupmap={seed_id}:{source_id}', str(seed), str(leaf))
+check_named_acl(leaf, source_id, source_id)
+
 for mode in ('--no-inc-recursive', '--inc-recursive'):
     if mode == '--inc-recursive' and (forced_protocol() or 30) < 30:
         continue
     dest = TODIR / mode[2:]
     run_rsync('-aA', '--super', '--numeric-ids', mode, f'--usermap={source_id}:42',
               f'--groupmap={source_id}:43', f'{src}/', f'{dest}/')
-    entries = acl_get(dest / leaf.name, numeric=True).splitlines()
-    if not {'user:42:r--', 'group:43:r--'}.issubset(entries):
-        test_fail(f'{mode}: named ACL entries were not mapped: {entries!r}')
+    check_named_acl(dest / leaf.name, 42, 43)
