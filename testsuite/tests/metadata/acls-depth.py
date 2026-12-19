@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from harness.environment import FROMDIR, TODIR
-from harness.filesystem import make_tree, rmtree, walk_dirs, walk_files
+from harness.filesystem import acl_get, make_tree, rmtree, walk_dirs, walk_files
 from harness.results import test_fail, test_skipped
 from harness.rsync import file_id_limits, forced_protocol, run_rsync
 from harness import metadata
@@ -32,8 +32,7 @@ for rel in entries:
         test_skipped("filesystem does not support setting ACLs", capability='linux_acl')
 
 def getfacl(path):
-    out = subprocess.check_output(['getfacl', str(path)], text=True,
-                                  stderr=subprocess.DEVNULL)
+    out = acl_get(path)
     return ''.join(ln for ln in out.splitlines(keepends=True)
                    if not ln.startswith('#'))
 
@@ -64,6 +63,6 @@ for mode in ('--no-inc-recursive', '--inc-recursive'):
     dest = TODIR / mode[2:]
     run_rsync('-aA', '--super', '--numeric-ids', mode, f'--usermap={source_id}:42',
               f'--groupmap={source_id}:43', f'{src}/', f'{dest}/')
-    entries = subprocess.check_output(['getfacl', '-n', str(dest / leaf.name)], text=True).splitlines()
+    entries = acl_get(dest / leaf.name, numeric=True).splitlines()
     if not {'user:42:r--', 'group:43:r--'}.issubset(entries):
         test_fail(f'{mode}: named ACL entries were not mapped: {entries!r}')
