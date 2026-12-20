@@ -2235,8 +2235,8 @@ void read_sum_head(int f, struct sum_struct *sum)
 	/* Guard against integer overflow in downstream allocations sized by
 	 * count*element_size. my_alloc uses divide-not-multiply so it is
 	 * already wraparound-safe, but checking here gives a clearer error
-	 * and also covers the (size_t)count * xfer_sum_len arithmetic that
-	 * is performed *before* reaching my_alloc. */
+	 * and also bounds count*s2length in the sender because s2length is
+	 * validated below against xfer_sum_len. */
 	if (xfer_sum_len > 0 && (size_t)sum->count > SIZE_MAX / (size_t)xfer_sum_len) {
 		rprintf(FERROR, "Invalid checksum count %ld (too large) [%s]\n",
 			(long)sum->count, who_am_i());
