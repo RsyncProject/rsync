@@ -377,6 +377,60 @@ fi
 AC_SUBST(ROLL_SIMD)
 AC_SUBST(roll_neon)
 
+AC_ARG_ENABLE([roll-sve],
+    AS_HELP_STRING([--enable-roll-sve], [require the AArch64 Linux SVE rolling checksum (default: auto; --disable-roll-sve to omit)]),
+    [], [enable_roll_sve=auto])
+case "$enable_roll_sve" in
+    auto|yes|no) ;;
+    *) AC_MSG_ERROR([--enable-roll-sve accepts only auto, yes or no]) ;;
+esac
+ROLL_SVE_OBJ=
+ROLL_SVE_CFLAGS=
+ROLL_SVE_TEST_LDFLAGS=
+case "$host_os:$roll_neon:$enable_roll_sve" in
+    linux*:yes:auto|linux*:yes:yes)
+        AC_MSG_CHECKING([for scalable SVE intrinsics, Linux SVE runtime detection and test linker support])
+        # Preserve the build's target features. Only the checksum function adds SVE.
+        sve_cflags='-msve-vector-bits=scalable -fno-lto'
+        sve_test_ldflags='-Wl,--wrap=get_checksum1_sve'
+        save_CPPFLAGS=$CPPFLAGS
+        save_LDFLAGS=$LDFLAGS
+        CPPFLAGS="$CPPFLAGS $sve_cflags"
+        LDFLAGS="$LDFLAGS $sve_test_ldflags"
+        AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <arm_sve.h>
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+int get_checksum1_sve(void);
+__attribute__((target("+sve"), used)) int __wrap_get_checksum1_sve(void);
+int __wrap_get_checksum1_sve(void) {
+    svint32_t sums = svdot_s32(svdup_s32(0), svindex_s8(0, 1), svdup_s8(1));
+    return (int)svaddv_s32(svptrue_b32(), sums);
+}]], [[return (getauxval(AT_HWCAP) & HWCAP_SVE) ? get_checksum1_sve() : 0;]])],
+            [roll_sve=yes], [roll_sve=no])
+        CPPFLAGS=$save_CPPFLAGS
+        LDFLAGS=$save_LDFLAGS
+        AC_MSG_RESULT([$roll_sve])
+        if test "$roll_sve" = yes; then
+            ROLL_SVE_OBJ=simd-checksum-aarch64-sve.o
+            ROLL_SVE_CFLAGS=$sve_cflags
+            ROLL_SVE_TEST_LDFLAGS=$sve_test_ldflags
+            AC_DEFINE([USE_ROLL_SVE], [1], [Define to build the runtime-dispatched AArch64 SVE rolling checksum])
+            AC_MSG_CHECKING([whether tests can query the current SVE vector length])
+            AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sys/prctl.h>]],
+                [[return prctl(PR_SVE_GET_VL, 0L, 0L, 0L, 0L) & PR_SVE_VL_LEN_MASK;]])],
+                [AC_MSG_RESULT([yes])
+                 AC_DEFINE([HAVE_PRCTL_SVE_GET_VL], [1], [Define if prctl can query the SVE vector length])],
+                [AC_MSG_RESULT([no])])
+        elif test "$enable_roll_sve" = yes; then
+            AC_MSG_ERROR([cannot build the requested AArch64 SVE backend])
+        fi
+        ;;
+    *:yes) AC_MSG_ERROR([--enable-roll-sve requires AArch64 Linux with rolling-checksum SIMD enabled]) ;;
+esac
+AC_SUBST(ROLL_SVE_OBJ)
+AC_SUBST(ROLL_SVE_CFLAGS)
+AC_SUBST(ROLL_SVE_TEST_LDFLAGS)
+
 AC_MSG_CHECKING([if assembler accepts noexecstack])
 OLD_CFLAGS="$CFLAGS"
 CFLAGS="$CFLAGS -Wa,--noexecstack"

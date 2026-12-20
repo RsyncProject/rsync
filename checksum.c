@@ -30,6 +30,10 @@
 #ifdef USE_ROLL_NEON
 #include <arm_neon.h>
 #endif
+#ifdef USE_ROLL_SVE
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 
 #include "itypes.h"
 
@@ -320,6 +324,16 @@ int canonical_checksum(int csum_type)
 	return 0;
 }
 
+#ifdef USE_ROLL_SVE
+BOOL roll_sve_available(void)
+{
+	static int available = -1;
+	if (available < 0)
+		available = CHAR_OFFSET == 0 && (getauxval(AT_HWCAP) & HWCAP_SVE) != 0;
+	return available;
+}
+#endif
+
 #ifndef USE_ROLL_SIMD /* See simd-checksum-*.cpp. */
 /*
   a simple 32 bit checksum that can be updated from either end
@@ -331,6 +345,10 @@ uint32 get_checksum1(char *buf1, int32 len)
 	uint32 s1, s2;
 	const schar *buf = (schar *)buf1;
 
+#ifdef USE_ROLL_SVE
+	if (len >= 16 && roll_sve_available())
+		return get_checksum1_sve(buf1, len);
+#endif
 	s1 = s2 = 0;
 	i = 0;
 #if defined USE_ROLL_NEON && CHAR_OFFSET == 0
