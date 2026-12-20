@@ -867,22 +867,18 @@ static void sum_sizes_sqroot(struct sum_struct *sum, int64 len)
  *
  * Generate approximately one checksum every block_len bytes.
  */
-static void generate_and_send_sums(int fd, OFF_T len, int f_out, struct sum_struct *sum)
+static void generate_and_send_sums(int fd, int f_out, struct sum_struct *sum)
 {
 	int32 i;
 	struct map_struct *mapbuf;
-	OFF_T offset = 0;
+	OFF_T len = sum->flength, offset = 0;
 
 	write_sum_head(f_out, sum);
 
 	if (append_mode > 0)
 		return;
 
-	if (len > 0)
-		mapbuf = map_file(fd, len, MAX_MAP_SIZE, sum->blength);
-	else
-		mapbuf = NULL;
-
+	mapbuf = map_file(fd, len, MAX_MAP_SIZE, sum->blength);
 	for (i = 0; i < sum->count; i++) {
 		int32 n1 = (int32)MIN(len, (OFF_T)sum->blength);
 		char *map = map_ptr(mapbuf, offset, n1);
@@ -904,9 +900,7 @@ static void generate_and_send_sums(int fd, OFF_T len, int f_out, struct sum_stru
 		write_int(f_out, sum1);
 		write_buf(f_out, sum2, sum->s2length);
 	}
-
-	if (mapbuf)
-		unmap_file(mapbuf);
+	unmap_file(mapbuf);
 }
 
 
@@ -1983,7 +1977,6 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	int fd = -1;
 	OFF_T basis_len;
 	struct sum_struct sums;
-	BOOL have_tree_sums = False;
 #ifdef SUPPORT_FUZZY_TREE
 	BOOL tree_target_missing = False;
 #endif
@@ -2848,11 +2841,9 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			sum_sizes_sqroot(&sums, basis_st.st_size);
 			/* Do not spend more on block signatures than sending the file. */
 			if (sums.count > 0 && (int64)sums.count * (4 + sums.s2length) < F_LENGTH(file)
-			 && basis_ticket_wait_for_slot(ndx)
 			 && basis_ticket_offer(ndx, other_fd, basis_st.st_size)) {
 				fd = candidate;
 				basis_len = basis_st.st_size;
-				have_tree_sums = True;
 				if (DEBUG_GTE(FUZZY, 1))
 					rprintf(FINFO, "using fuzzy-tree basis for %s\n", fname);
 			} else
@@ -2893,19 +2884,18 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	if (read_batch)
 		goto cleanup;
 
-	if (basis_len <= 0) {
-		write_sum_head(f_out, NULL);
-	} else {
-		if (!have_tree_sums)
-			sum_sizes_sqroot(&sums, basis_len);
+	/* A tree basis was sized before its ticket was offered. */
+	if (basis_len > 0 && statret == 0) {
+		sum_sizes_sqroot(&sums, basis_len);
 		if (sums.count < 0) {
-			rprintf(FWARNING,
-				"WARNING: file is too large for checksum sending: %s\n",
-				fnamecmp);
-			write_sum_head(f_out, NULL);
-		} else
-			generate_and_send_sums(fd, basis_len, f_out, &sums);
+			rprintf(FWARNING, "WARNING: file is too large for checksum sending: %s\n", fnamecmp);
+			basis_len = 0;
+		}
 	}
+	if (basis_len > 0)
+		generate_and_send_sums(fd, f_out, &sums);
+	else
+		write_sum_head(f_out, NULL);
 
   cleanup:
 	if (fd >= 0)

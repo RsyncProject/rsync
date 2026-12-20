@@ -1,26 +1,4 @@
-/*
- * Receiver-local hand-off of already opened fuzzy-tree delta bases.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 3 of the License, or
- * (at your option) any later version.
- *
- * In addition, as a special exception, the copyright holders give
- * permission to dynamically link rsync with the OpenSSL and xxhash
- * libraries when those libraries are being distributed in compliance
- * with their license terms, and to distribute a dynamically linked
- * combination of rsync and these libraries.  This is also considered
- * to be covered under the GPL's System Libraries exception.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along
- * with this program; if not, visit the http://fsf.org website.
- */
+/* Receiver-local fuzzy-tree basis tickets. GPLv3 or later; see COPYING for the linking exception. */
 
 #include "rsync.h"
 
@@ -117,7 +95,7 @@ static int ticket_window(int fd)
 
 int basis_tickets_init(void)
 {
-	int pair[2], i;
+	int pair[2], i, save_errno;
 
 	if (sockets[GEN_END] >= 0 || sockets[RECV_END] >= 0) {
 		errno = EBUSY;
@@ -127,26 +105,26 @@ int basis_tickets_init(void)
 		return -1;
 	ticket_limit = ticket_window(MAX(pair[0], pair[1]));
 	if (ticket_limit <= 0) {
-		int e = ticket_limit < 0 ? errno : EMFILE;
-		ticket_limit = 0;
-		close(pair[0]);
-		close(pair[1]);
-		errno = e;
-		return -1;
+		if (!ticket_limit)
+			errno = EMFILE;
+		goto failed;
 	}
 	for (i = 0; i < 2; i++) {
 		int flags = fcntl(pair[i], F_GETFL);
 		if (flags < 0 || fcntl(pair[i], F_SETFL, flags | O_NONBLOCK) < 0
-		 || set_cloexec(pair[i]) < 0) {
-			int e = errno;
-			close(pair[0]);
-			close(pair[1]);
-			errno = e;
-			return -1;
-		}
+		 || set_cloexec(pair[i]) < 0)
+			goto failed;
 	}
 	memcpy(sockets, pair, sizeof sockets);
 	return 0;
+
+  failed:
+	save_errno = errno;
+	close(pair[0]);
+	close(pair[1]);
+	ticket_limit = 0;
+	errno = save_errno;
+	return -1;
 }
 
 void basis_tickets_after_fork(BOOL generator)
@@ -156,6 +134,12 @@ void basis_tickets_after_fork(BOOL generator)
 		close(sockets[unused]);
 		sockets[unused] = -1;
 	}
+}
+
+static NORETURN void channel_error(const char *operation)
+{
+	rsyserr(FERROR, errno, "fuzzy-tree basis ticket %s", operation);
+	exit_cleanup(RERR_IPC);
 }
 
 static int available_slot(int ndx)
@@ -171,10 +155,10 @@ static int available_slot(int ndx)
 		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 			break;
 		if (n < 0)
-			return -2;
+			channel_error("credit receive");
 		if (n != sizeof done || !done || (done & ~occupied)) {
 			errno = EIO;
-			return -2;
+			channel_error("credit receive");
 		}
 		occupied &= ~done;
 	}
@@ -182,18 +166,12 @@ static int available_slot(int ndx)
 		if (occupied & (1U << i)) {
 			if (slots[i].ticket.ndx == ndx) {
 				errno = EIO;
-				return -2;
+				channel_error("credit receive");
 			}
 		} else if (free_slot < 0)
 			free_slot = i;
 	}
 	return free_slot;
-}
-
-static void channel_error(const char *operation)
-{
-	rsyserr(FERROR, errno, "fuzzy-tree basis ticket %s", operation);
-	exit_cleanup(RERR_IPC);
 }
 
 static int64 ticket_millis(void)
@@ -213,46 +191,26 @@ static int64 ticket_millis(void)
 
 /* The request for each ticket must reach the sender before waiting for the
  * receiver to release it. A timeout loses only this prospective basis. */
-BOOL basis_ticket_wait_for_slot(int ndx)
+static int wait_for_slot(int ndx)
 {
-	int slot, ready, wait_seconds;
-	int64 started, deadline, remaining, peer_deadline;
+	int slot, wait_seconds;
+	int64 deadline, remaining;
 
-	if (sockets[GEN_END] < 0 || ndx < 0) {
-		errno = EINVAL;
-		channel_error("wait");
-	}
 	slot = available_slot(ndx);
-	if (slot == -2)
-		channel_error("credit receive");
-	if (slot >= 0) {
-		wait_suspended = False;
-		return True;
-	}
-	if (wait_suspended)
-		return False;
+	if (slot >= 0 || wait_suspended)
+		return slot;
 	io_flush(FULL_FLUSH);
 	slot = available_slot(ndx);
-	if (slot == -2)
-		channel_error("credit receive");
 	if (slot >= 0)
-		return True;
+		return slot;
 	wait_seconds = io_timeout > 0 ? io_timeout : DEFAULT_WAIT_SECONDS;
-	started = ticket_millis();
-	deadline = started + (int64)wait_seconds * 1000;
+	deadline = ticket_millis() + (int64)wait_seconds * 1000;
 	while ((remaining = deadline - ticket_millis()) > 0) {
-		ready = io_wait_for_ticket(sockets[GEN_END], remaining > INT_MAX ? INT_MAX : (int)remaining);
-		if (ready < 0)
+		if (io_wait_for_ticket(sockets[GEN_END], remaining > INT_MAX ? INT_MAX : (int)remaining) < 0)
 			channel_error("wait");
 		slot = available_slot(ndx);
-		if (slot == -2)
-			channel_error("credit receive");
-		if (slot >= 0) {
-			wait_suspended = False;
-			return True;
-		}
-		if (io_timeout > 0 && (peer_deadline = started + (int64)io_timeout * 1000) < deadline)
-			deadline = peer_deadline;
+		if (slot >= 0)
+			return slot;
 	}
 	wait_suspended = True;
 	if (!warned_no_credit) {
@@ -260,7 +218,7 @@ BOOL basis_ticket_wait_for_slot(int ndx)
 			wait_seconds);
 		warned_no_credit = True;
 	}
-	return False;
+	return -1;
 }
 
 /* fd is borrowed. SCM_RIGHTS shares an open file description: the generator
@@ -276,13 +234,16 @@ BOOL basis_ticket_offer(int ndx, int fd, OFF_T size)
 	int i, flags;
 	ssize_t n;
 
-	if (sockets[GEN_END] < 0 || ndx < 0 || size <= 0)
+	if (sockets[GEN_END] < 0 || ndx < 0) {
+		errno = EINVAL;
+		channel_error("wait");
+	}
+	if (size <= 0)
 		return False;
-	i = available_slot(ndx);
-	if (i == -2)
-		channel_error("credit receive");
+	i = wait_for_slot(ndx);
 	if (i < 0)
 		return False;
+	wait_suspended = False;
 	flags = fcntl(fd, F_GETFL);
 	if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || do_fstat(fd, &st) < 0
 	 || !S_ISREG(st.st_mode) || st.st_size != size || do_lseek(fd, 0, SEEK_CUR) != 0)

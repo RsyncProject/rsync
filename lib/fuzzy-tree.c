@@ -1,4 +1,4 @@
-/* Receiver-side, cross-directory delta bases.  See COPYING for licence terms. */
+/* Receiver-side, cross-directory delta bases. See COPYING for licence terms. */
 
 #include "rsync.h"
 #include "ifuncs.h"
@@ -163,12 +163,9 @@ static int compare_name(const void *key, const void *item)
 static int compare_entries(const void *a, const void *b)
 {
 	const struct tree_entry *e = a;
-	const struct tree_entry *other = b;
-	int cmp;
 	if (allowed_lull && (tree.sort_checks++ & 4095) == 0)
 		maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH);
-	cmp = compare_name(tree.paths + e->basename, b);
-	return cmp ? cmp : strcmp(tree.paths + e->path, tree.paths + other->path);
+	return compare_name(tree.paths + e->basename, b);
 }
 
 static int compare_size_index(const void *a, const void *b)
@@ -177,9 +174,7 @@ static int compare_size_index(const void *a, const void *b)
 	const struct tree_entry *other = tree.entries + *(const uint32 *)b;
 	if (allowed_lull && (tree.sort_checks++ & 4095) == 0)
 		maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH);
-	if (e->size != other->size)
-		return e->size < other->size ? -1 : 1;
-	return compare_entries(e, other);
+	return e->size < other->size ? -1 : e->size > other->size;
 }
 
 static void build_tree(int root_fd, const STRUCT_STAT *st)
@@ -421,40 +416,36 @@ struct tree_choice {
 };
 
 static void consider_entry(struct tree_choice *best, const struct tree_entry *e,
-			   const char *target, const char *name, size_t stem_len,
-			   const char *extension, OFF_T target_size, int exact)
+			   const char *target, OFF_T target_size, int resemblance, int ext)
 {
-	const char *candidate = tree.paths + e->basename, *candidate_extension;
-	size_t candidate_stem_len;
 	uintmax_t delta;
-	int resemblance, ext, proximity, better;
+	int proximity, cmp;
 
-	if (e->size <= 0 || same_parent_path(target, tree.paths + e->path))
-		return;
-	name_parts(candidate, &candidate_stem_len, &candidate_extension);
-	resemblance = exact ? 2 : name_resemblance(name, stem_len, candidate, candidate_stem_len);
 	if (!resemblance)
 		return;
-	ext = same_extension(extension, candidate_extension);
 	proximity = parent_proximity(target, tree.paths + e->path);
 	delta = e->size >= target_size ? (uintmax_t)e->size - (uintmax_t)target_size
 				       : (uintmax_t)target_size - (uintmax_t)e->size;
-	better = !best->entry || resemblance > best->resemblance
-	      || (resemblance == best->resemblance && delta < best->size_delta)
-	      || (resemblance == best->resemblance && delta == best->size_delta
-		  && ext > best->extension)
-	      || (resemblance == best->resemblance && delta == best->size_delta
-		  && ext == best->extension && proximity > best->path_proximity);
-	if (better) {
-		best->entry = e;
-		best->size_delta = delta;
-		best->resemblance = resemblance;
-		best->extension = ext;
-		best->path_proximity = proximity;
-		best->tied = 0;
-	} else if (resemblance == best->resemblance && delta == best->size_delta
-		&& ext == best->extension && proximity == best->path_proximity)
-		best->tied = 1;
+	if (best->entry) {
+		cmp = resemblance - best->resemblance;
+		if (!cmp && delta != best->size_delta)
+			cmp = delta < best->size_delta ? 1 : -1;
+		if (!cmp)
+			cmp = ext - best->extension;
+		if (!cmp)
+			cmp = proximity - best->path_proximity;
+		if (cmp <= 0) {
+			if (!cmp)
+				best->tied = 1;
+			return;
+		}
+	}
+	best->entry = e;
+	best->size_delta = delta;
+	best->resemblance = resemblance;
+	best->extension = ext;
+	best->path_proximity = proximity;
+	best->tied = 0;
 }
 
 static const struct tree_entry *choose_entry(const char *target, const char *name,
@@ -466,54 +457,49 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 	const char *extension;
 	size_t stem_len, low, high, i, matching_extensions = 0;
 	OFF_T slack;
+	int exact;
 
 	*status = "none";
 	*examined = 0;
 	name_parts(name, &stem_len, &extension);
 	low = name_bound(name, 0);
 	high = name_bound(name, 1);
-	if (low != high) {
-		if (!lookup_budget(high - low)) {
-			*status = "limit";
-			return NULL;
-		}
-		*examined = high - low;
-		for (i = low; i < high; i++)
-			consider_entry(&best, tree.entries + i, target, name, stem_len,
-					       extension, target_size, 1);
-		*status = best.entry ? best.tied ? "ambiguous" : "exact" : "none";
-		return best.tied ? NULL : best.entry;
+	exact = low != high;
+	if (!exact) {
+		slack = target_size / 16;
+		if (slack < 4096)
+			slack = 4096;
+		low = size_lower_bound(target_size > slack ? target_size - slack : 1);
+		high = size_upper_bound(target_size, slack);
 	}
-
-	slack = target_size / 16;
-	if (slack < 4096)
-		slack = 4096;
-	low = size_lower_bound(target_size > slack ? target_size - slack : 1);
-	high = size_upper_bound(target_size, slack);
 	if (!lookup_budget(high - low)) {
 		*status = "limit";
 		return NULL;
 	}
 	*examined = high - low;
 	for (i = low; i < high; i++) {
-		const struct tree_entry *e = tree.entries + tree.size_index[i];
-		const char *candidate, *candidate_extension;
-		size_t candidate_stem_len;
+		const struct tree_entry *e = exact ? tree.entries + i : tree.entries + tree.size_index[i];
+		int resemblance = 2, ext = 1;
 		if (e->size <= 0 || same_parent_path(target, tree.paths + e->path))
 			continue;
-		candidate = tree.paths + e->basename;
-		name_parts(candidate, &candidate_stem_len, &candidate_extension);
-		if (same_extension(extension, candidate_extension)) {
-			matching_extensions++;
-			single_extension = e;
+		if (!exact) {
+			const char *candidate = tree.paths + e->basename, *candidate_extension;
+			size_t candidate_stem_len;
+			name_parts(candidate, &candidate_stem_len, &candidate_extension);
+			resemblance = name_resemblance(name, stem_len, candidate, candidate_stem_len);
+			ext = same_extension(extension, candidate_extension);
+			if (ext) {
+				matching_extensions++;
+				single_extension = e;
+			}
 		}
-		consider_entry(&best, e, target, name, stem_len, extension, target_size, 0);
+		consider_entry(&best, e, target, target_size, resemblance, ext);
 	}
 	if (best.entry) {
-		*status = best.tied ? "ambiguous" : "ranked";
+		*status = best.tied ? "ambiguous" : exact ? "exact" : "ranked";
 		return best.tied ? NULL : best.entry;
 	}
-	if (matching_extensions == 1) {
+	if (!exact && matching_extensions == 1) {
 		*status = "single-extension";
 		return single_extension;
 	}

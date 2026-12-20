@@ -744,12 +744,6 @@ static char *get_local_name(struct file_list *flist, char *dest_path)
 	int statret, trailing_slash;
 	char *cp;
 
-#ifndef SUPPORT_FUZZY_TREE
-	if (fuzzy_tree) {
-		rprintf(FERROR, "--fuzzy-tree is not supported by this receiver\n");
-		exit_cleanup(RERR_UNSUPPORTED);
-	}
-#endif
 	if (DEBUG_GTE(RECV, 1)) {
 		rprintf(FINFO, "get_local_name count=%d %s\n",
 			file_total, NS(dest_path));
@@ -1457,12 +1451,6 @@ int client_run(int f_in, int f_out, pid_t pid, int argc, char *argv[])
 	int exit_code = 0, exit_code2 = 0;
 	char *local_name = NULL;
 
-#ifndef SUPPORT_FUZZY_TREE
-	if (fuzzy_tree && !am_sender) {
-		rprintf(FERROR, "--fuzzy-tree is not supported by this receiver\n");
-		exit_cleanup(RERR_UNSUPPORTED);
-	}
-#endif
 	niceness_apply();
 	cleanup_child_pid = pid;
 	if (!read_batch) {
