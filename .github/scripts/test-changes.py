@@ -92,12 +92,15 @@ class Changes(unittest.TestCase):
             '.github/scripts/changes.py': full_selection,
             '.github/scripts/test-changes.py': {'diagnostics'},
             '.github/scripts/check-platform.py': {'linux', 'macos', 'other', 'diagnostics'},
+            '.github/scripts/install-cygwin.ps1': {'other', 'interoperability', 'diagnostics'},
+            '.github/scripts/test-install-cygwin.ps1': {'other', 'diagnostics'},
             '.github/scripts/prepare-macos.sh': {'macos', 'interoperability', 'diagnostics'},
             '.github/scripts/prepare-manpages.sh': {'linux', 'macos', 'diagnostics'},
             '.github/scripts/prepare-vm-host.sh': {'bsd', 'other', 'diagnostics', 'interoperability'},
             '.github/scripts/unpack-android-artifact.sh': {'android', 'diagnostics'},
             '.github/scripts/vm-ssh.sh': {'bsd', 'other', 'diagnostics', 'interoperability'},
             '.github/scripts/ubuntu-apt.sh': full_selection - {'macos'},
+            '.github/actions/cache-cygwin/action.yml': {'other', 'interoperability', 'diagnostics'},
             '.github/actions/interoperability/action.yml': {'interoperability', 'diagnostics'},
             '.github/actions/interop-upload/action.yml': {'interoperability', 'diagnostics'},
         }
@@ -168,6 +171,28 @@ class Changes(unittest.TestCase):
         self.assertIn('  valgrind:\n    name: Valgrind\n    needs: changes\n', ci)
         self.assertIn('CI_EXPECT_VALGRIND: *valgrind_selected', ci)
         self.assertEqual(valgrind.count('            privilege:'), 4)
+
+    def test_cygwin_cache_contains_only_package_archives(self):
+        action = (Path(__file__).resolve().parents[1] / 'actions/cache-cygwin/action.yml').read_text()
+        paths = re.search(r'^        path: \|\n((?:          [^\n]+\n)+)', action, re.M)
+        self.assertIsNotNone(paths)
+        root = '${{ runner.temp }}/cygwin-packages/*/*'
+        expected = {f'{root}/{arch}/release/**/*.tar.{suffix}' for arch in ('x86_64', 'noarch')
+                    for suffix in ('xz', 'zst', 'bz2', 'gz', 'lzma')}
+        self.assertEqual({line.strip() for line in paths.group(1).splitlines()}, expected)
+
+    def test_cygwin_reports_log_upload_failure_after_transfers(self):
+        workflow = (Path(__file__).resolve().parents[1] / 'workflows/interoperability-tests.yml').read_text()
+        endpoint = workflow.split('\n  cygwin:\n', 1)[1].split('\n  result:\n', 1)[0]
+        before, after = endpoint.split('      - name: Transfers\n')
+        upload = before.split('        id: provision_logs\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("if: ${{ always() && steps.provision.outcome != '' && steps.provision.outcome != 'skipped' }}", upload)
+        self.assertIn('        continue-on-error: true\n', upload)
+        self.assertIn('path: ${{ runner.temp }}/cygwin-provision/*.log\n', upload)
+        guard = after.split('      - name: Require Cygwin provisioning logs\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("if: ${{ !cancelled() && steps.provision_logs.outcome == 'failure' }}", guard)
+        self.assertIn('run: throw ', guard)
+        self.assertNotIn('continue-on-error:', guard)
 
     def test_multiple_paths_union_their_owners(self):
         self.assertEqual(self.enabled(['README.md', '.github/scripts/android.py',
