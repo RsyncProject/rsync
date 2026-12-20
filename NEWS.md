@@ -2,6 +2,9 @@
 
 ## Enhancements
 
+- Add `--fuzzy-tree` to find a read-only delta basis elsewhere in the
+  destination for a missing or renamed file. This does not change file
+  placement or deletion timing.
 - Add local FIFO transfers on supported Linux builds with `--stream-source`.
   Require an exact byte count and EOF before replacing a regular destination.
 - Add `--preserve-nodump` to preserve the native `nodump` flag on regular files and

@@ -73,6 +73,7 @@ extern struct file_list *cur_flist, *first_flist, *dir_flist;
 extern filter_rule_list daemon_filter_list;
 extern OFF_T preallocated_len;
 extern int fuzzy_basis;
+extern int fuzzy_tree;
 
 extern struct name_num_item *xfer_sum_nni;
 extern int xfer_sum_len;
@@ -885,6 +886,10 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		const char *basedir = NULL;
 		int per_dir_basis_ndx = -1;
 		BOOL basis_has_stat = False;
+		BOOL tree_basis = False;
+#ifdef SUPPORT_FUZZY_TREE
+		OFF_T tree_size;
+#endif
 
 		cleanup_disable();
 
@@ -909,6 +914,10 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				ndx = first_flist->used;
 				gen_wants_ndx(ndx, first_flist->flist_num);
 			}
+#ifdef SUPPORT_FUZZY_TREE
+			if (fuzzy_tree && phase == 0)
+				basis_tickets_close();
+#endif
 			if (++phase > max_phase)
 				break;
 			if (DEBUG_GTE(RECV, 1))
@@ -1118,6 +1127,30 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				fnamecmp = fname;
 		}
 
+#ifdef SUPPORT_FUZZY_TREE
+		/* A tree basis comes only from our generator, for this file index.
+		 * It has its own offset and survives removal of the old pathname. */
+		if (fuzzy_tree && !redoing && (fd1 = basis_ticket_take(ndx, &tree_size)) != -1) {
+			if (fd1 < 0) {
+				rsyserr(FERROR, errno, "receiving fuzzy-tree basis for %s", fname);
+				exit_cleanup(RERR_IPC);
+			}
+			if (fnamecmp_type != FNAMECMP_FNAME
+			 || (iflags & (ITEM_IS_NEW | ITEM_BASIS_TYPE_FOLLOWS | ITEM_XNAME_FOLLOWS)) != ITEM_IS_NEW) {
+				close(fd1);
+				rprintf(FERROR, "inconsistent basis selection for %s\n", fname);
+				exit_cleanup(RERR_PROTOCOL);
+			}
+			if (do_fstat(fd1, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size != tree_size) {
+				close(fd1);
+				discard_receive_data(f_in, file);
+				file->flags |= FLAG_FILE_SENT;
+				send_msg_int(MSG_REDO, ndx);
+				continue;
+			}
+			tree_basis = basis_has_stat = True;
+		} else
+#endif
 		/* Open the delta basis.  When it lives in the entry's own dir (no
 		 * alternate basedir), read it via the held dir fd with O_NOFOLLOW: a
 		 * regular-file basis is never legitimately a symlink, and refusing a
@@ -1277,8 +1310,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		/* If we're not preserving permissions, change the file-list's
 		 * mode based on the local permissions and some heuristics. */
 		if (!preserve_perms) {
-			/* A per-directory basis is not an existing destination. */
-			int exists = fd1 != -1 && per_dir_basis_ndx < 0;
+			/* An external basis is not the existing destination. */
+			int exists = fd1 != -1 && per_dir_basis_ndx < 0 && !tree_basis;
 #ifdef SUPPORT_ACLS
 			const char *dn = file->dirname ? file->dirname : ".";
 			if (parent_dirname != dn

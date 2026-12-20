@@ -149,6 +149,7 @@ int time_only = 0;
 int daemon_bwlimit = 0;
 int bwlimit = 0;
 int fuzzy_basis = 0;
+int fuzzy_tree = 0;
 size_t bwlimit_writemax = 0;
 int ignore_existing = 0;
 int ignore_non_existing = 0;
@@ -805,6 +806,8 @@ static struct poptOption long_options[] = {
   {"compare-dest-per-dir",0,POPT_ARG_STRING,0, OPT_COMPARE_DEST_PER_DIR, 0, 0 },
   {"copy-dest-per-dir",0,  POPT_ARG_STRING, 0, OPT_COPY_DEST_PER_DIR, 0, 0 },
   {"fuzzy",           'y', POPT_ARG_NONE,   0, 'y', 0, 0 },
+  {"fuzzy-tree",       0,  POPT_ARG_NONE,   &fuzzy_tree, 0, 0, 0 },
+  {"no-fuzzy-tree",    0,  POPT_ARG_VAL,    &fuzzy_tree, 0, 0, 0 },
   {"no-fuzzy",         0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
   {"no-y",             0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
   {"compress",        'z', POPT_ARG_NONE,   0, 'z', 0, 0 },
@@ -2438,6 +2441,30 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 	if (fuzzy_basis > 1)
 		fuzzy_basis = basis_dir_cnt + 1;
+	if (fuzzy_tree && am_server && am_sender) {
+		strlcpy(err_buf, "--fuzzy-tree is a receiver option\n", sizeof err_buf);
+		goto cleanup;
+	}
+	if (fuzzy_tree && am_server && !am_sender && local_server
+	 && remote_option_cnt && whole_file > 0) {
+		strlcpy(err_buf, "--fuzzy-tree supplied through -M needs --no-whole-file for a local copy\n", sizeof err_buf);
+		goto cleanup;
+	}
+	if (fuzzy_tree && (am_daemon || (am_server && !am_sender && confine_root))) {
+		strlcpy(err_buf, "--fuzzy-tree is not supported on daemon or confined receivers\n", sizeof err_buf);
+		goto cleanup;
+	}
+#ifndef SUPPORT_FUZZY_TREE
+	if (fuzzy_tree && am_server) {
+		strlcpy(err_buf, "--fuzzy-tree is not supported by this receiver\n", sizeof err_buf);
+		goto cleanup;
+	}
+#endif
+	/* The receiver cannot apply sender-only selection rules to its tree. */
+	if (fuzzy_tree && (filter_list.head || cvs_exclude || files_from || skip_dir_marker)) {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with filters, --files-from or directory markers\n", sizeof err_buf);
+		goto cleanup;
+	}
 
 	if (preserve_fileflags) {
 #ifndef SUPPORT_FILEFLAGS
@@ -2973,6 +3000,7 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		    : list_only ? "--list-only"
 		    : always_checksum ? "--checksum"
 		    : fuzzy_basis ? "--fuzzy"
+		    : fuzzy_tree ? "--fuzzy-tree"
 		    : preserve_hard_links ? "--hard-links"
 		    : preserve_acls ? "--acls"
 		    : preserve_xattrs ? "--xattrs"
@@ -3068,7 +3096,7 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 	if (file_transfer_budget >= 0
 	 && (list_only || delete_mode || missing_args == 2 || force_delete || remove_source_files
-	  || inplace || keep_partial || make_backups || tmpdir || basis_dir_cnt || fuzzy_basis
+	  || inplace || keep_partial || make_backups || tmpdir || basis_dir_cnt || fuzzy_basis || fuzzy_tree
 	  || preserve_hard_links || copy_devices || read_batch || write_batch || remote_option_cnt)) {
 		snprintf(err_buf, sizeof err_buf,
 			 "--file-transfer-budget requires ordinary local temporary-file transfers;"
@@ -3081,6 +3109,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	                   || (partial_dir && partial_dir != tmp_partialdir) || read_batch || write_batch)) {
 		snprintf(err_buf, sizeof err_buf,
 			 "--placement-log requires confined temporary-file output on the local receiver\n");
+		goto cleanup;
+	}
+	/* Other options can add receiver rules after the initial parse guard. */
+	if (fuzzy_tree && filter_list.head) {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with receiver filters\n", sizeof err_buf);
 		goto cleanup;
 	}
 
@@ -3421,6 +3454,8 @@ void server_options(char **args, int *argc_p)
 		ADD_SERVER_ARG(safe_arg("--compress-choice", compress_choice));
 
 	if (am_sender) {
+		if (fuzzy_tree)
+			ADD_SERVER_ARG("--fuzzy-tree");
 		if (max_delete > 0) {
 			if (asprintf(&arg, "--max-delete=%d", max_delete) < 0)
 				goto oom;

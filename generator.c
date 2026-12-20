@@ -86,6 +86,9 @@ extern int sock_f_out;
 extern int protocol_version;
 extern int file_total;
 extern int fuzzy_basis;
+#ifdef SUPPORT_FUZZY_TREE
+extern int fuzzy_tree_root_fd;
+#endif
 extern int always_checksum;
 extern int flist_csum_len;
 extern char *partial_dir;
@@ -777,9 +780,6 @@ static int destination_quick_check_ok(const char *fname, struct file_struct *fil
  * set (initialize) the size entries in the per-file sum_struct
  * calculating dynamic block and checksum sizes.
  *
- * This is only called from generate_and_send_sums() but is a separate
- * function to encapsulate the logic.
- *
  * The block size is a rounded square root of file length.
  *
  * The checksum size is determined according to:
@@ -867,28 +867,24 @@ static void sum_sizes_sqroot(struct sum_struct *sum, int64 len)
  *
  * Generate approximately one checksum every block_len bytes.
  */
-static int generate_and_send_sums(int fd, OFF_T len, int f_out)
+static void generate_and_send_sums(int fd, OFF_T len, int f_out, struct sum_struct *sum)
 {
 	int32 i;
 	struct map_struct *mapbuf;
-	struct sum_struct sum;
 	OFF_T offset = 0;
 
-	sum_sizes_sqroot(&sum, len);
-	if (sum.count < 0)
-		return -1;
-	write_sum_head(f_out, &sum);
+	write_sum_head(f_out, sum);
 
 	if (append_mode > 0)
-		return 0;
+		return;
 
 	if (len > 0)
-		mapbuf = map_file(fd, len, MAX_MAP_SIZE, sum.blength);
+		mapbuf = map_file(fd, len, MAX_MAP_SIZE, sum->blength);
 	else
 		mapbuf = NULL;
 
-	for (i = 0; i < sum.count; i++) {
-		int32 n1 = (int32)MIN(len, (OFF_T)sum.blength);
+	for (i = 0; i < sum->count; i++) {
+		int32 n1 = (int32)MIN(len, (OFF_T)sum->blength);
 		char *map = map_ptr(mapbuf, offset, n1);
 		char sum2[MAX_DIGEST_LEN];
 		uint32 sum1;
@@ -906,13 +902,11 @@ static int generate_and_send_sums(int fd, OFF_T len, int f_out)
 				(unsigned long)sum1);
 		}
 		write_int(f_out, sum1);
-		write_buf(f_out, sum2, sum.s2length);
+		write_buf(f_out, sum2, sum->s2length);
 	}
 
 	if (mapbuf)
 		unmap_file(mapbuf);
-
-	return 0;
 }
 
 
@@ -1950,13 +1944,13 @@ static int gen_entry_copy_xattrs(const char *src, const char *fname, struct file
 }
 #endif
 
-static BOOL budget_refused, budget_redo;
+static BOOL budget_refused, redoing_file;
 
 static BOOL admit_file(const char *fname, const struct file_struct *file, BOOL charge)
 {
 	OFF_T length;
 
-	if (file_transfer_budget < 0 || budget_redo)
+	if (file_transfer_budget < 0 || redoing_file)
 		return True;
 	length = F_LENGTH(file);
 	if (length < 0 || length > file_transfer_budget) {
@@ -1987,6 +1981,12 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 #endif
 	struct file_struct *fuzzy_file = NULL;
 	int fd = -1;
+	OFF_T basis_len;
+	struct sum_struct sums;
+	BOOL have_tree_sums = False;
+#ifdef SUPPORT_FUZZY_TREE
+	BOOL tree_target_missing = False;
+#endif
 	stat_x sx = {0}, real_sx = {0};
 	STRUCT_STAT partial_st;
 	struct file_struct *back_file = NULL;
@@ -2007,7 +2007,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	/* A budgeted copy must not create a child before entering it. */
 	if (file_transfer_budget >= 0 && is_dir < 0)
 		return;
-	if (budget_refused && !budget_redo) {
+	if (budget_refused && !redoing_file) {
 		if (is_dir)
 			file->flags |= FLAG_MISSING_DIR;
 		return;
@@ -2589,6 +2589,9 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 
   fnamecmp_type = FNAMECMP_FNAME;
+#ifdef SUPPORT_FUZZY_TREE
+	tree_target_missing = statret < 0 && stat_errno == ENOENT && ftype == FT_REG;
+#endif
 
   if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
       if (stream_source) {
@@ -2832,6 +2835,32 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
   notify_others:
 	if (!admit_file(fname, file, True))
 		goto cleanup;
+	basis_len = statret == 0 && !whole_file ? sx.st.st_size : 0;
+#ifdef SUPPORT_FUZZY_TREE
+	/* All ordinary bases have had their opportunity. Keep real_ret and the
+	 * wire item unchanged: the new file takes no metadata from the basis. */
+	if (fuzzy_tree_root_fd >= 0 && tree_target_missing && statret < 0 && fd < 0
+	 && fnamecmp_type == FNAMECMP_FNAME && !phase && !redoing_file && F_LENGTH(file) > 0) {
+		STRUCT_STAT basis_st;
+		int other_fd, candidate = fuzzy_tree_find(fuzzy_tree_root_fd, fname, F_LENGTH(file),
+							&basis_st, &other_fd);
+		if (candidate >= 0) {
+			sum_sizes_sqroot(&sums, basis_st.st_size);
+			/* Do not spend more on block signatures than sending the file. */
+			if (sums.count > 0 && (int64)sums.count * (4 + sums.s2length) < F_LENGTH(file)
+			 && basis_ticket_wait_for_slot(ndx)
+			 && basis_ticket_offer(ndx, other_fd, basis_st.st_size)) {
+				fd = candidate;
+				basis_len = basis_st.st_size;
+				have_tree_sums = True;
+				if (DEBUG_GTE(FUZZY, 1))
+					rprintf(FINFO, "using fuzzy-tree basis for %s\n", fname);
+			} else
+				close(candidate);
+			close(other_fd);
+		}
+	}
+#endif
 	if (remove_source_files && !delay_updates && !phase && !dry_run)
 		increment_active_files(ndx, itemizing, code);
 	if (inc_recurse && (!dry_run || write_batch < 0))
@@ -2864,17 +2893,18 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	if (read_batch)
 		goto cleanup;
 
-	if (statret != 0 || whole_file)
-		write_sum_head(f_out, NULL);
-	else if (sx.st.st_size <= 0) {
+	if (basis_len <= 0) {
 		write_sum_head(f_out, NULL);
 	} else {
-		if (generate_and_send_sums(fd, sx.st.st_size, f_out) < 0) {
+		if (!have_tree_sums)
+			sum_sizes_sqroot(&sums, basis_len);
+		if (sums.count < 0) {
 			rprintf(FWARNING,
 				"WARNING: file is too large for checksum sending: %s\n",
 				fnamecmp);
 			write_sum_head(f_out, NULL);
-		}
+		} else
+			generate_and_send_sums(fd, basis_len, f_out, &sums);
 	}
 
   cleanup:
@@ -3122,9 +3152,9 @@ void check_for_finished_files(int itemizing, enum logcode code, int check_redo)
 				strlcpy(fbuf, solo_file, sizeof fbuf);
 			else
 				f_name(file, fbuf);
-			budget_redo = True;
+			redoing_file = True;
 			recv_generator(fbuf, file, ndx, itemizing, code, sock_f_out, False);
-			budget_redo = False;
+			redoing_file = False;
 			cur_flist->to_redo--;
 
 			cur_flist = flist;

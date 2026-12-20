@@ -643,6 +643,7 @@ has its own detailed description later in this manpage.
 --modify-window=NUM, -@  set the accuracy for mod-time comparisons
 --temp-dir=DIR, -T       create temporary files in directory DIR
 --fuzzy, -y              find similar file for basis if no dest file
+--fuzzy-tree             look elsewhere in the destination for a delta basis
 --compare-dest=DIR       also compare destination files relative to DIR
 --copy-dest=DIR          ... and include copies of unchanged files
 --link-dest=DIR          hardlink to files in DIR when unchanged
@@ -3120,6 +3121,48 @@ sign) if you want the local shell to expand it.
     Note that the use of the [`--delete`](#opt) option might get rid of any
     potential fuzzy-match files, so either use [`--delete-after`](#opt) or
     specify some filename exclusions if you need to prevent this.
+
+0.  `--fuzzy-tree`
+
+    When a regular file is missing, look in other directories under the
+    selected destination for a read-only delta basis. An exact basename
+    takes precedence; competing exact names need a unique best size and
+    path match. For renamed files, the lookup considers a
+    bounded group of similar-sized files and prefers a uniquely matching
+    name stem; a sole candidate with the same extension can also be tried.
+    For example, a pull of `new/archive.bin` can reuse blocks from
+    `old/archive.bin` after a directory move. Existing destination, partial,
+    alternate and explicitly requested [`--fuzzy`](#opt) bases take
+    precedence.
+
+    The candidate supplies bytes only. Rsync reconstructs and verifies the
+    new file normally, even if the candidate has the same size and timestamp.
+    It does not link, clone or rename the candidate or use its permissions as
+    the new file's permissions. Deletions run at their usual times: a file
+    removed before selection is unavailable. As with other delta bases, the
+    sender receives block signatures, so choose the destination directory with
+    that in mind.
+
+    The receiving side scans once, on its first eligible miss. It does not follow
+    symlinks and respects [`--one-file-system`](#opt). An incomplete scan,
+    an ambiguous choice, an exhausted lookup budget or an unavailable
+    candidate leaves the ordinary transfer unchanged. The scan is limited to
+    1,048,576 directory entries, 64 MiB of pathnames and 32 directory levels
+    below the destination root. A renamed-file lookup examines at most 512
+    candidates, with a transfer-wide limit of 1,000,000 comparisons.
+
+    This option requires protocol 29 or newer and a receiver built with
+    descriptor passing and regular-file-only opens (see `rsync -VV`). Daemon
+    and confined receivers refuse it. No tree lookup is made for a single
+    output filename, a dry run, explicit whole-file, in-place, device, FIFO,
+    batch, legacy zlib compression or fake-super transfers. Filters,
+    directory markers and `--files-from` are incompatible and are refused.
+    Local copies ordinarily use whole-file transfers; this option instead
+    selects deltas unless `--whole-file` was explicitly requested. On a
+    remote-shell push the remote receiver must understand `--fuzzy-tree`;
+    a pull does not require a new sender. Sender-side remote options on a
+    pull cannot be combined with this lookup. For a local copy, use
+    `--no-whole-file` if setting `--fuzzy-tree` only through `-M`.
 
 0.  `--compare-dest=DIR`
 

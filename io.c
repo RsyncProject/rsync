@@ -48,6 +48,7 @@ extern int io_timeout;
 extern int am_server;
 extern int am_sender;
 extern int am_receiver;
+extern int fuzzy_tree;
 extern int am_generator;
 extern int local_server;
 extern int msgs2stderr;
@@ -1857,8 +1858,15 @@ static void read_a_msg(void)
 		val = raw_read_int();
 		if (am_generator)
 			got_flist_entry_status(FES_NO_SEND, val);
-		else
+		else {
+#ifdef SUPPORT_FUZZY_TREE
+			if (am_receiver && fuzzy_tree && basis_ticket_take(val, NULL) < -1) {
+				rsyserr(FERROR, errno, "discarding fuzzy-tree basis");
+				exit_cleanup(RERR_IPC);
+			}
+#endif
 			send_msg_int(MSG_NO_SEND, val);
+		}
 		iobuf.in_multiplexed = 1;
 		break;
 	case MSG_ERROR_SOCKET:
@@ -1999,6 +2007,52 @@ void wait_for_receiver(void)
 		}
 	}
 }
+
+#ifdef SUPPORT_FUZZY_TREE
+/* Wait for local descriptor credit without starving the receiver's normal
+ * message pipe. The ticket owner reads and validates any credit record. */
+int io_wait_for_ticket(int ticket_fd, int timeout_ms)
+{
+	struct pollfd pfd[2];
+	int nfd = 1, n;
+
+	if (iobuf.out.len > iobuf.out_empty_len || iobuf.msg.len)
+		io_flush(FULL_FLUSH);
+	if (IN_MULTIPLEXED_AND_READY && !iobuf.raw_input_ends_before && iobuf.in.len > 512) {
+		wait_for_receiver();
+		return 0;
+	}
+	pfd[0].fd = ticket_fd;
+	pfd[0].events = POLLIN | POLLPRI;
+	pfd[0].revents = 0;
+	if (iobuf.in_fd >= 0) {
+		pfd[1].fd = iobuf.in_fd;
+		pfd[1].events = POLLIN | POLLPRI;
+		pfd[1].revents = 0;
+		nfd = 2;
+	}
+	n = poll(pfd, nfd, timeout_ms);
+	if (n < 0)
+		return errno == EINTR ? 0 : -1;
+	if (!n)
+		return 0;
+	if (pfd[0].revents & POLLNVAL) {
+		errno = EBADF;
+		return -1;
+	}
+	if (pfd[0].revents & POLL_RD_BITS)
+		return 1;
+	if (nfd == 2 && pfd[1].revents & POLLNVAL) {
+		errno = EBADF;
+		return -1;
+	}
+	if (nfd == 2 && pfd[1].revents & POLL_RD_BITS) {
+		wait_for_receiver();
+		return 0;
+	}
+	return 0;
+}
+#endif
 
 unsigned short read_shortint(int f)
 {
