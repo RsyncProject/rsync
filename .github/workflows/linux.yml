@@ -53,12 +53,12 @@ jobs:
             arch: arm64
             machine: aarch64
             runner: ubuntu-26.04-arm
-            profiles: non-asan,self-peer,linux,no-simd,no-userns
+            profiles: non-asan,self-peer,linux,no-userns
           - release: '24.04'
             arch: arm64
             machine: aarch64
             runner: ubuntu-24.04-arm
-            profiles: non-asan,self-peer,linux,no-simd,no-userns
+            profiles: non-asan,self-peer,linux,no-userns
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     name: Ubuntu ${{ matrix.release }} ${{ matrix.arch == 'amd64' && 'X86-64' || 'ARM64' }}
