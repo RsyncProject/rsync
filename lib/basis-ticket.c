@@ -12,15 +12,18 @@
 #define MSG_CMSG_CLOEXEC 0
 #endif
 
-/* Each slot covers one fd, whether queued in the kernel or held by the
- * receiver awaiting an out-of-order file. No pathname crosses this socket.
- * The generator must enqueue the ticket before publishing the file request. */
-enum { TICKET_LIMIT = 8, FD_HEADROOM = 32, DEFAULT_WAIT_SECONDS = 60, GEN_END = 0, RECV_END = 1 };
+/* After fork the generator reserves slots for offered indices; the receiver
+ * owns the parked fds for out-of-order files. Taking or cancelling a ticket
+ * returns its slot, not file-transfer success. Enqueue the fd before publishing
+ * the request. No pathname crosses this socket. */
+enum { TICKET_LIMIT = 8, FD_HEADROOM = 32, DEFAULT_WAIT_SECONDS = 60, LEGACY_IDLE_SECONDS = 2,
+	GEN_END = 0, RECV_END = 1 };
 extern int io_timeout;
+extern int protocol_version;
+extern int basis_ticket_liveness_fd;
 static int sockets[2] = { -1, -1 };
 static int ticket_limit;
 static unsigned occupied, released;
-static int receive_error;
 static BOOL warned_no_credit;
 static BOOL wait_suspended;
 
@@ -64,9 +67,9 @@ void basis_tickets_close(void)
 	sockets[GEN_END] = sockets[RECV_END] = -1;
 	ticket_limit = 0;
 	occupied = released = 0;
-	receive_error = 0;
 	warned_no_credit = False;
 	wait_suspended = False;
+	basis_ticket_liveness_fd = -1;
 }
 
 /* Leave descriptors for ordinary directory walks and temporary output. Count
@@ -189,12 +192,14 @@ static int64 ticket_millis(void)
 #endif
 }
 
-/* The request for each ticket must reach the sender before waiting for the
- * receiver to release it. A timeout loses only this prospective basis. */
+/* Flush requests before waiting. A short I/O inactivity limit does not bound
+ * an active file. Protocol 29 can skip files without notice: wait only while
+ * the receiver is active and cap the total wait even then. After a stalled
+ * window, use literals until a slot is actually released. */
 static int wait_for_slot(int ndx)
 {
 	int slot, wait_seconds;
-	int64 deadline, remaining;
+	int64 deadline, last_activity, now, remaining;
 
 	slot = available_slot(ndx);
 	if (slot >= 0 || wait_suspended)
@@ -203,19 +208,34 @@ static int wait_for_slot(int ndx)
 	slot = available_slot(ndx);
 	if (slot >= 0)
 		return slot;
-	wait_seconds = io_timeout > 0 ? io_timeout : DEFAULT_WAIT_SECONDS;
-	deadline = ticket_millis() + (int64)wait_seconds * 1000;
-	while ((remaining = deadline - ticket_millis()) > 0) {
-		if (io_wait_for_ticket(sockets[GEN_END], remaining > INT_MAX ? INT_MAX : (int)remaining) < 0)
+	wait_seconds = protocol_version == 29 ? DEFAULT_WAIT_SECONDS : MAX(DEFAULT_WAIT_SECONDS, io_timeout);
+	now = last_activity = ticket_millis();
+	deadline = last_activity + (int64)wait_seconds * 1000;
+	while ((remaining = deadline - now) > 0) {
+		int active;
+		int64 before = now;
+		if (protocol_version == 29) {
+			/* Activity is a reason to wait, never a release of a slot. */
+			int64 idle = last_activity + LEGACY_IDLE_SECONDS * 1000 - now;
+			if (idle <= 0)
+				break;
+			remaining = MIN(remaining, idle);
+		}
+		active = io_wait_for_ticket(sockets[GEN_END], remaining > INT_MAX ? INT_MAX : (int)remaining);
+		if (active < 0)
 			channel_error("wait");
 		slot = available_slot(ndx);
 		if (slot >= 0)
 			return slot;
+		now = ticket_millis();
+		if (now < before) /* A backwards wall clock must not extend this wait. */
+			break;
+		if (active && protocol_version == 29)
+			last_activity = now;
 	}
 	wait_suspended = True;
 	if (!warned_no_credit) {
-		rprintf(FWARNING, "fuzzy-tree basis ticket window has no credit after %d seconds; continuing without a tree basis\n",
-			wait_seconds);
+		rprintf(FWARNING, "fuzzy-tree basis ticket window has no credit; continuing without a tree basis\n");
 		warned_no_credit = True;
 	}
 	return -1;
@@ -231,7 +251,7 @@ BOOL basis_ticket_offer(int ndx, int fd, OFF_T size)
 	union ticket_control control;
 	struct cmsghdr *c;
 	STRUCT_STAT st;
-	int i, flags;
+	int i;
 	ssize_t n;
 
 	if (sockets[GEN_END] < 0 || ndx < 0) {
@@ -244,9 +264,9 @@ BOOL basis_ticket_offer(int ndx, int fd, OFF_T size)
 	if (i < 0)
 		return False;
 	wait_suspended = False;
-	flags = fcntl(fd, F_GETFL);
-	if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || do_fstat(fd, &st) < 0
-	 || !S_ISREG(st.st_mode) || st.st_size != size || do_lseek(fd, 0, SEEK_CUR) != 0)
+	/* The private caller supplies a fresh, read-only regular file description.
+	 * Its size, unlike its access mode and initial offset, can change while we wait. */
+	if (do_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size != size)
 		return False;
 	memset(&ticket, 0, sizeof ticket);
 	ticket.size = size;
@@ -385,23 +405,16 @@ static int acknowledge_slots(void)
 	return -1;
 }
 
-/* Return an owned fd and the size used for signatures, -1 for a definite
- * miss or -2 for a local IPC failure (no pathname fallback is valid then).
- * A NULL size cancels the ticket, closing its fd and returning -1. */
+/* Return the owned fd and signature size, -1 for a miss or -2 for fatal local
+ * IPC failure. A NULL size cancels the ticket and closes its fd. */
 int basis_ticket_take(int ndx, OFF_T *size)
 {
 	int i;
 
 	if (sockets[RECV_END] < 0 || ndx < 0)
 		return -1;
-	if (receive_error) {
-		errno = receive_error;
+	if (acknowledge_slots() < 0)
 		return -2;
-	}
-	if (acknowledge_slots() < 0) {
-		receive_error = errno;
-		return -2;
-	}
 	for (i = 0; i < ticket_limit; i++) {
 		if ((occupied & (1U << i)) && slots[i].ticket.ndx == ndx)
 			break;
@@ -409,19 +422,16 @@ int basis_ticket_take(int ndx, OFF_T *size)
 	if (i == ticket_limit) {
 		do {
 			i = receive_ticket();
-			if (i < 0) {
-				if (i == -2)
-					receive_error = errno;
+			if (i < 0)
 				return i;
-			}
 		} while (slots[i].ticket.ndx != ndx);
 	}
 	occupied &= ~(1U << i);
 	released |= 1U << i;
 	if (acknowledge_slots() < 0) {
-		receive_error = errno;
+		int e = errno;
 		close(slots[i].fd);
-		errno = receive_error;
+		errno = e;
 		return -2;
 	}
 	if (!size) {

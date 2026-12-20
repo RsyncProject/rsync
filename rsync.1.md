@@ -3125,11 +3125,12 @@ sign) if you want the local shell to expand it.
 0.  `--fuzzy-tree`
 
     When a regular file is missing, look in other directories under the
-    selected destination for a read-only delta basis. An exact basename
-    takes precedence; competing exact names need a unique best size and
-    path match. For renamed files, the lookup considers a
-    bounded group of similar-sized files and prefers a uniquely matching
-    name stem; a sole candidate with the same extension can also be tried.
+    selected destination for a non-empty, read-only delta basis. An exact
+    basename takes precedence. Competing exact names need a unique best size
+    and path match. For renamed files, rsync considers similar-sized files
+    and prefers a uniquely matching name stem. A sole candidate with the
+    same extension can also be tried. This includes a sole extensionless
+    candidate for an extensionless source.
     For example, a pull of `new/archive.bin` can reuse blocks from
     `old/archive.bin` after a directory move. Existing destination, partial,
     alternate and explicitly requested [`--fuzzy`](#opt) bases take
@@ -3140,29 +3141,38 @@ sign) if you want the local shell to expand it.
     It does not link, clone or rename the candidate or use its permissions as
     the new file's permissions. Deletions run at their usual times: a file
     removed before selection is unavailable. As with other delta bases, the
-    sender receives block signatures, so choose the destination directory with
-    that in mind.
+    sender receives block signatures from the chosen donor.
 
     The receiving side scans once, on its first eligible miss. It does not follow
     symlinks and respects [`--one-file-system`](#opt). An incomplete scan,
     an ambiguous choice, an exhausted lookup budget or an unavailable
     candidate leaves the ordinary transfer unchanged. The scan is limited to
     1,048,576 directory entries, 64 MiB of pathnames and 32 directory levels
-    below the destination root. A renamed-file lookup examines at most 512
-    candidates, with a transfer-wide limit of 1,000,000 comparisons.
+    below the destination root. Each lookup considers at most 512 candidates,
+    whether by exact name or by size. If the group exceeds this limit or the
+    remaining transfer-wide allowance of 1,000,000 candidates, rsync skips
+    the whole group. Protocol 29 does not report every skipped source file.
+    If all donor slots are busy and the receiver stops reporting progress,
+    rsync continues without another tree donor until a slot becomes free.
 
     This option requires protocol 29 or newer and a receiver built with
     descriptor passing and regular-file-only opens (see `rsync -VV`). Daemon
-    and confined receivers refuse it. No tree lookup is made for a single
-    output filename, a dry run, explicit whole-file, in-place, device, FIFO,
-    batch, legacy zlib compression or fake-super transfers. Filters,
-    directory markers and `--files-from` are incompatible and are refused.
+    and confined receivers refuse live tree lookup. No lookup is made for
+    a single output filename, a dry run, explicit whole-file, in-place, device, FIFO,
+    batch, legacy zlib compression or fake-super transfers. Recording a batch
+    does not disable ordinary delta bases. Live tree lookup refuses filters,
+    directory markers and `--files-from`. A relative [`--partial-dir`](#opt)
+    adds a receiver filter and is also refused. [`--delay-updates`](#opt)
+    uses a relative partial directory by default.
     Local copies ordinarily use whole-file transfers; this option instead
     selects deltas unless `--whole-file` was explicitly requested. On a
-    remote-shell push the remote receiver must understand `--fuzzy-tree`;
-    a pull does not require a new sender. Sender-side remote options on a
-    pull cannot be combined with this lookup. For a local copy, use
-    `--no-whole-file` if setting `--fuzzy-tree` only through `-M`.
+    remote-shell push, both the initiating client and the remote receiver
+    must understand this option. A pull does not require a new sender.
+    Sender-side remote options on a pull cannot be combined with this lookup.
+    For a local copy, use `--no-whole-file` if setting `--fuzzy-tree` only
+    through `-M`.
+    On a push that explicitly forces protocol 29, use the top-level option
+    if also passing unrelated `-M` arguments.
 
 0.  `--compare-dest=DIR`
 

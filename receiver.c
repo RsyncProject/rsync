@@ -74,6 +74,9 @@ extern filter_rule_list daemon_filter_list;
 extern OFF_T preallocated_len;
 extern int fuzzy_basis;
 extern int fuzzy_tree;
+#ifdef SUPPORT_FUZZY_TREE
+extern int basis_ticket_liveness_fd;
+#endif
 
 extern struct name_num_item *xfer_sum_nni;
 extern int xfer_sum_len;
@@ -503,7 +506,11 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 	char *data;
 	int32 i;
 	char *map = NULL;
+	BOOL report_basis_progress = False;
 
+#ifdef SUPPORT_FUZZY_TREE
+	report_basis_progress = basis_ticket_liveness_fd >= 0;
+#endif
 	/* Reset the block tracker's per-file state in case the OS reuses an fd. */
 	reset_block_tracker();
 
@@ -578,7 +585,7 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 		if (INFO_GTE(PROGRESS, 1))
 			show_progress(offset, total_size);
 
-		if (allowed_lull)
+		if (allowed_lull || report_basis_progress)
 			maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH | MSK_ACTIVE_RECEIVER);
 
 		if (i > 0) {
@@ -1310,7 +1317,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		/* If we're not preserving permissions, change the file-list's
 		 * mode based on the local permissions and some heuristics. */
 		if (!preserve_perms) {
-			/* An external basis is not the existing destination. */
+			/* Tree and per-directory donors supply data, not the new file's mode. */
 			int exists = fd1 != -1 && per_dir_basis_ndx < 0 && !tree_basis;
 #ifdef SUPPORT_ACLS
 			const char *dn = file->dirname ? file->dirname : ".";

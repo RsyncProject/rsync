@@ -128,7 +128,8 @@ static int scan_directory(int fd, char *path, size_t len, int depth)
 			maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH);
 		if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
 			goto done;
-		if ((!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))
+		/* An empty exact name must not hide a usable renamed basis. */
+		if (!(S_ISDIR(st.st_mode) || (S_ISREG(st.st_mode) && st.st_size > 0))
 		 || (one_file_system && st.st_dev != tree.root.st_dev))
 			continue;
 		n = strlcpy(path + base, name, MAXPATHLEN - base);
@@ -319,21 +320,12 @@ static size_t size_lower_bound(uintmax_t size)
 	size_t low = 0, high = tree.count;
 	while (low < high) {
 		size_t mid = low + (high - low) / 2;
-		OFF_T candidate = tree.entries[tree.size_index[mid]].size;
-		if (candidate < 0 || (uintmax_t)candidate < size)
+		if ((uintmax_t)tree.entries[tree.size_index[mid]].size < size)
 			low = mid + 1;
 		else
 			high = mid;
 	}
 	return low;
-}
-
-static int lookup_budget(size_t count)
-{
-	if (count > TREE_LOOKUP_LIMIT || count > TREE_LOOKUP_TOTAL_LIMIT - tree.lookup_examined)
-		return 0;
-	tree.lookup_examined += count;
-	return 1;
 }
 
 /* Parent spans include the final slash. Equal parents are not candidates. */
@@ -349,16 +341,13 @@ static int parent_proximity(const char *target, size_t len, const struct tree_en
 	return i == len && i == plen ? -1 : count;
 }
 
-static const char *name_extension(const char *name, size_t *stem_len)
+static const char *name_extension(const char *name)
 {
 	const char *dot = strrchr(name, '.');
-	if (!dot || dot == name || !dot[1])
-		dot = name + strlen(name);
-	*stem_len = dot - name;
-	return dot;
+	return dot && dot != name && dot[1] ? dot : name + strlen(name);
 }
 
-/* This is only a shortlist hint, never a claim that file contents match. */
+/* Use the longer matching end: two short fragments should not qualify a stem. */
 static int name_resemblance(const char *a, size_t alen, const char *b, size_t blen)
 {
 	size_t prefix = 0, suffix = 0, shorter = alen < blen ? alen : blen;
@@ -375,20 +364,19 @@ static int name_resemblance(const char *a, size_t alen, const char *b, size_t bl
 
 struct tree_choice {
 	const struct tree_entry *entry;
-	uintmax_t size_delta;
+	OFF_T size_delta;
 	int resemblance, extension, path_proximity, tied;
 };
 
 static void consider_entry(struct tree_choice *best, const struct tree_entry *e,
 			   OFF_T target_size, int resemblance, int ext, int proximity)
 {
-	uintmax_t delta;
+	OFF_T delta;
 	int cmp;
 
 	if (!resemblance)
 		return;
-	delta = e->size >= target_size ? (uintmax_t)e->size - (uintmax_t)target_size
-				       : (uintmax_t)target_size - (uintmax_t)e->size;
+	delta = e->size >= target_size ? e->size - target_size : target_size - e->size;
 	if (best->entry) {
 		cmp = resemblance - best->resemblance;
 		if (!cmp && delta != best->size_delta)
@@ -418,11 +406,14 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 	struct tree_choice best = {0};
 	const struct tree_entry *single_extension = NULL;
 	const char *extension = NULL;
-	size_t stem_len = 0, low, high, i, matching_extensions = 0;
+	size_t low, high, i, matching_extensions = 0;
+	size_t allowance = MIN(TREE_LOOKUP_LIMIT, TREE_LOOKUP_TOTAL_LIMIT - tree.lookup_examined);
 	int exact;
 
-	*status = "none";
+	*status = "limit";
 	*examined = 0;
+	if (!allowance)
+		return NULL;
 	low = name_bound(name, 0);
 	high = name_bound(name, 1);
 	exact = low != high;
@@ -430,26 +421,26 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 		OFF_T slack = MAX(target_size / 16, 4096);
 		if (tree.state == TREE_NAMES_READY)
 			sort_by_size();
-		extension = name_extension(name, &stem_len);
+		extension = name_extension(name);
 		low = size_lower_bound(MAX(target_size - slack, 1));
 		/* The exclusive end can exceed the largest signed file size. */
 		high = size_lower_bound((uintmax_t)target_size + slack + 1);
 	}
-	if (!lookup_budget(high - low)) {
-		*status = "limit";
+	if (high - low > allowance)
 		return NULL;
-	}
 	*examined = high - low;
+	tree.lookup_examined += *examined;
 	for (i = low; i < high; i++) {
 		const struct tree_entry *e = exact ? tree.entries + i : tree.entries + tree.size_index[i];
-		int proximity, resemblance = 2, ext = 1;
-		if (e->size <= 0 || (proximity = parent_proximity(target, name - target, e)) < 0)
+		int proximity = parent_proximity(target, name - target, e);
+		int resemblance = 2, ext = 1;
+		if (proximity < 0)
 			continue;
 		if (!exact) {
-			const char *candidate = tree.paths + e->basename, *candidate_extension;
-			size_t candidate_stem_len;
-			candidate_extension = name_extension(candidate, &candidate_stem_len);
-			resemblance = name_resemblance(name, stem_len, candidate, candidate_stem_len);
+			const char *candidate = tree.paths + e->basename;
+			const char *candidate_extension = name_extension(candidate);
+			resemblance = name_resemblance(name, extension - name,
+						       candidate, candidate_extension - candidate);
 			ext = strcmp(extension, candidate_extension) == 0;
 			if (ext) {
 				matching_extensions++;

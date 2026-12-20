@@ -3,10 +3,15 @@
 import json
 import os
 import stat
+import time
 
 from harness import TestContext, requires, run
+from harness.environment import RSYNC
+from harness.profile import archived_peer_supported_here
 from harness.results import test_fail
-from harness.rsync import forced_protocol, run_rsync
+from harness.rsync import forced_protocol, rsh_cmd, rsync_path_arg, run_rsync
+
+BLOCK = 1024
 
 
 def put(path, data, stamp, mode):
@@ -29,10 +34,91 @@ def check_stats(dest, log, size, matched):
         test_fail(f'{dest.name}: expected {matched} matched bytes:\n{log}')
 
 
+def endpoints(src, dest, direction, peer=RSYNC):
+    if direction == 'local':
+        return [f'{src}/', f'{dest}/']
+    remote = [f'--rsh={rsh_cmd()}', f'--rsync-path={rsync_path_arg(peer)}']
+    if direction == 'push':
+        return remote + [f'{src}/', f'lh:{dest}/']
+    return remote + [f'lh:{src}/', f'{dest}/']
+
+
+def transfer_data(src, dest, *options, scan=None, direction='local', peer=RSYNC):
+    result = run_rsync('-a', '--no-whole-file', '--stats', '--no-human-readable', '--debug=FUZZY2',
+                       f'--block-size={BLOCK}', *options, *endpoints(src, dest, direction, peer),
+                       capture_output=True, check=False)
+    if result.returncode:
+        test_fail(f'{dest.name}: rsync exited {result.returncode}: {result.stderr}')
+    log = result.stdout + result.stderr
+    if 'failed verification' in log:
+        test_fail(f'{dest.name}: a stable basis triggered a retry: {log}')
+    if scan is not None and log.count('fuzzy tree scan:') != int(scan):
+        test_fail(f'{dest.name}: expected {int(scan)} tree scans: {log}')
+    return log
+
+
+def check_batches(scratch, original, updated, stamp):
+    src = scratch / 'batch-source'
+    for path in ('new/report', 'existing'):
+        put(src / path, updated, stamp, 0o640)
+    for label, direction, options in (
+        ('push', 'push', ('--fuzzy-tree',)),
+        ('remote-option', 'push', ('-M--fuzzy-tree',)),
+        ('secluded', 'push', ('-s', '-M--fuzzy-tree')),
+        ('local-reparse', 'local', ('--fuzzy-tree', '-M--fsync')),
+    ):
+        root = scratch / f'batch-{label}'
+        capture, replay, batch = root / 'capture', root / 'replay', root / 'record'
+        for dest in (capture, replay):
+            for path in ('old/report', 'existing'):
+                put(dest / path, original, stamp - 60, 0o600)
+        log = transfer_data(src, capture, *options, f'--write-batch={batch}', direction=direction)
+        # Only the existing destination can provide blocks during replay.
+        check_stats(capture, log, 2 * len(updated), len(updated) - BLOCK)
+        run_rsync('-a', f'--read-batch={batch}', str(replay))
+        for dest in (capture, replay):
+            for path, expected in (('new/report', updated), ('existing', updated), ('old/report', original)):
+                if (dest / path).read_bytes() != expected:
+                    test_fail(f'{label}: wrong contents for {dest.name}/{path}')
+
+
+def check_slow_window(scratch, stamp):
+    # The first literal token spans several reads before any donor can be taken.
+    src, dest = scratch / 'slow-source', scratch / 'slow-dest'
+    put(src / 'new/00-literal', b'L' * (48 * BLOCK), stamp, 0o640)
+    for i in range(12):
+        name = f'item-{i:02}'
+        data = bytes([i]) * BLOCK
+        put(src / 'new' / name, data, stamp, 0o640)
+        put(dest / 'old' / name, data, stamp - 60, 0o600)
+    log = transfer_data(src, dest, '--fuzzy-tree', '--protocol=29', '--bwlimit=8', scan=True)
+    check_stats(dest, log, 60 * BLOCK, 12 * BLOCK)
+    for item in (src / 'new').iterdir():
+        if (dest / 'new' / item.name).read_bytes() != item.read_bytes():
+            test_fail(f'{item.name}: wrong output behind a slow transfer')
+
+
+def check_legacy_skips(scratch, original, updated, stamp):
+    # Protocol 29 does not send MSG_NO_SEND for files it cannot open.
+    src, dest = scratch / 'skipped-source', scratch / 'skipped-dest'
+    for i in range(9):
+        put(dest / 'old' / str(i), original, stamp - 60, 0o600)
+        put(src / 'new' / str(i), updated, stamp, 0o600 if i == 8 else 0o000)
+    if os.access(src / 'new/0', os.R_OK):
+        return
+    start = time.monotonic()
+    proc = run_rsync('-a', '--fuzzy-tree', '--protocol=29', '--timeout=600',
+                     f'{src}/', f'{dest}/', capture_output=True, check=False)
+    if proc.returncode != 23 or (dest / 'new/8').read_bytes() != updated:
+        test_fail(f'protocol 29 did not finish the remaining file: {proc.stderr}')
+    if time.monotonic() - start >= 60:
+        test_fail('protocol 29 waited for missing tickets despite an idle receiver')
+
+
 @requires(transports={'pipe'}, protocols={29, 30, 31, 32, 33},
           mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
 def test(context: TestContext):
-    block = 1024
+    block = BLOCK
     original = b''.join(bytes([i]) * block for i in range(64))
     updated = original[:-block] + b'\xff' * block
     different = b'x' * len(updated)
@@ -42,11 +128,11 @@ def test(context: TestContext):
     old_entry = 'archive/old/report'
     source = put(context.source / entry, updated, stamp, 0o640)
 
-    def expect_refusal(label, diagnostic, *options):
+    def expect_refusal(label, diagnostic, *options, direction='local'):
         dest = context.scratch / label
         basis = put(dest / old_entry, original, stamp - 60, 0o600)
         result = run_rsync('-a', '--no-whole-file', '--fuzzy-tree', *options,
-                           f'{context.source}/', f'{dest}/', capture_output=True, check=False)
+                           *endpoints(context.source, dest, direction), capture_output=True, check=False)
         if not result.returncode or diagnostic not in result.stderr:
             test_fail(f'{label}: expected --fuzzy-tree refusal: {result.stderr}')
         if (dest / 'new').exists() or basis.read_bytes() != original:
@@ -62,19 +148,6 @@ def test(context: TestContext):
     elif protocol < 29:
         expect_refusal('old-protocol', '--fuzzy-tree requires protocol 29')
         return
-
-    def transfer_data(src, dest, *options, scan=None):
-        result = run_rsync('-a', '--no-whole-file', '--stats', '--no-human-readable', '--debug=FUZZY2',
-                           f'--block-size={block}', *options, f'{src}/', f'{dest}/',
-                           capture_output=True, check=False)
-        if result.returncode:
-            test_fail(f'{dest.name}: rsync exited {result.returncode}: {result.stderr}')
-        log = result.stdout + result.stderr
-        if 'failed verification' in log:
-            test_fail(f'{dest.name}: a stable basis triggered a retry: {log}')
-        if scan is not None and ('fuzzy tree scan:' in log) != scan:
-            test_fail(f'{dest.name}: expected tree scan={scan}: {log}')
-        return log
 
     def transfer(dest, matched, *options, scan=None):
         log = transfer_data(context.source, dest, *options, scan=scan)
@@ -104,6 +177,7 @@ def test(context: TestContext):
     renamed_dest = context.scratch / 'renamed-dest'
     renamed = put(renamed_source / 'new/renamed.bin', updated, stamp, 0o640)
     renamed_basis = put(renamed_dest / 'old/former.bin', original, stamp - 60, 0o600)
+    put(renamed_dest / 'empty/renamed.bin', b'', stamp, 0o600)
     renamed_attrs = attributes(renamed_basis)
     renamed_log = transfer_data(renamed_source, renamed_dest, '--fuzzy-tree', scan=True)
     check_stats(renamed_dest, renamed_log, len(updated), unchanged)
@@ -111,6 +185,24 @@ def test(context: TestContext):
     if renamed_output.read_bytes() != updated or attributes(renamed_output) != attributes(renamed):
         test_fail('renamed file was not reconstructed with its source attributes')
     check_basis(renamed_basis, original, renamed_attrs, renamed_output)
+
+    for length, matched in ((6, 0), (7, 7)):
+        src, dest = context.scratch / f'small-src-{length}', context.scratch / f'small-dest-{length}'
+        data = b'x' * length
+        put(src / entry, data, stamp, 0o640)
+        put(dest / old_entry, data, stamp - 60, 0o600)
+        check_stats(dest, transfer_data(src, dest, '--fuzzy-tree', scan=bool(matched)), length, matched)
+        if (dest / entry).read_bytes() != data:
+            test_fail(f'{length}-byte transfer produced incorrect data')
+
+    # An exact-name group must be evaluated in full or not at all.
+    dest = context.scratch / 'exact-limit'
+    put(dest / old_entry, original, stamp - 60, 0o600)
+    for i in range(511):
+        put(dest / str(i) / 'report', b'x', stamp - 60, 0o600)
+    transfer(dest, unchanged, '--fuzzy-tree', scan=True).unlink()
+    put(dest / '511/report', b'x', stamp - 60, 0o600)
+    transfer(dest, 0, '--fuzzy-tree', scan=True)
 
     default_dest = context.scratch / 'local-default-delta'
     put(default_dest / old_entry, original, stamp - 60, 0o600)
@@ -133,6 +225,36 @@ def test(context: TestContext):
     expect_refusal('backup-filter', '--fuzzy-tree cannot be combined with receiver filters',
                    '--backup', '--delete')
 
+    for direction in ('local', 'push', 'pull'):
+        for label, option in (('relative-partial', '--partial-dir=.part'), ('delayed', '--delay-updates')):
+            expect_refusal(f'{label}-{direction}', '--fuzzy-tree', option, direction=direction)
+
+    for label, direction, options, matched in (
+        ('push', 'push', ('--fuzzy-tree',), unchanged),
+        ('pull', 'pull', ('--fuzzy-tree',), unchanged),
+        ('negated-push', 'push', ('--fuzzy-tree', '-M--no-fuzzy-tree'), 0),
+        ('remote-push', 'push', ('-M--no-fuzzy-tree', '-M--fuzzy-tree'), unchanged),
+    ):
+        dest = context.scratch / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        log = transfer_data(context.source, dest, *options, direction=direction)
+        check_stats(dest, log, len(updated), matched)
+        if (dest / entry).read_bytes() != updated or basis.read_bytes() != original:
+            test_fail(f'{direction}: incorrect output or changed donor')
+
+    old = context.repository / 'old_versions/rsync_3.5.0'
+    if protocol is None and archived_peer_supported_here(old):
+        dest = context.scratch / 'archived-pull'
+        put(dest / old_entry, original, stamp - 60, 0o600)
+        log = transfer_data(context.source, dest, '--fuzzy-tree', '--protocol=29',
+                            direction='pull', peer=str(old))
+        check_stats(dest, log, len(updated), unchanged)
+        if (dest / entry).read_bytes() != updated:
+            test_fail('incorrect output with an older sender')
+
+    if capabilities['batchfiles']:
+        check_batches(context.scratch, original, updated, stamp)
+
     local_remote_option = run_rsync('-a', '-M--fuzzy-tree', f'{context.source}/',
                                     f'{context.scratch}/remote-option/', capture_output=True,
                                     check=False)
@@ -144,6 +266,7 @@ def test(context: TestContext):
         ('off', (old_entry,), (), False),
         ('fuzzy-only', (old_entry,), ('--fuzzy',), False),
         ('explicit-whole-file', (old_entry,), ('--fuzzy-tree', '--whole-file'), False),
+        ('whole-file-remote-option', (old_entry,), ('--fuzzy-tree', '--whole-file', '-M--fsync'), False),
         ('legacy-zlib', (old_entry,), ('--fuzzy-tree', '-z', '--compress-choice=zlib'), False),
         ('ambiguous', (old_entry, 'other/report'), ('--fuzzy-tree',), True),
         ('same-parent-rename', ('new/report.previous',), ('--fuzzy-tree',), True),
@@ -153,6 +276,22 @@ def test(context: TestContext):
         for name in names:
             put(dest / name, original, stamp - 60, 0o600)
         transfer(dest, 0, *options, scan=scan)
+
+    old_umask = os.umask(0o027)
+    try:
+        modes = []
+        for label, options, matched in (('ordinary', (), 0), ('tree', ('--fuzzy-tree',), unchanged)):
+            dest = context.scratch / f'no-perms-{label}'
+            basis = put(dest / old_entry, original, stamp - 60, 0o600)
+            log = transfer_data(context.source, dest, '--no-perms', *options)
+            check_stats(dest, log, len(updated), matched)
+            modes.append(attributes(dest / entry)[0])
+            if (dest / entry).read_bytes() != updated or attributes(basis)[0] != 0o600:
+                test_fail(f'{label}: wrong data or donor permissions')
+        if modes[0] != modes[1] or modes[1] == 0o600:
+            test_fail(f'tree donor must not set new-file permissions: {modes}')
+    finally:
+        os.umask(old_umask)
 
     # The eight-component score cap does not make different parents equal.
     deep = 'a/b/c/d/e/f/g/h'
@@ -177,9 +316,11 @@ def test(context: TestContext):
             check_basis(outside, original, attrs, output)
 
     # One matching block identifies the normal basis; the tree basis would match 63.
+    absolute_partial = context.scratch / 'absolute-partials'
     for label, name, mtime, options in (
         ('existing', entry, stamp - 60, ()),
         ('same-directory', 'new/report.previous', stamp, ('--fuzzy',)),
+        ('partial', absolute_partial / 'report', stamp, (f'--partial-dir={absolute_partial}',)),
     ):
         dest = context.scratch / label
         put(dest / old_entry, original, stamp - 60, 0o600)
@@ -213,6 +354,11 @@ def test(context: TestContext):
         if (not output.is_file() or output.read_bytes() != item.read_bytes()
                 or attributes(output) != attributes(item)):
             test_fail(f'{item.name}: multi-file transfer produced incorrect data or metadata')
+
+    if protocol is None:
+        check_slow_window(context.scratch, stamp)
+    if protocol in (None, 29) and os.geteuid() != 0:
+        check_legacy_skips(context.scratch, original, updated, stamp)
 
 
 if __name__ == '__main__':

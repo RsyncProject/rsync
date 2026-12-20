@@ -150,6 +150,8 @@ int daemon_bwlimit = 0;
 int bwlimit = 0;
 int fuzzy_basis = 0;
 int fuzzy_tree = 0;
+int remote_fuzzy_tree = -1; /* Only known when every -M is a tree switch. */
+static int live_fuzzy_tree;
 size_t bwlimit_writemax = 0;
 int ignore_existing = 0;
 int ignore_non_existing = 0;
@@ -808,6 +810,7 @@ static struct poptOption long_options[] = {
   {"fuzzy",           'y', POPT_ARG_NONE,   0, 'y', 0, 0 },
   {"fuzzy-tree",       0,  POPT_ARG_NONE,   &fuzzy_tree, 0, 0, 0 },
   {"no-fuzzy-tree",    0,  POPT_ARG_VAL,    &fuzzy_tree, 0, 0, 0 },
+  {"server-fuzzy-tree",0,  POPT_ARG_NONE | POPT_ARGFLAG_DOC_HIDDEN, &live_fuzzy_tree, 0, 0, 0 },
   {"no-fuzzy",         0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
   {"no-y",             0,  POPT_ARG_VAL,    &fuzzy_basis, 0, 0, 0 },
   {"compress",        'z', POPT_ARG_NONE,   0, 'z', 0, 0 },
@@ -1635,6 +1638,18 @@ static int valid_per_dir_basis(const char *path)
 	return 1;
 }
 
+static int fuzzy_tree_switch(const char *arg)
+{
+	if (strcmp(arg, "--fuzzy-tree") == 0)
+		return 1;
+	return strcmp(arg, "--no-fuzzy-tree") == 0 ? 0 : -1;
+}
+
+static BOOL fuzzy_tree_has_selection_rules(void)
+{
+	return filter_list.head || cvs_exclude || files_from || skip_dir_marker;
+}
+
 /**
  * Process command line arguments.  Called on both local and remote.
  *
@@ -1650,6 +1665,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	int argc = *argc_p;
 	int opt, want_dest_type;
 	int orig_protect_args = protect_args;
+	int inherited_fuzzy_tree = fuzzy_tree;
+	int check_fuzzy_tree;
 
 	if (argc == 0) {
 		strlcpy(err_buf, "argc is zero!\n", sizeof err_buf);
@@ -1955,6 +1972,12 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 					"Remote option must start with a dash: %s\n", arg);
 				goto cleanup;
 			}
+			if (!remote_option_cnt && strcmp(arg, "--server-fuzzy-tree") == 0) {
+				strlcpy(err_buf, "--server-fuzzy-tree is internal to a live transfer\n", sizeof err_buf);
+				goto cleanup;
+			}
+			if (!remote_option_cnt || remote_fuzzy_tree >= 0)
+				remote_fuzzy_tree = fuzzy_tree_switch(arg);
 			if (remote_option_cnt+2 >= remote_option_alloc) {
 				remote_option_alloc += 16;
 				remote_options = realloc_array(remote_options,
@@ -2441,12 +2464,18 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 	if (fuzzy_basis > 1)
 		fuzzy_basis = basis_dir_cnt + 1;
+	if (write_batch || read_batch)
+		fuzzy_tree = 0;
+	if (live_fuzzy_tree && (!am_server || am_sender || local_server)) {
+		strlcpy(err_buf, "--server-fuzzy-tree is internal to a live receiver\n", sizeof err_buf);
+		goto cleanup;
+	}
 	if (fuzzy_tree && am_server && am_sender) {
 		strlcpy(err_buf, "--fuzzy-tree is a receiver option\n", sizeof err_buf);
 		goto cleanup;
 	}
-	if (fuzzy_tree && am_server && !am_sender && local_server
-	 && remote_option_cnt && whole_file > 0) {
+	if (fuzzy_tree && !inherited_fuzzy_tree && am_server && local_server
+	 && whole_file > 0) {
 		strlcpy(err_buf, "--fuzzy-tree supplied through -M needs --no-whole-file for a local copy\n", sizeof err_buf);
 		goto cleanup;
 	}
@@ -2460,8 +2489,15 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		goto cleanup;
 	}
 #endif
+	/* The batch format has no name for a tree basis. An older initiating
+	 * client can forward --fuzzy-tree without telling us it is recording. */
+	if (am_server && !local_server && !live_fuzzy_tree && (!shell_cmd || !strpbrk(shell_cmd, "Tt")))
+		fuzzy_tree = 0;
+	check_fuzzy_tree = !write_batch && !read_batch
+		&& (!am_server && remote_fuzzy_tree >= 0 ? remote_fuzzy_tree : fuzzy_tree);
 	/* The receiver cannot apply sender-only selection rules to its tree. */
-	if (fuzzy_tree && (filter_list.head || cvs_exclude || files_from || skip_dir_marker)) {
+	if (check_fuzzy_tree && (fuzzy_tree_has_selection_rules()
+	 || (am_server && !local_server && shell_cmd && strchr(shell_cmd, 't')))) {
 		strlcpy(err_buf, "--fuzzy-tree cannot be combined with filters, --files-from or directory markers\n", sizeof err_buf);
 		goto cleanup;
 	}
@@ -3112,7 +3148,7 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		goto cleanup;
 	}
 	/* Other options can add receiver rules after the initial parse guard. */
-	if (fuzzy_tree && filter_list.head) {
+	if (check_fuzzy_tree && (filter_list.head || (partial_dir && *partial_dir != '/'))) {
 		strlcpy(err_buf, "--fuzzy-tree cannot be combined with receiver filters\n", sizeof err_buf);
 		goto cleanup;
 	}
@@ -3224,6 +3260,7 @@ void server_options(char **args, int *argc_p)
 {
 	static char argstr[64];
 	int ac = *argc_p;
+	int receiver_tree = remote_fuzzy_tree >= 0 ? remote_fuzzy_tree : fuzzy_tree;
 	uchar where;
 	char *arg;
 	int i, x;
@@ -3454,8 +3491,12 @@ void server_options(char **args, int *argc_p)
 		ADD_SERVER_ARG(safe_arg("--compress-choice", compress_choice));
 
 	if (am_sender) {
-		if (fuzzy_tree)
+		if (!write_batch && receiver_tree) {
+			/* Below protocol 30 the client deliberately omits -e. */
+			if (protocol_version < 30)
+				ADD_SERVER_ARG("--server-fuzzy-tree");
 			ADD_SERVER_ARG("--fuzzy-tree");
+		}
 		if (max_delete > 0) {
 			if (asprintf(&arg, "--max-delete=%d", max_delete) < 0)
 				goto oom;
@@ -3645,7 +3686,7 @@ void server_options(char **args, int *argc_p)
 	if ((arg = niceness_remote_option()) != NULL)
 		ADD_SERVER_ARG(arg);
 
-	if (remote_option_cnt) {
+	if (remote_option_cnt && (!am_sender || remote_fuzzy_tree < 0)) {
 		int j;
 		if (ac + remote_option_cnt > MAX_SERVER_ARGS) {
 			rprintf(FERROR, "too many remote options specified.\n");
@@ -3696,6 +3737,13 @@ int maybe_add_e_option(char *buf, int buf_len)
 		buf[x++] = 'I'; /* support inplace_partial behavior */
 		buf[x++] = 'v'; /* use varint for flist & compat flags; negotiate checksum */
 		buf[x++] = 'u'; /* include name of uid 0 & gid 0 in the id map */
+		if (am_sender && !local_server && !write_batch && !read_batch
+		 && (fuzzy_tree || remote_option_cnt)) {
+			/* The receiver parses -M. A live request is either eligible (T)
+			 * or conflicts with the sender's selection rules (t). */
+			buf[x++] = fuzzy_tree_has_selection_rules()
+				|| (partial_dir && *partial_dir != '/') ? 't' : 'T';
+		}
 
 		/* NOTE: Avoid using 'V' -- it was represented with the high bit of a write_byte() that became a write_varint(). */
 	}

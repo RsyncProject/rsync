@@ -861,6 +861,9 @@ static void sum_sizes_sqroot(struct sum_struct *sum, int64 len)
 	}
 }
 
+/* A block signature contains a four-byte rolling checksum and its strong sum. */
+#define BLOCK_SIGNATURE_BYTES(strong_len) (4 + (strong_len))
+
 
 /*
  * Generate and send a stream of signatures/checksums that describe a buffer
@@ -2833,14 +2836,15 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	/* All ordinary bases have had their opportunity. Keep real_ret and the
 	 * wire item unchanged: the new file takes no metadata from the basis. */
 	if (fuzzy_tree_root_fd >= 0 && tree_target_missing && statret < 0 && fd < 0
-	 && fnamecmp_type == FNAMECMP_FNAME && !phase && !redoing_file && F_LENGTH(file) > 0) {
+	 && fnamecmp_type == FNAMECMP_FNAME && !phase && !redoing_file
+	 && F_LENGTH(file) > BLOCK_SIGNATURE_BYTES(MIN(csum_length, xfer_sum_len))) {
 		OFF_T size;
 		int other_fd, candidate = fuzzy_tree_find(fuzzy_tree_root_fd, fname, F_LENGTH(file),
 							&size, &other_fd);
 		if (candidate >= 0) {
 			sum_sizes_sqroot(&sums, size);
 			/* Do not spend more on block signatures than sending the file. */
-			if (sums.count > 0 && (int64)sums.count * (4 + sums.s2length) < F_LENGTH(file)
+			if (sums.count > 0 && (int64)sums.count * BLOCK_SIGNATURE_BYTES(sums.s2length) < F_LENGTH(file)
 			 && basis_ticket_offer(ndx, other_fd, size)) {
 				fd = candidate;
 				basis_len = size;

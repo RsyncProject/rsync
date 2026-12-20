@@ -80,6 +80,8 @@ extern int module_id;
 extern int rsync_port;
 extern int whole_file;
 extern int fuzzy_tree;
+extern int basis_ticket_liveness_fd;
+extern int remote_fuzzy_tree;
 extern int remote_option_cnt;
 extern char *confine_root;
 extern int inplace;
@@ -1177,6 +1179,10 @@ static int do_recv(int f_in, int f_out, char *local_name)
 			io_start_buffering_in(f_in);
 		io_start_multiplex_out(f_out);
 
+#ifdef SUPPORT_FUZZY_TREE
+		if (fuzzy_tree && protocol_version == 29)
+			basis_ticket_liveness_fd = f_out;
+#endif
 		recv_files(f_in, f_out, local_name, placement_fd);
 		if (per_dir_basis_root_fd >= 0) {
 			close(per_dir_basis_root_fd);
@@ -1667,6 +1673,8 @@ static int start_client(int argc, char *argv[])
 		rprintf(FERROR, "--stream-source requires a local source and destination\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
+	if (am_sender && remote_fuzzy_tree == 0)
+		fuzzy_tree = 0;
 	if (fuzzy_tree && !am_sender && remote_option_cnt) {
 		rprintf(FERROR, "--fuzzy-tree cannot be combined with sender remote options on a pull\n");
 		exit_cleanup(RERR_SYNTAX);
