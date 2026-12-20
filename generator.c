@@ -123,6 +123,7 @@ static char *deldelay_buf = NULL;
 static int deldelay_fd = -1;
 static int loopchk_limit;
 static int dir_tweaking;
+static BOOL defer_dir_touch_up;
 static int symlink_timeset_failed_flags;
 static int need_retouch_dir_times;
 static int need_retouch_dir_perms;
@@ -2254,7 +2255,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 			added_perms = 0;
 		if (is_dir < 0) {
 			int parent_ndx = cur_flist->parent_ndx;
-			BOOL parent_write_tweaked = delete_during != 2
+			BOOL parent_write_tweaked = !defer_dir_touch_up
 			    && parent_ndx >= 0 && parent_ndx < dir_flist->used
 			    && (dir_flist->files[parent_ndx]->flags & FLAG_DIR_WRITE_TWEAKED);
 
@@ -3014,12 +3015,6 @@ static void handle_skipped_hlink(struct file_struct *file, int itemizing,
 }
 #endif
 
-static BOOL defer_dir_touch_up(void)
-{
-	/* Keep parents writable until later admitted children can be created. */
-	return delete_during == 2 || file_transfer_budget >= 0;
-}
-
 static void touch_up_dirs(struct file_list *flist, int ndx)
 {
 	static int counter = 0;
@@ -3163,7 +3158,7 @@ void check_for_finished_files(int itemizing, enum logcode code, int check_redo)
 			maybe_flush_socket(!flist_eof && file_total - old_total < MIN_FILECNT_LOOKAHEAD/2);
 		}
 
-		if (!defer_dir_touch_up() && dir_tweaking && first_flist->parent_ndx >= 0
+		if (!defer_dir_touch_up && dir_tweaking && first_flist->parent_ndx >= 0
 		 && first_flist->parent_ndx < dir_flist->used)
 			touch_up_dirs(dir_flist, first_flist->parent_ndx);
 
@@ -3241,6 +3236,9 @@ void generate_files(int f_out, const char *local_name)
 	}
 	solo_file = local_name;
 	dir_tweaking = !(list_only || solo_file || dry_run);
+	/* Keep parents writable for later children. A spool failure can disable
+	 * delayed deletion but must not cancel the final directory touch-up. */
+	defer_dir_touch_up = delete_during == 2 || file_transfer_budget >= 0;
 	need_retouch_dir_times = preserve_mtimes && !omit_dir_times;
 	loopchk_limit = allowed_lull ? allowed_lull * 5 : 200;
 	symlink_timeset_failed_flags = ITEM_REPORT_TIME
@@ -3431,7 +3429,7 @@ void generate_files(int f_out, const char *local_name)
 	}
 
 	if ((need_retouch_dir_perms || need_retouch_dir_times)
-	 && dir_tweaking && (!inc_recurse || defer_dir_touch_up()))
+	 && dir_tweaking && (!inc_recurse || defer_dir_touch_up))
 		touch_up_dirs(dir_flist, -1);
 
 	if (DEBUG_GTE(GENR, 1))

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+import os
+import stat
 import subprocess
 import sys
 from functools import partial
@@ -20,7 +22,14 @@ def limit_file_size(limit):
 @requires(transports={'pipe'}, min_peer='4.0.0', mutates={'filesystem', 'process'}, tags={'regression'})
 def test(context: TestContext):
     src = context.source
-    (src / 'd').mkdir(parents=True)
+    source_dir = src / 'd'
+    source_dir.mkdir(parents=True)
+    (source_dir / 'keep').write_bytes(b'keep\n')
+    os.utime(source_dir, (1000000000, 1000000000))
+    source_mtime = source_dir.stat().st_mtime_ns
+    readonly = src / 'readonly'
+    readonly.mkdir(mode=0o555)
+    source_mode = stat.S_IMODE(readonly.stat().st_mode)
     (src / 'tmp').write_bytes(b'payload\n')
     names = [f'del{i:03d}-' + 'n' * 240 for i in range(200)]
 
@@ -38,15 +47,21 @@ def test(context: TestContext):
             tmp.mkdir()
             options = ['--inplace', f'--temp-dir={tmp}']
         result = subprocess.run(
-            rsync_argv('-r', '--delete-delay', recursion, *options, f'{src}/', f'{dest}/'),
+            rsync_argv('-rpt', '--delete-delay', recursion, *options, f'{src}/', f'{dest}/'),
             capture_output=True, text=True, preexec_fn=preexec_fn, timeout=30)
-        left = sum(1 for _ in extra.iterdir())
+        left = sum(1 for _ in extra.glob('del*'))
+        expected_left = len(names) if status else 0
         output = result.stdout + result.stderr
-        if result.returncode != status or bool(left) != bool(status) or message not in output:
-            test_fail(f'{recursion} {case}: expected status {status} and {message!r}, got {result.returncode} '
-                      f'with {left} extras left: {output}')
-        if (dest / 'tmp').read_bytes() != b'payload\n':
-            test_fail(f'{recursion} {case}: the source file was not transferred')
+        if result.returncode != status or left != expected_left or message not in output:
+            test_fail(f'{recursion} {case}: expected status {status}, {expected_left} extras and {message!r}; '
+                      f'got status {result.returncode} and {left} extras: {output}')
+        if (dest / 'tmp').read_bytes() != b'payload\n' or (extra / 'keep').read_bytes() != b'keep\n':
+            test_fail(f'{recursion} {case}: the source files were not transferred')
+        mode = stat.S_IMODE((dest / 'readonly').stat().st_mode)
+        mtime = extra.stat().st_mtime_ns
+        if mode != source_mode or mtime != source_mtime:
+            test_fail(f'{recursion} {case}: readonly mode {mode:o} (expected {source_mode:o}), '
+                      f'd mtime {mtime} (expected {source_mtime})')
 
     modes = [('--no-inc-recursive', 0)]
     if (forced_protocol() or 30) >= 30:
