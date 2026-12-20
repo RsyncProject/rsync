@@ -39,3 +39,7 @@ def run_rsync(*args: str, check: bool = True,
 def rsync_getgroups() -> list:
     out = subprocess.check_output([str(environment.TOOLDIR / 'getgroups')], text=True)
     return out.split()
+
+def file_id_limits():
+    bits = subprocess.check_output([str(environment.TOOLDIR / 'getgroups'), '--id-bits'], text=True)
+    return tuple((1 << min(32, int(width))) - 1 for width in bits.split())

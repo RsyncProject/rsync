@@ -1353,7 +1353,7 @@ static int rsync_module(int f_in, int f_out, int i, const char *addr, const char
 
 static BOOL namecvt_safe_token(const char *s);
 
-BOOL namecvt_call(const char *cmd, const char **name_p, id_t *id_p)
+BOOL namecvt_call(const char *cmd, const char **name_p, uintmax_t *id_p)
 {
 	char buf[1024];
 	int got, len;
@@ -1364,8 +1364,17 @@ BOOL namecvt_call(const char *cmd, const char **name_p, id_t *id_p)
 			return False;
 		}
 		len = snprintf(buf, sizeof buf, "%s %s\n", cmd, *name_p);
-	} else
-		len = snprintf(buf, sizeof buf, "%s %ld\n", cmd, (long)*id_p);
+	} else {
+		/* The bundled snprintf does not support the j length modifier. */
+		uintmax_t id = *id_p;
+		char digits[sizeof id * CHAR_BIT + 1];
+		char *p = digits + sizeof digits - 1;
+		*p = '\0';
+		do {
+			*--p = '0' + id % 10;
+		} while ((id /= 10) != 0);
+		len = snprintf(buf, sizeof buf, "%s %s\n", cmd, p);
+	}
 	if (len >= (int)sizeof buf) {
 		rprintf(FERROR, "namecvt_call() request was too large.\n");
 		exit_cleanup(RERR_UNSUPPORTED);
@@ -1381,25 +1390,9 @@ BOOL namecvt_call(const char *cmd, const char **name_p, id_t *id_p)
 	if (!read_line_old(namecvt_fd_ans, buf, sizeof buf, 0))
 		return False;
 
-	if (*name_p) {
-		/* Name-to-id: an unknown name returns an empty line and atol("")=0
-		 * would map it to root, so validate strictly below (all digits, no
-		 * ERANGE, fits id_t). */
-		const char *p;
-		unsigned long v;
-		if (!*buf)
-			return False;
-		for (p = buf; *p; p++) {
-			if (*p < '0' || *p > '9')
-				return False;
-		}
-		errno = 0;
-		v = strtoul(buf, NULL, 10);
-		if (errno == ERANGE || v > (unsigned long)(id_t)-1)
-			return False;
-		*id_p = (id_t)v;
-	} else
-		*name_p = strdup(buf);
+	if (*name_p)
+		return parse_id_number(buf, UINTMAX_MAX, id_p);
+	*name_p = strdup(buf);
 
 	return True;
 }

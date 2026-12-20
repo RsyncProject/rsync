@@ -34,6 +34,8 @@ extern int read_only;
 extern int list_only;
 extern mode_t orig_umask;
 extern int numeric_ids;
+extern char *usermap;
+extern char *groupmap;
 extern int inc_recurse;
 extern int preserve_devices;
 extern int preserve_specials;
@@ -820,9 +822,9 @@ static void send_ida_entries(int f, const ida_entries *idal)
 		const char *name;
 		if (ida->access & NAME_IS_USER) {
 			xbits |= XFLAG_NAME_IS_USER;
-			name = numeric_ids ? NULL : add_uid(ida->id);
+			name = numeric_ids ? NULL : add_uid((uint32)ida->id);
 		} else
-			name = numeric_ids ? NULL : add_gid(ida->id);
+			name = numeric_ids ? NULL : add_gid((uint32)ida->id);
 		write_varint(f, ida->id);
 		if (inc_recurse && name) {
 			int len = strlen(name);
@@ -934,7 +936,7 @@ static uchar recv_ida_entries(int f, ida_entries *ent)
 
 	for (i = 0; i < count; i++) {
 		uchar has_name;
-		id_t id = read_varint(f);
+		uint32 id = read_varint(f);
 		uint32 access = recv_acl_access(f, &has_name);
 
 		if (has_name) {
@@ -943,10 +945,10 @@ static uchar recv_ida_entries(int f, ida_entries *ent)
 			else
 				id = recv_group_name(f, id, NULL);
 		} else if (access & NAME_IS_USER) {
-			if (inc_recurse && !numeric_ids)
+			if (inc_recurse && (!numeric_ids || usermap))
 				id = match_uid(id);
 		} else {
-			if (inc_recurse && (!am_root || !numeric_ids))
+			if (inc_recurse && (!am_root || !numeric_ids || groupmap))
 				id = match_gid(id, NULL);
 		}
 
@@ -1436,9 +1438,9 @@ static void match_racl_ids(const item_list *racl_list)
 		id_access *ida = idal->idas;
 		for (name_cnt = idal->count; name_cnt--; ida++) {
 			if (ida->access & NAME_IS_USER)
-				ida->id = match_uid(ida->id);
+				ida->id = match_uid((uint32)ida->id);
 			else
-				ida->id = match_gid(ida->id, NULL);
+				ida->id = match_gid((uint32)ida->id, NULL);
 		}
 	}
 }
