@@ -266,6 +266,19 @@ function Install-Cygwin($Root, $TempDir, [switch]$OpenSSH) {
         $tools = @('make', 'aclocal', 'gcc', 'git', 'python3')
         if ($OpenSSH) { $tools += 'ssh', 'sshd', 'ssh-keygen', 'openssl' }
         $probe = 'PATH=/usr/bin:/usr/sbin; for tool do command -v "$tool" >/dev/null || { echo "Missing Cygwin tool: $tool" >&2; exit 1; }; done'
+        if ($OpenSSH) {
+            # The endpoint creates its scratch directory under the passwd home, not Windows HOME.
+            $probe += @'
+
+set -eo pipefail
+home=$(getent passwd "$(id -u)" | cut -d: -f6)
+case "$home" in
+    /?*) mkdir -p -m 700 -- "$home" ;;
+    *) echo 'Missing absolute Cygwin passwd home' >&2; exit 1 ;;
+esac
+test -w "$home" && test -x "$home"
+'@
+        }
         Invoke-CygwinProcess -FilePath (Join-Path $Root 'bin/bash.exe') -Arguments (@('--noprofile', '--norc', '-c', $probe, 'verify') + $tools) -LogBase (Join-Path $logs 'verify') -TimeoutSeconds 60
     }
     if ($code -ne 0) { return $code }
