@@ -421,6 +421,7 @@ int basis_ticket_take(int ndx, OFF_T *size)
 	if (acknowledge_slots() < 0) {
 		receive_error = errno;
 		close(slots[i].fd);
+		errno = receive_error;
 		return -2;
 	}
 	if (!size) {

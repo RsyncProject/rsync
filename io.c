@@ -2013,8 +2013,8 @@ void wait_for_receiver(void)
  * message pipe. The ticket owner reads and validates any credit record. */
 int io_wait_for_ticket(int ticket_fd, int timeout_ms)
 {
-	struct pollfd pfd[2];
-	int nfd = 1, n;
+	struct pollfd pfd[2] = { { ticket_fd, POLLIN | POLLPRI, 0 }, { -1, POLLIN | POLLPRI, 0 } };
+	int n;
 
 	if (iobuf.out.len > iobuf.out_empty_len || iobuf.msg.len)
 		io_flush(FULL_FLUSH);
@@ -2022,16 +2022,8 @@ int io_wait_for_ticket(int ticket_fd, int timeout_ms)
 		wait_for_receiver();
 		return 0;
 	}
-	pfd[0].fd = ticket_fd;
-	pfd[0].events = POLLIN | POLLPRI;
-	pfd[0].revents = 0;
-	if (iobuf.in_fd >= 0) {
-		pfd[1].fd = iobuf.in_fd;
-		pfd[1].events = POLLIN | POLLPRI;
-		pfd[1].revents = 0;
-		nfd = 2;
-	}
-	n = poll(pfd, nfd, timeout_ms);
+	pfd[1].fd = iobuf.in_fd;
+	n = poll(pfd, pfd[1].fd < 0 ? 1 : 2, timeout_ms);
 	if (n < 0)
 		return errno == EINTR ? 0 : -1;
 	if (!n)
@@ -2042,14 +2034,12 @@ int io_wait_for_ticket(int ticket_fd, int timeout_ms)
 	}
 	if (pfd[0].revents & POLL_RD_BITS)
 		return 1;
-	if (nfd == 2 && pfd[1].revents & POLLNVAL) {
+	if (pfd[1].revents & POLLNVAL) {
 		errno = EBADF;
 		return -1;
 	}
-	if (nfd == 2 && pfd[1].revents & POLL_RD_BITS) {
+	if (pfd[1].revents & POLL_RD_BITS)
 		wait_for_receiver();
-		return 0;
-	}
 	return 0;
 }
 #endif

@@ -146,12 +146,23 @@ def test(context: TestContext):
         ('explicit-whole-file', (old_entry,), ('--fuzzy-tree', '--whole-file'), False),
         ('legacy-zlib', (old_entry,), ('--fuzzy-tree', '-z', '--compress-choice=zlib'), False),
         ('ambiguous', (old_entry, 'other/report'), ('--fuzzy-tree',), True),
+        ('same-parent-rename', ('new/report.previous',), ('--fuzzy-tree',), True),
         ('wrong-name', ('old/unrelated.previous',), ('--fuzzy-tree',), True),
     ):
         dest = context.scratch / label
         for name in names:
             put(dest / name, original, stamp - 60, 0o600)
         transfer(dest, 0, *options, scan=scan)
+
+    # The eight-component score cap does not make different parents equal.
+    deep = 'a/b/c/d/e/f/g/h'
+    src, dest = context.scratch / 'deep-source', context.scratch / 'deep-dest'
+    put(src / deep / 'left/report', updated, stamp, 0o640)
+    put(dest / deep / 'left/report.previous', different, stamp - 60, 0o600)
+    put(dest / deep / 'right/report.previous', original, stamp - 60, 0o600)
+    check_stats(dest, transfer_data(src, dest, '--fuzzy-tree', scan=True), len(updated), unchanged)
+    if (dest / deep / 'left/report').read_bytes() != updated:
+        test_fail('deep-parent transfer produced incorrect data')
 
     if capabilities['symlinks']:
         outside = put(context.scratch / 'outside/report', original, stamp - 60, 0o600)

@@ -22,8 +22,10 @@ struct tree_entry {
 	OFF_T size;
 };
 
+enum { TREE_UNAVAILABLE = -1, TREE_NEW, TREE_NAMES_READY, TREE_SIZES_READY };
+
 static struct {
-	int state; /* 0: new, -1: building or disabled, 1: complete and sorted. */
+	int state;
 	unsigned int sort_checks;
 	STRUCT_STAT root;
 	struct tree_entry *entries;
@@ -184,32 +186,23 @@ static void build_tree(int root_fd, const STRUCT_STAT *st)
 	int ok;
 
 	/* A keepalive can process other messages. Never expose a partial index. */
-	tree.state = -1;
+	tree.state = TREE_UNAVAILABLE;
 	tree.root = *st;
 	ok = fd >= 0 && scan_directory(fd, path, 0, 0);
+	if (ok && tree.count) {
+		tree.size_index = my_alloc(NULL, tree.count, sizeof *tree.size_index, NULL, 0);
+		ok = tree.size_index != NULL;
+	}
 	if (ok && tree.count > 1)
 		qsort(tree.entries, tree.count, sizeof *tree.entries, compare_entries);
-	if (ok && tree.count) {
-		size_t i;
-		tree.size_index = my_alloc(NULL, tree.count, sizeof *tree.size_index, NULL, 0);
-		if (!tree.size_index)
-			ok = 0;
-		else {
-			for (i = 0; i < tree.count; i++)
-				tree.size_index[i] = (uint32)i;
-			if (tree.count > 1)
-				qsort(tree.size_index, tree.count, sizeof *tree.size_index, compare_size_index);
-		}
-	}
 	if (DEBUG_GTE(FUZZY, 2))
 		rprintf(FINFO, "fuzzy tree scan: %s after %lu entries\n",
 			ok ? "complete" : "disabled", (unsigned long)tree.examined);
 	if (!ok) {
 		fuzzy_tree_free();
-		tree.state = -1;
-		return;
-	}
-	tree.state = 1;
+		tree.state = TREE_UNAVAILABLE;
+	} else
+		tree.state = TREE_NAMES_READY;
 }
 
 /* A component is never followed as a symlink, even if it points back into
@@ -251,8 +244,7 @@ static int matches_entry(const struct tree_entry *e, const STRUCT_STAT *st)
 
 /* A dup would share its seek position with the receiver.  Open two distinct
  * read descriptions of the same regular inode without opening special files. */
-static int open_pair(int parent, const char *name, const struct tree_entry *e,
-		     STRUCT_STAT *st, int *receiver_fd)
+static int open_pair(int parent, const char *name, const struct tree_entry *e, int *receiver_fd)
 {
 	STRUCT_STAT actual;
 	int fds[2] = { -1, -1 }, flags = O_NONBLOCK | O_NOCTTY | O_BINARY, i;
@@ -283,7 +275,6 @@ static int open_pair(int parent, const char *name, const struct tree_entry *e,
 #ifdef SUPPORT_STREAM_SOURCE
 	close(pin);
 #endif
-	*st = actual;
 	*receiver_fd = fds[1];
 	return fds[0];
 
@@ -312,26 +303,24 @@ static size_t name_bound(const char *name, int upper)
 	return low;
 }
 
-static size_t size_lower_bound(OFF_T size)
+static void sort_by_size(void)
 {
-	size_t low = 0, high = tree.count;
-	while (low < high) {
-		size_t mid = low + (high - low) / 2;
-		if (tree.entries[tree.size_index[mid]].size < size)
-			low = mid + 1;
-		else
-			high = mid;
-	}
-	return low;
+	size_t i;
+	tree.state = TREE_UNAVAILABLE;
+	for (i = 0; i < tree.count; i++)
+		tree.size_index[i] = (uint32)i;
+	if (tree.count > 1)
+		qsort(tree.size_index, tree.count, sizeof *tree.size_index, compare_size_index);
+	tree.state = TREE_SIZES_READY;
 }
 
-static size_t size_upper_bound(OFF_T size, OFF_T slack)
+static size_t size_lower_bound(uintmax_t size)
 {
 	size_t low = 0, high = tree.count;
 	while (low < high) {
 		size_t mid = low + (high - low) / 2;
 		OFF_T candidate = tree.entries[tree.size_index[mid]].size;
-		if (candidate <= size || (uintmax_t)candidate - (uintmax_t)size <= (uintmax_t)slack)
+		if (candidate < 0 || (uintmax_t)candidate < size)
 			low = mid + 1;
 		else
 			high = mid;
@@ -347,51 +336,26 @@ static int lookup_budget(size_t count)
 	return 1;
 }
 
-static size_t parent_length(const char *path)
+/* Parent spans include the final slash. Equal parents are not candidates. */
+static int parent_proximity(const char *target, size_t len, const struct tree_entry *e)
 {
-	const char *slash = strrchr(path, '/');
-	return slash ? (size_t)(slash - path) : 0;
-}
-
-static int same_parent_path(const char *a, const char *b)
-{
-	size_t alen = parent_length(a), blen = parent_length(b);
-	return alen == blen && memcmp(a, b, alen) == 0;
-}
-
-static int parent_proximity(const char *a, const char *b)
-{
-	const char *aend = a + parent_length(a), *bend = b + parent_length(b);
+	const char *path = tree.paths + e->path;
+	size_t i, plen = e->basename - e->path;
 	int count = 0;
-	while (a < aend && b < bend && count < 8) {
-		const char *anext = memchr(a, '/', aend - a);
-		const char *bnext = memchr(b, '/', bend - b);
-		size_t alen = anext ? (size_t)(anext - a) : (size_t)(aend - a);
-		size_t blen = bnext ? (size_t)(bnext - b) : (size_t)(bend - b);
-		if (alen != blen || memcmp(a, b, alen) != 0)
-			break;
-		count++;
-		a += alen + (anext != NULL);
-		b += blen + (bnext != NULL);
+	for (i = 0; i < len && i < plen && target[i] == path[i]; i++) {
+		if (target[i] == '/' && count < 8)
+			count++;
 	}
-	return count;
+	return i == len && i == plen ? -1 : count;
 }
 
-static void name_parts(const char *name, size_t *stem_len, const char **extension)
+static const char *name_extension(const char *name, size_t *stem_len)
 {
 	const char *dot = strrchr(name, '.');
-	if (dot && dot > name && dot[1]) {
-		*stem_len = dot - name;
-		*extension = dot + 1;
-	} else {
-		*stem_len = strlen(name);
-		*extension = NULL;
-	}
-}
-
-static int same_extension(const char *a, const char *b)
-{
-	return a && b ? strcmp(a, b) == 0 : a == b;
+	if (!dot || dot == name || !dot[1])
+		dot = name + strlen(name);
+	*stem_len = dot - name;
+	return dot;
 }
 
 /* This is only a shortlist hint, never a claim that file contents match. */
@@ -416,14 +380,13 @@ struct tree_choice {
 };
 
 static void consider_entry(struct tree_choice *best, const struct tree_entry *e,
-			   const char *target, OFF_T target_size, int resemblance, int ext)
+			   OFF_T target_size, int resemblance, int ext, int proximity)
 {
 	uintmax_t delta;
-	int proximity, cmp;
+	int cmp;
 
 	if (!resemblance)
 		return;
-	proximity = parent_proximity(target, tree.paths + e->path);
 	delta = e->size >= target_size ? (uintmax_t)e->size - (uintmax_t)target_size
 				       : (uintmax_t)target_size - (uintmax_t)e->size;
 	if (best->entry) {
@@ -454,23 +417,23 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 {
 	struct tree_choice best = {0};
 	const struct tree_entry *single_extension = NULL;
-	const char *extension;
-	size_t stem_len, low, high, i, matching_extensions = 0;
-	OFF_T slack;
+	const char *extension = NULL;
+	size_t stem_len = 0, low, high, i, matching_extensions = 0;
 	int exact;
 
 	*status = "none";
 	*examined = 0;
-	name_parts(name, &stem_len, &extension);
 	low = name_bound(name, 0);
 	high = name_bound(name, 1);
 	exact = low != high;
 	if (!exact) {
-		slack = target_size / 16;
-		if (slack < 4096)
-			slack = 4096;
-		low = size_lower_bound(target_size > slack ? target_size - slack : 1);
-		high = size_upper_bound(target_size, slack);
+		OFF_T slack = MAX(target_size / 16, 4096);
+		if (tree.state == TREE_NAMES_READY)
+			sort_by_size();
+		extension = name_extension(name, &stem_len);
+		low = size_lower_bound(MAX(target_size - slack, 1));
+		/* The exclusive end can exceed the largest signed file size. */
+		high = size_lower_bound((uintmax_t)target_size + slack + 1);
 	}
 	if (!lookup_budget(high - low)) {
 		*status = "limit";
@@ -479,21 +442,21 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 	*examined = high - low;
 	for (i = low; i < high; i++) {
 		const struct tree_entry *e = exact ? tree.entries + i : tree.entries + tree.size_index[i];
-		int resemblance = 2, ext = 1;
-		if (e->size <= 0 || same_parent_path(target, tree.paths + e->path))
+		int proximity, resemblance = 2, ext = 1;
+		if (e->size <= 0 || (proximity = parent_proximity(target, name - target, e)) < 0)
 			continue;
 		if (!exact) {
 			const char *candidate = tree.paths + e->basename, *candidate_extension;
 			size_t candidate_stem_len;
-			name_parts(candidate, &candidate_stem_len, &candidate_extension);
+			candidate_extension = name_extension(candidate, &candidate_stem_len);
 			resemblance = name_resemblance(name, stem_len, candidate, candidate_stem_len);
-			ext = same_extension(extension, candidate_extension);
+			ext = strcmp(extension, candidate_extension) == 0;
 			if (ext) {
 				matching_extensions++;
 				single_extension = e;
 			}
 		}
-		consider_entry(&best, e, target, target_size, resemblance, ext);
+		consider_entry(&best, e, target_size, resemblance, ext, proximity);
 	}
 	if (best.entry) {
 		*status = best.tied ? "ambiguous" : exact ? "exact" : "ranked";
@@ -507,10 +470,10 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 	return NULL;
 }
 
-/* Borrow the transfer root. Return two owned fds on a match. On a miss
- * both fds are -1 and errno is immaterial: ordinary transfer continues. */
+/* Borrow the transfer root. Return the donor size and two owned fds on a
+ * match. A miss leaves both fds at -1; the ordinary transfer continues. */
 int fuzzy_tree_find(int root_fd, const char *target, OFF_T target_size,
-		    STRUCT_STAT *st, int *receiver_fd)
+		    OFF_T *size, int *receiver_fd)
 {
 	char dest[MAXPATHLEN], candidate[MAXPATHLEN], *name, *leaf;
 	STRUCT_STAT root, dest_parent, basis_parent, exists;
@@ -520,7 +483,7 @@ int fuzzy_tree_find(int root_fd, const char *target, OFF_T target_size,
 	int dfd, bfd, result = -1;
 
 	*receiver_fd = -1;
-	if (tree.state < 0 || root_fd < 0 || !target || target_size <= 0 || *target == '/'
+	if (tree.state == TREE_UNAVAILABLE || root_fd < 0 || !target || target_size <= 0 || *target == '/'
 	 || strlcpy(dest, target, sizeof dest) >= sizeof dest
 	 || clean_fname(dest, CFN_REFUSE_DOT_DOT_DIRS) < 0)
 		return -1;
@@ -528,17 +491,13 @@ int fuzzy_tree_find(int root_fd, const char *target, OFF_T target_size,
 	name = name ? name + 1 : dest;
 	if (strcmp(name, ".") == 0 || do_fstat(root_fd, &root) < 0 || !S_ISDIR(root.st_mode))
 		return -1;
-	if (!tree.state)
+	if (tree.state == TREE_NEW)
 		build_tree(root_fd, &root);
 	if (!tree.count || root.st_dev != tree.root.st_dev || root.st_ino != tree.root.st_ino)
 		return -1;
 	e = choose_entry(dest, name, target_size, &status, &examined);
-	if (!e) {
-		if (DEBUG_GTE(FUZZY, 2))
-			rprintf(FINFO, "fuzzy tree lookup: %s after %lu candidates (%lu total)\n",
-				status, (unsigned long)examined, (unsigned long)tree.lookup_examined);
-		return -1;
-	}
+	if (!e)
+		goto report;
 
 	dfd = open_parent(root_fd, dest, &leaf, &dest_parent);
 	if (dfd < 0)
@@ -548,15 +507,19 @@ int fuzzy_tree_find(int root_fd, const char *target, OFF_T target_size,
 		bfd = open_parent(root_fd, candidate, &leaf, &basis_parent);
 		if (bfd >= 0) {
 			if (dest_parent.st_dev != basis_parent.st_dev || dest_parent.st_ino != basis_parent.st_ino)
-				result = open_pair(bfd, leaf, e, st, receiver_fd);
+				result = open_pair(bfd, leaf, e, receiver_fd);
 			close(bfd);
 		}
 	}
 	close(dfd);
+	if (result >= 0)
+		*size = e->size;
+	else
+		status = "stale";
+  report:
 	if (DEBUG_GTE(FUZZY, 2))
 		rprintf(FINFO, "fuzzy tree lookup: %s after %lu candidates (%lu total)\n",
-			result >= 0 ? status : "stale", (unsigned long)examined,
-			(unsigned long)tree.lookup_examined);
+			status, (unsigned long)examined, (unsigned long)tree.lookup_examined);
 	return result;
 }
 

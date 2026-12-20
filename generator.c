@@ -2834,16 +2834,16 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	 * wire item unchanged: the new file takes no metadata from the basis. */
 	if (fuzzy_tree_root_fd >= 0 && tree_target_missing && statret < 0 && fd < 0
 	 && fnamecmp_type == FNAMECMP_FNAME && !phase && !redoing_file && F_LENGTH(file) > 0) {
-		STRUCT_STAT basis_st;
+		OFF_T size;
 		int other_fd, candidate = fuzzy_tree_find(fuzzy_tree_root_fd, fname, F_LENGTH(file),
-							&basis_st, &other_fd);
+							&size, &other_fd);
 		if (candidate >= 0) {
-			sum_sizes_sqroot(&sums, basis_st.st_size);
+			sum_sizes_sqroot(&sums, size);
 			/* Do not spend more on block signatures than sending the file. */
 			if (sums.count > 0 && (int64)sums.count * (4 + sums.s2length) < F_LENGTH(file)
-			 && basis_ticket_offer(ndx, other_fd, basis_st.st_size)) {
+			 && basis_ticket_offer(ndx, other_fd, size)) {
 				fd = candidate;
-				basis_len = basis_st.st_size;
+				basis_len = size;
 				if (DEBUG_GTE(FUZZY, 1))
 					rprintf(FINFO, "using fuzzy-tree basis for %s\n", fname);
 			} else
