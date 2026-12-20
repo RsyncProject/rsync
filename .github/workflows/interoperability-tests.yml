@@ -209,8 +209,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Cache Cygwin packages
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/cache-cygwin
+        with:
+          profile: openssh
       - name: Install Cygwin
+        id: provision
         run: .github/scripts/install-cygwin.ps1 -OpenSSH
+      - name: Upload Cygwin provisioning logs
+        id: provision_logs
+        if: ${{ always() && steps.provision.outcome != '' && steps.provision.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cygwin-provision-interop-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cygwin-provision/*.log
+          if-no-files-found: error
+          retention-days: 7
       - name: Configure
         run: bash -c './configure --disable-md2man'
       - name: Build
@@ -228,6 +246,9 @@ jobs:
             throw 'Runner Git is unavailable'
           }
           $directory >>$Env:GITHUB_PATH
+      - name: Require Cygwin provisioning logs
+        if: ${{ !cancelled() && steps.provision_logs.outcome == 'failure' }}
+        run: throw 'Cygwin provisioning logs could not be uploaded'
 
   result:
     name: Result
