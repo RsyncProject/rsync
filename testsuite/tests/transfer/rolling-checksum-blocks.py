@@ -15,10 +15,10 @@ for size in (15, 16, 17, 63, 64, 65, 700, 4096):
     basis = bytes((i * 173 + i // size * 71) & 255 for i in range(size * 4 + 5))
     dst.write_bytes(basis)
     src.write_bytes(b'\x80' + basis)
-    result = run_rsync('--no-whole-file', f'--block-size={size}', '--stats', src, dst,
-                       capture_output=True)
+    result = run_rsync('--no-whole-file', f'--block-size={size}', '--stats',
+                       '--no-human-readable', src, dst, capture_output=True)
     if dst.read_bytes() != src.read_bytes():
         raise AssertionError(f'incorrect destination for block size {size}')
-    match = re.search(r'^Matched data: ([0-9,]+) bytes$', result.stdout, re.MULTILINE)
-    if not match or int(match[1].replace(',', '')) != len(basis):
+    match = re.search(r'^Matched data: ([0-9]+) bytes$', result.stdout, re.MULTILINE)
+    if not match or int(match[1]) != len(basis):
         raise AssertionError(f'expected all {len(basis)} basis bytes to match: {result.stdout}')
