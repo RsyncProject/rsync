@@ -1,0 +1,32 @@
+name: Cache Cygwin packages
+description: Reuse Cygwin package archives without caching setup metadata
+inputs:
+  profile:
+    description: Cygwin package set (base or openssh)
+    default: base
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: pwsh
+      run: |
+        $week = Get-Date -AsUTC -UFormat '%G-W%V'
+        $hash = (Get-FileHash -LiteralPath '.github/scripts/install-cygwin.ps1' -ErrorAction Stop).Hash
+        "prefix=cygwin-x86_64-$week-$hash-" >>$Env:GITHUB_OUTPUT
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+      with:
+        path: |
+          ${{ runner.temp }}/cygwin-packages/*/*/x86_64/release/**/*.tar.xz
+          ${{ runner.temp }}/cygwin-packages/*/*/x86_64/release/**/*.tar.zst
+          ${{ runner.temp }}/cygwin-packages/*/*/x86_64/release/**/*.tar.bz2
+          ${{ runner.temp }}/cygwin-packages/*/*/x86_64/release/**/*.tar.gz
+          ${{ runner.temp }}/cygwin-packages/*/*/x86_64/release/**/*.tar.lzma
+          ${{ runner.temp }}/cygwin-packages/*/*/noarch/release/**/*.tar.xz
+          ${{ runner.temp }}/cygwin-packages/*/*/noarch/release/**/*.tar.zst
+          ${{ runner.temp }}/cygwin-packages/*/*/noarch/release/**/*.tar.bz2
+          ${{ runner.temp }}/cygwin-packages/*/*/noarch/release/**/*.tar.gz
+          ${{ runner.temp }}/cygwin-packages/*/*/noarch/release/**/*.tar.lzma
+        key: ${{ steps.key.outputs.prefix }}${{ inputs.profile }}
+        restore-keys: ${{ steps.key.outputs.prefix }}

@@ -1,35 +1,224 @@
 param([switch]$OpenSSH)
 
 $ErrorActionPreference = 'Stop'
-if ($Env:GITHUB_ACTIONS -ne 'true' -or $Env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    throw 'Cygwin installation is restricted to disposable hosted runners'
+
+function Assert-CygwinRunner {
+    if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'Cygwin installation is restricted to disposable hosted Windows runners'
+    }
 }
-$setup = Join-Path $Env:RUNNER_TEMP 'setup-x86_64.exe'
-$sums = Join-Path $Env:RUNNER_TEMP 'cygwin-sha512.sum'
-$packages = 'make,autoconf,automake,gcc-core,git,attr,libattr-devel,python39,python39-pip,libzstd-devel,liblz4-devel,libssl-devel,libxxhash0,libxxhash-devel,libidn2-devel'
-if ($OpenSSH) { $packages += ',openssh,openssl' }
 
-Invoke-WebRequest https://cygwin.com/setup-x86_64.exe -OutFile $setup
-Invoke-WebRequest https://cygwin.com/sha512.sum -OutFile $sums
-$sum = Select-String -LiteralPath $sums -Pattern '^[0-9a-fA-F]{128}\s+\*?setup-x86_64\.exe$' | Select-Object -First 1
-if (-not $sum) { throw 'setup-x86_64.exe is missing from Cygwin sha512.sum' }
-$expected = ($sum.Line -split '\s+')[0]
-$actual = (Get-FileHash -LiteralPath $setup -Algorithm SHA512).Hash
-if ($actual -ine $expected) { throw 'Cygwin setup SHA-512 mismatch' }
+function Invoke-ProvisionProcess($FilePath, [string[]]$Arguments, $LogBase, [int]$TimeoutSeconds) {
+    $start = [Diagnostics.ProcessStartInfo]::new($FilePath)
+    $start.WorkingDirectory = [IO.Directory]::CreateDirectory("$LogBase.work").FullName
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = 'Hidden'
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
 
-$arguments = @(
-    '--quiet-mode', '--no-desktop', '--no-startmenu', '--no-shortcuts',
-    '--root', 'C:\tools\cygwin',
-    '--local-package-dir', (Join-Path $Env:RUNNER_TEMP 'cygwin-packages'),
-    '--site', 'https://mirrors.kernel.org/sourceware/cygwin/',
-    '--packages', $packages
-)
-$install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-if ($install.ExitCode -ne 0) { exit $install.ExitCode }
-$bash = 'C:\tools\cygwin\bin\bash.exe'
-if (-not (Test-Path -LiteralPath $bash)) { throw 'Cygwin setup did not install bash' }
-& $bash -lc 'command -v make aclocal gcc /usr/bin/git python3 >/dev/null'
-if ($LASTEXITCODE -ne 0) { throw 'Cygwin setup did not install all required build tools' }
-'C:/tools/cygwin/bin' >>$Env:GITHUB_PATH
-# The version wrapper cannot infer an Autoconf version from rsync's handwritten configure script.
-'WANT_AUTOCONF=latest' >>$Env:GITHUB_ENV
+    $process = $stdout = $stderr = $copies = $null
+    try {
+        $stdout = [IO.File]::Create("$LogBase.stdout.log")
+        $stderr = [IO.File]::Create("$LogBase.stderr.log")
+        $process = [Diagnostics.Process]::Start($start)
+        # Drain both streams to disk while setup is running, even when a mirror stalls.
+        $copies = [Threading.Tasks.Task[]]@(
+            $process.StandardOutput.BaseStream.CopyToAsync($stdout)
+            $process.StandardError.BaseStream.CopyToAsync($stderr)
+        )
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            throw [TimeoutException]::new("$(Split-Path -Leaf $LogBase) exceeded $TimeoutSeconds seconds")
+        }
+        return $process.ExitCode
+    } finally {
+        try {
+            if ($process -and -not $process.HasExited) {
+                try { $process.Kill($true) } catch [InvalidOperationException] { if (-not $process.HasExited) { throw } }
+                if (-not $process.WaitForExit(10000)) { throw "Could not stop $FilePath" }
+            }
+            if ($copies -and -not [Threading.Tasks.Task]::WaitAll($copies, 10000)) {
+                throw "Output streams did not close: $FilePath"
+            }
+        } finally {
+            if ($process) {
+                $process.StandardOutput.Dispose()
+                $process.StandardError.Dispose()
+                $process.Dispose()
+            }
+            if ($stdout) { $stdout.Dispose() }
+            if ($stderr) { $stderr.Dispose() }
+        }
+    }
+}
+
+function Invoke-CygwinProcess($FilePath, [string[]]$Arguments, $LogBase, [int]$TimeoutSeconds) {
+    Assert-CygwinRunner
+    Invoke-ProvisionProcess $FilePath $Arguments $LogBase $TimeoutSeconds
+}
+
+function Write-ProvisionEvent($Logs, $Message) {
+    $line = "$([datetime]::UtcNow.ToString('o')) $Message"
+    Add-Content -LiteralPath (Join-Path $Logs 'timings.log') -Value $line
+    Write-Host $line
+}
+
+function Invoke-ProvisionStage($Logs, $Name, [scriptblock]$Action) {
+    Write-ProvisionEvent $Logs "$Name start"
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $result = 'error'
+    try {
+        $code = & $Action
+        $result = "exit=$code"
+        return $code
+    } catch [TimeoutException] {
+        $result = 'timeout'
+        Write-Warning $_.Exception.Message
+        return 124
+    } catch {
+        Write-ProvisionEvent $Logs "$Name failed: $($_.Exception.Message)"
+        throw
+    } finally {
+        Write-ProvisionEvent $Logs "$Name $result elapsed_ms=$($watch.ElapsedMilliseconds)"
+    }
+}
+
+function Get-CygwinPackageDir($TempDir, [uri]$Mirror) {
+    $base = Join-Path $TempDir 'cygwin-packages'
+    $cache = Join-Path $base $Mirror.Host
+    # Offline setup trusts local indexes. Only archive files may survive a cache restore.
+    try {
+        $unexpected = Get-Item -LiteralPath $base, $cache -Force -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+        if (-not $unexpected -and (Test-Path -LiteralPath $cache)) {
+            $unexpected = Get-ChildItem -LiteralPath $cache -Recurse -Force | Where-Object {
+                ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (-not $_.PSIsContainer -and $_.Name -cnotmatch '\.tar\.(xz|zst|bz2|gz|lzma)$')
+            } | Select-Object -First 1
+        }
+        if (-not $unexpected) { return [IO.Directory]::CreateDirectory($cache).FullName }
+        $reason = 'unexpected cache contents'
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        $reason = $_.Exception.Message
+    }
+    Write-Warning "Ignoring cache for $($Mirror.Host): $reason. Starting a cold download"
+    return [IO.Directory]::CreateDirectory((Join-Path $TempDir ('cygwin-cold-' + [guid]::NewGuid().ToString('N')))).FullName
+}
+
+function Invoke-SetupPhase($Setup, [string[]]$Arguments, $LogBase, $NativeLogDir, [int]$TimeoutSeconds) {
+    $names = 'setup.log', 'setup.log.full'
+    $previous = @{}
+    foreach ($name in $names) {
+        $file = Get-Item -LiteralPath (Join-Path $NativeLogDir $name) -ErrorAction SilentlyContinue
+        if ($file) { $previous[$name] = "$($file.LastWriteTimeUtc.Ticks):$($file.Length)" }
+    }
+    try {
+        Invoke-CygwinProcess -FilePath $Setup -Arguments $Arguments -LogBase $LogBase -TimeoutSeconds $TimeoutSeconds
+    } finally {
+        # Download mode writes its logs in the package directory; install mode uses /var/log.
+        # Very early setup failures can instead leave them in the process working directory.
+        foreach ($name in $names) {
+            $file = Get-Item -LiteralPath (Join-Path $NativeLogDir $name) -ErrorAction SilentlyContinue
+            if (-not $file -or "$($file.LastWriteTimeUtc.Ticks):$($file.Length)" -ceq $previous[$name]) {
+                $file = Get-Item -LiteralPath (Join-Path "$LogBase.work" $name) -ErrorAction SilentlyContinue
+            }
+            if ($file) {
+                $target = if ($name -eq 'setup.log') { "$LogBase.setup.log" } else { "$LogBase.setup.log.full.log" }
+                Copy-Item -LiteralPath $file.FullName -Destination $target
+            }
+        }
+    }
+}
+
+function Install-Cygwin($Root, $TempDir, [switch]$OpenSSH) {
+    $logs = [IO.Directory]::CreateDirectory((Join-Path $TempDir 'cygwin-provision')).FullName
+    $setup = Join-Path $TempDir 'setup-x86_64.exe'
+    $sums = Join-Path $TempDir 'cygwin-sha512.sum'
+    $packages = 'make,autoconf,automake,gcc-core,git,attr,libattr-devel,python39,python39-pip,libzstd-devel,liblz4-devel,libssl-devel,libxxhash0,libxxhash-devel,libidn2-devel'
+    if ($OpenSSH) { $packages += ',openssh,openssl' }
+    $common = @('--quiet-mode', '--wait', '--verbose', '--no-shortcuts', '--root', $Root, '--packages', $packages)
+
+    $code = Invoke-ProvisionStage $logs 'bootstrap' {
+        $curl = Join-Path $env:SystemRoot 'System32/curl.exe'
+        $curlArgs = @('--disable', '--fail', '--fail-early', '--silent', '--show-error', '--location',
+                  '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '10', '--max-time', '40',
+                  '--retry', '1', '-o', $setup, 'https://cygwin.com/setup-x86_64.exe',
+                  '-o', $sums, 'https://cygwin.com/sha512.sum')
+        $rc = Invoke-CygwinProcess -FilePath $curl -Arguments $curlArgs -LogBase (Join-Path $logs 'bootstrap') -TimeoutSeconds 90
+        if ($rc -ne 0) { return $rc }
+        $record = @(Select-String -LiteralPath $sums -Pattern '^([0-9a-f]{128})\s+\*?setup-x86_64\.exe$')
+        if ($record.Count -ne 1) { throw 'Expected one setup-x86_64.exe entry in the Cygwin checksum manifest' }
+        if ((Get-FileHash -LiteralPath $setup -Algorithm SHA512).Hash -ine $record[0].Matches[0].Groups[1].Value) {
+            throw 'Cygwin setup SHA-512 mismatch'
+        }
+        return 0
+    }
+    if ($code -ne 0) { return $code }
+
+    $attempt = 0
+    foreach ($mirror in 'https://mirrors.rit.edu/cygwin/', 'https://mirrors.kernel.org/sourceware/cygwin/') {
+        $cache = Get-CygwinPackageDir $TempDir $mirror
+        $attempt++
+        $stage = "download-$attempt"
+        Write-ProvisionEvent $logs "$stage mirror=$mirror"
+        $code = Invoke-ProvisionStage $logs $stage {
+            $logBase = Join-Path $logs $stage
+            $setupArgs = $common + @('--download', '--only-site', '--site', $mirror, '--local-package-dir', $cache)
+            $rc = Invoke-SetupPhase $setup $setupArgs $logBase $cache 300
+            if ($rc -ne 0) { return $rc }
+            # Setup reports unknown package names without failing the download.
+            $missing = Select-String -LiteralPath "$logBase.stdout.log" -CaseSensitive -Pattern "^Package '([^']+)' not found\.$" |
+                Where-Object { $_.Matches[0].Groups[1].Value -cin $packages.Split(',') } | Select-Object -First 1
+            if ($missing) {
+                Write-ProvisionEvent $logs "$stage $($missing.Line)"
+                return 1
+            }
+            $site = [uri]::EscapeDataString($mirror).ToLowerInvariant()
+            $index = Get-Item -LiteralPath (Join-Path $cache "$site/x86_64/setup.ini") -ErrorAction SilentlyContinue
+            if ($index -isnot [IO.FileInfo] -or ($index.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $index.Length -eq 0) {
+                Write-ProvisionEvent $logs "$stage missing verified package index for $mirror"
+                return 1
+            }
+            return 0
+        }
+        if ($code -eq 0) { break }
+    }
+    if ($code -ne 0) { return $code }
+
+    $code = Invoke-ProvisionStage $logs 'install' {
+        $logBase = Join-Path $logs 'install'
+        $setupArgs = $common + @('--local-install', '--local-package-dir', $cache)
+        $rc = Invoke-SetupPhase $setup $setupArgs $logBase (Join-Path $Root 'var/log') 540
+        if ($rc -ne 0) { return $rc }
+        # Unattended setup can finish with exit zero after extraction or postinstall errors.
+        $failure = Select-String -LiteralPath "$logBase.stdout.log" -List -CaseSensitive -Pattern '^abnormal exit: exit code=-?[1-9][0-9]*$', '^note: Installation incomplete\.'
+        if ($failure) {
+            Write-ProvisionEvent $logs "install $($failure.Line)"
+            return 1
+        }
+        return 0
+    }
+    if ($code -ne 0) { return $code }
+
+    $code = Invoke-ProvisionStage $logs 'verify' {
+        $installed = Get-Content -LiteralPath (Join-Path $Root 'etc/setup/installed.db') |
+            ForEach-Object { ($_ -split ' ', 2)[0] }
+        $missing = @($packages.Split(',') | Where-Object { $_ -cnotin $installed })
+        if ($missing) { throw "Missing Cygwin packages: $($missing -join ', ')" }
+        $tools = @('make', 'aclocal', 'gcc', 'git', 'python3')
+        if ($OpenSSH) { $tools += 'ssh', 'sshd', 'ssh-keygen', 'openssl' }
+        $probe = 'PATH=/usr/bin:/usr/sbin; for tool do command -v "$tool" >/dev/null || { echo "Missing Cygwin tool: $tool" >&2; exit 1; }; done'
+        Invoke-CygwinProcess -FilePath (Join-Path $Root 'bin/bash.exe') -Arguments (@('--noprofile', '--norc', '-c', $probe, 'verify') + $tools) -LogBase (Join-Path $logs 'verify') -TimeoutSeconds 60
+    }
+    if ($code -ne 0) { return $code }
+
+    (Join-Path $Root 'bin') >> $env:GITHUB_PATH
+    # The version wrapper cannot infer an Autoconf version from rsync's handwritten configure script.
+    'WANT_AUTOCONF=latest' >> $env:GITHUB_ENV
+    return 0
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    Assert-CygwinRunner
+    exit (Install-Cygwin -Root 'C:\tools\cygwin' -TempDir $env:RUNNER_TEMP -OpenSSH:$OpenSSH)
+}
