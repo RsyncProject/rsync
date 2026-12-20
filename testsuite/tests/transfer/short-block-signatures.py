@@ -28,11 +28,12 @@ def test(context: TestContext):
     for protocol in ((forced,) if forced is not None else (26, 31)):
         (destination / 'f').write_bytes(basis)
         result = run_rsync('--ignore-times', '--no-whole-file', '--stats',
-                           '--block-size=700', '--checksum-seed=42', f'--protocol={protocol}',
+                           '--no-human-readable', '--block-size=700',
+                           '--checksum-seed=42', f'--protocol={protocol}',
                            str(source / 'f'), str(destination / 'f'),
                            capture_output=True)
-        match = re.search(r'^Matched data: ([0-9,]+) bytes$', result.stdout, re.MULTILINE)
-        if not match or int(match.group(1).replace(',', '')) != len(reordered):
+        match = re.search(r'^Matched data: ([0-9]+) bytes$', result.stdout, re.MULTILINE)
+        if not match or int(match.group(1)) != len(reordered):
             test_fail(f'protocol {protocol} missed a matching block:\n{result.stdout}')
         if (destination / 'f').read_bytes() != reordered:
             test_fail(f'protocol {protocol} chose an incorrect strong signature')
