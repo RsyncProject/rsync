@@ -49,6 +49,7 @@ aclocal.m4
 /getfsdev
 /dirfd-probe
 /simdtest
+/sve-roll-bench
 /t_acl
 /t_chmod_secure
 /t_clean_fname
