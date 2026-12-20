@@ -74,6 +74,8 @@ function Invoke-CygwinProcess {
         $probe = $Arguments -join ' '
         Check ($probe -match '\bmake\b' -and $probe -match '\bgcc\b' -and $probe -match '\bcommand -v\b') 'Missing build-tool probe'
         Check ($probe.Contains('PATH=/usr/bin:/usr/sbin')) 'Probe could select host tools'
+        Check ($probe.Contains('getent passwd "$(id -u)"') -eq $wantSsh) 'Wrong account lookup for this profile'
+        Check ($probe.Contains('mkdir -p -m 700 -- "$home"') -eq $wantSsh) 'Wrong interop home setup'
         foreach ($extra in 'ssh', 'sshd', 'ssh-keygen', 'openssl') {
             Check (($Arguments -ccontains $extra) -eq $wantSsh) "Wrong $extra probe"
         }
