@@ -44,16 +44,42 @@ function Invoke-CygwinProcess {
         }
         return 0
     }
+    if ((Split-Path -Leaf $LogBase) -ceq 'mime-cache') {
+        Record-Call 'mime-cache'
+        Check ($FilePath -eq (Join-Path $fixtureRoot 'bin/bash.exe')) 'Wrong Cygwin root for MIME repair'
+        $repair = $Arguments[3]
+        Check ($Arguments[-1] -ceq '/usr/share/mime' -and $repair.Contains('update-mime-database -V "$1"')) 'Must force a verbose rebuild of the installed cache'
+        Check ($repair.Contains('cp "$1/mime.cache" "$probe/mime/"') -and $repair.Contains('XDG_DATA_HOME="$probe"') -and
+            $repair.Contains('XDG_DATA_DIRS="$probe"') -and $repair.Contains('gio info -a standard::fast-content-type')) 'GLib must read only the rebuilt binary cache'
+        $mime = Join-Path $fixtureRoot 'usr/share/mime'
+        if ($Case -eq 'mime-timeout') { throw [TimeoutException]::new('fixture updater stalled') }
+        if ($Case -eq 'mime-fails') {
+            [IO.File]::WriteAllText((Join-Path $mime 'inode/socket.xml.new'), '')
+            return 31
+        }
+        if ($Case -ne 'mime-stale') {
+            [IO.File]::WriteAllText((Join-Path $mime 'mime.cache'), 'rebuilt cache fixture')
+        }
+        if ($Case -ne 'mime-no-xml') {
+            [IO.File]::WriteAllText((Join-Path $mime 'inode/socket.xml'),
+                '<mime-type xmlns="http://www.freedesktop.org/standards/shared-mime-info" type="inode/socket"/>')
+        }
+        $type = if ($Case -eq 'mime-bad-readback') { 'application/octet-stream' } else { 'application/xml' }
+        [IO.File]::WriteAllLines("$LogBase.stdout.log", @('update-mime-database output', "  standard::fast-content-type: $type"))
+        return 0
+    }
     if ([IO.Path]::GetFileName($FilePath) -eq 'bash.exe') {
         Record-Call 'verify'
         Check ($FilePath -eq (Join-Path $fixtureRoot 'bin/bash.exe')) 'Probed a different Cygwin root'
         $probe = $Arguments -join ' '
         Check ($probe -match '\bmake\b' -and $probe -match '\bgcc\b' -and $probe -match '\bcommand -v\b') 'Missing build-tool probe'
         Check ($probe.Contains('PATH=/usr/bin:/usr/sbin')) 'Probe could select host tools'
+        Check ($probe.Contains('getent passwd "$(id -u)"') -eq $wantSsh) 'Wrong account lookup for this profile'
+        Check ($probe.Contains('mkdir -p -m 700 -- "$home"') -eq $wantSsh) 'Wrong interop home setup'
         foreach ($extra in 'ssh', 'sshd', 'ssh-keygen', 'openssl') {
             Check (($Arguments -ccontains $extra) -eq $wantSsh) "Wrong $extra probe"
         }
-        if ($Case -eq 'verify-fails') { return 29 }
+        if ($Case -in 'verify-fails', 'mime-verify-fails') { return 29 }
         return 0
     }
 
@@ -110,6 +136,20 @@ function Invoke-CygwinProcess {
             'ci'                 { "postinstall exit code=0`nnote: Installation complete." }
             default              { '' }
         }
+        if ($Case -like 'mime-*' -or $Case -eq 'install-fails') {
+            $hook = if ($Case -eq 'mime-other-hook') { 'other.sh' } else { 'zp_shared-mime-info.sh' }
+            $stdout = @(
+                ('running: {0} --norc --noprofile "/etc/postinstall/{1}"' -f (Join-Path $fixtureRoot 'bin/bash.exe'), $hook)
+                'Failed to write XML file; For permission problems, try rerunning as root'
+                ''
+                'abnormal exit: exit code=1'
+                'Ending cygwin install'
+            ) -join [Environment]::NewLine
+            if ($Case -eq 'mime-incomplete') { $stdout += "`nnote: Installation incomplete." }
+            if ($Case -eq 'mime-mixed') { $stdout = "abnormal exit: exit code=2`n$stdout" }
+            if ($Case -eq 'mime-other-error') { $stdout = $stdout.Replace('Failed to write XML file', 'Unknown error') }
+            if ($Case -eq 'mime-truncated') { $stdout = $stdout.Replace('Ending cygwin install', '') }
+        }
     }
     [IO.File]::WriteAllText("$LogBase.stdout.log", $stdout)
     [IO.File]::WriteAllText("$LogBase.stderr.log", '')
@@ -134,6 +174,13 @@ function Invoke-CygwinProcess {
     } elseif ($Case -eq 'install-fails') {
         return 23
     } else {
+        if ($Case -like 'mime-*') {
+            $mime = Join-Path $fixtureRoot 'usr/share/mime'
+            [void][IO.Directory]::CreateDirectory((Join-Path $mime 'inode'))
+            if ($Case -eq 'mime-stale') {
+                [IO.File]::WriteAllText((Join-Path $mime 'mime.cache'), 'cache from an earlier install')
+            }
+        }
         [void][IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'bin'))
         [IO.File]::WriteAllText((Join-Path $fixtureRoot 'bin/bash.exe'), 'not executable')
         [void][IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'etc/setup'))
@@ -214,6 +261,7 @@ function Test-Install([string]$Case, [string[]]$Stages, [int]$ExitCode, [string]
     }
     if ($Case -eq 'fallback') { Check ($times -match ' download-1 timeout elapsed_ms=') 'Unreported mirror timeout' }
     if ($Case -eq 'install-fails') { Check ($times -match ' install exit=23 elapsed_ms=') 'Unreported setup exit' }
+    if ($Case -eq 'mime-fails') { Check ($times -match 'socket\.xml\.new') 'Missing unfinished XML path' }
     Write-Host "Passed $Case"
 }
 
@@ -304,6 +352,19 @@ try {
     Test-Install 'install-fails' @('download-1', 'install') 23
     Test-Install 'postinstall-fails' @('download-1', 'install') 1
     Test-Install 'incomplete-install' @('download-1', 'install') 1
+    Test-Install 'mime-recover' @('download-1', 'install', 'mime-cache', 'verify')
+    Test-Install 'mime-recover-ssh' @('download-1', 'install', 'mime-cache', 'verify') -OpenSSH
+    Test-Install 'mime-other-hook' @('download-1', 'install') 1
+    Test-Install 'mime-other-error' @('download-1', 'install') 1
+    Test-Install 'mime-mixed' @('download-1', 'install') 1
+    Test-Install 'mime-incomplete' @('download-1', 'install') 1
+    Test-Install 'mime-truncated' @('download-1', 'install') 1
+    Test-Install 'mime-fails' @('download-1', 'install', 'mime-cache') 31
+    Test-Install 'mime-timeout' @('download-1', 'install', 'mime-cache') 124
+    Test-Install 'mime-stale' @('download-1', 'install', 'mime-cache') 1
+    Test-Install 'mime-no-xml' @('download-1', 'install', 'mime-cache') 1
+    Test-Install 'mime-bad-readback' @('download-1', 'install', 'mime-cache') 1
+    Test-Install 'mime-verify-fails' @('download-1', 'install', 'mime-cache', 'verify') 29
     Test-Install 'verify-fails' @('download-1', 'install', 'verify') 29
     Test-Install 'missing-package' @('download-1', 'install') -Failure 'libzstd-devel'
     Test-Install 'stale-index' @('download-1', 'install', 'verify')
