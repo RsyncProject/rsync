@@ -79,7 +79,7 @@ jobs:
           echo "/usr/local/bin" >>"$GITHUB_PATH"
           mkdir -p test-results
       - name: Configure
-        run: ./configure --with-rrsync ${{ matrix.roll_sve && '--enable-roll-sve' || '' }}
+        run: ./configure --with-rrsync
       - name: Build
         id: build
         run: make check-progs
@@ -91,6 +91,29 @@ jobs:
           qemu-aarch64 -cpu a64fx,sve-default-vector-length=64 ./simdtest --require-sve=64
           for bytes in 16 32 48 128 256; do
             qemu-aarch64 -cpu "max,sve-default-vector-length=$bytes" ./simdtest "--require-sve=$bytes"
+          done
+      - name: Compare native SVE and NEON rolling checksums
+        if: ${{ matrix.roll_sve && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA" HEAD -- checksum.c simd-checksum-aarch64-sve.c \
+            configure.ac Makefile.in testsuite/fixtures/sve-roll-bench.c .github/workflows/linux.yml)
+          test -n "$changed" || exit 0
+          capabilities=$(./rsync -VV)
+          case "$(printf '%s\n' "$capabilities" | jq -r '.optimizations.SVE_roll')" in
+            false) echo 'Runner has no SVE; skipping native timings.'; exit 0 ;;
+            true) ;;
+            *) exit 1 ;;
+          esac
+          LC_ALL=C lscpu | sed -n '/^Model name:/p'
+          cc --version | head -n 1
+          make sve-roll-bench
+          cpu=$(awk '/^Cpus_allowed_list:/ { sub(/[-,].*/, "", $2); print $2 }' /proc/self/status)
+          for pair in 1 2 3 4 5 6; do
+            echo "Pair $pair"
+            case $((pair % 2)) in 1) set -- sve neon ;; 0) set -- neon sve ;; esac
+            for backend do taskset -c "$cpu" ./sve-roll-bench "$backend"; done
           done
       - name: Installation check
         run: python3 -S .github/scripts/installcheck.py

@@ -1,7 +1,9 @@
 #include "rsync.h"
 
 #ifdef USE_ROLL_SVE
+#ifdef HAVE_PRCTL_SVE_GET_VL
 #include <sys/prctl.h>
+#endif
 static BOOL have_sve, used_sve;
 
 uint32 __real_get_checksum1_sve(const char *buf, int32 len);
@@ -68,8 +70,8 @@ static int require_mode(const char *arg)
 #ifdef USE_ROLL_SVE
 	if (!strcmp(arg, have_sve ? "--require-sve" : "--require-no-sve"))
 		return 0;
-#if defined PR_SVE_GET_VL && defined PR_SVE_VL_LEN_MASK
 	if (have_sve && !strncmp(arg, "--require-sve=", sizeof "--require-sve=" - 1)) {
+#ifdef HAVE_PRCTL_SVE_GET_VL
 		int vl = prctl(PR_SVE_GET_VL, 0L, 0L, 0L, 0L);
 		char observed[32];
 		if (vl < 0) {
@@ -80,9 +82,11 @@ static int require_mode(const char *arg)
 		if (!strcmp(arg, observed))
 			return 0;
 		fprintf(stderr, "%s: actual SVE vector length %d bytes\n", arg, vl & PR_SVE_VL_LEN_MASK);
+#else
+		fprintf(stderr, "%s: this build cannot query the SVE vector length\n", arg);
+#endif
 		return 1;
 	}
-#endif
 	fprintf(stderr, "%s: runtime SVE %s\n", arg, have_sve ? "available" : "unavailable");
 #else
 	fprintf(stderr, "%s: SVE was not built\n", arg);

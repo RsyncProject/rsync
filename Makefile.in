@@ -425,7 +425,7 @@ rrsync.1: support/rrsync.1.md md-convert Makefile
 .PHONY: clean
 clean: cleantests
 	rm -f *~ $(OBJS) $(CHECK_PROGS) $(CHECK_OBJS) $(CHECK_COMPILE_OBJS) $(CHECK_SYMLINKS) @MAKE_RRSYNC@ \
-		dirfd-probe$(EXEEXT) git-version.h rounding rounding.h *.old rsync*.1 rsync*.5 @MAKE_RRSYNC_1@ \
+		dirfd-probe$(EXEEXT) sve-roll-bench$(EXEEXT) git-version.h rounding rounding.h *.old rsync*.1 rsync*.5 @MAKE_RRSYNC_1@ \
 		*.html daemon-parm.h help-*.h default-*.h proto.h proto.h-tstamp
 	rm -f *.gcno *.gcda lib/*.gcno lib/*.gcda zlib/*.gcno zlib/*.gcda popt/*.gcno popt/*.gcda
 	rm -rf coverage coverage-tcp coverage-all coverage-fallback
@@ -577,6 +577,9 @@ simdtest$(EXEEXT): simd-checksum-x86_64.cpp $(HEADERS) @ROLL_ASM@ $(NEON_TEST_@r
 	else \
 	    rm -f $@ && touch $@; \
 	fi
+
+sve-roll-bench$(EXEEXT): $(srcdir)/testsuite/fixtures/sve-roll-bench.c $(T_RSYNC_OBJ) $(HEADERS)
+	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -Wl,--wrap=getauxval -o $@ $(srcdir)/testsuite/fixtures/sve-roll-bench.c $(T_RSYNC_OBJ) $(LIBS)
 
 testsuite/tests/metadata/chown-fake.py:
 	ln -s chown.py $(srcdir)/testsuite/tests/metadata/chown-fake.py

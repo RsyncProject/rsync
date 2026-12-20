@@ -40,13 +40,13 @@ You need to have a C compiler installed and optionally a C++ compiler in order
 to try to build some hardware-accelerated checksum routines. Rsync also needs a
 modern awk, which might be provided via gawk or nawk on some OSes.
 
-On AArch64 Linux, `./configure --enable-roll-sve` builds an optional SVE
-implementation of the rolling checksum. It uses the thread's current vector
-length and falls back to NEON when Linux does not report SVE. No global
-`-march` flag is needed. In an opted-in build, `rsync --version` reports
-`SVE-roll` when SVE is available. The default build continues to use NEON
-when rolling-checksum SIMD is enabled. The choice does not affect the wire
-format or require the other peer to use SVE.
+On AArch64 Linux, configure builds the SVE rolling checksum when the toolchain
+supports it. A baseline AArch64 build uses the thread's current vector length
+on CPUs with SVE and falls back to NEON on CPUs without it. No global
+`-march` flag is needed. Use `--enable-roll-sve` to require SVE build support or
+`--disable-roll-sve` to keep NEON without SVE. `--disable-roll-simd` disables
+both. `rsync --version` reports `SVE-roll` when the binary can use SVE on
+the current CPU. The choice does not affect the wire format or the other peer.
 
 ## Autoconf & manpages
 
