@@ -130,6 +130,54 @@ function Invoke-SetupPhase($Setup, [string[]]$Arguments, $LogBase, $NativeLogDir
     }
 }
 
+function Repair-CygwinMimeCache($Root, $Logs) {
+    $dir = Join-Path $Root 'usr/share/mime'
+    $outputs = 'mime.cache', 'inode/socket.xml'
+    $before = @{}
+    foreach ($name in $outputs) {
+        $before[$name] = (Get-Item -LiteralPath (Join-Path $dir $name) -ErrorAction SilentlyContinue).LastWriteTimeUtc
+    }
+
+    # Force the update even if a version stamp was left behind. Give GLib only the
+    # binary cache for readback so it cannot silently fall back to the text globs.
+    $repair = @'
+set -eo pipefail
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+update-mime-database -V "$1"
+probe=$(mktemp -d "$PWD/readback.XXXXXXXX")
+mkdir "$probe/mime"
+cp "$1/mime.cache" "$probe/mime/"
+export XDG_DATA_HOME="$probe" XDG_DATA_DIRS="$probe"
+gio info -a standard::fast-content-type "$1/inode/socket.xml" | grep -E '^[[:space:]]*standard::fast-content-type:'
+'@
+    $logBase = Join-Path $Logs 'mime-cache'
+    $code = $null
+    try {
+        $code = Invoke-CygwinProcess -FilePath (Join-Path $Root 'bin/bash.exe') -LogBase $logBase -TimeoutSeconds 60 -Arguments @(
+            '--noprofile', '--norc', '-c', $repair, 'mime-cache', '/usr/share/mime'
+        )
+    } finally {
+        if ($code -ne 0) {
+            Get-ChildItem -LiteralPath $dir -Depth 1 -File -Filter '*.xml.new' -ErrorAction SilentlyContinue |
+                Select-Object -First 5 | ForEach-Object { Write-ProvisionEvent $Logs "mime-cache unfinished XML: $($_.FullName)" }
+        }
+    }
+    if ($code -ne 0) { return $code }
+    foreach ($name in $outputs) {
+        $file = Get-Item -LiteralPath (Join-Path $dir $name) -ErrorAction SilentlyContinue
+        if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $file.Length -eq 0 -or $file.LastWriteTimeUtc -eq $before[$name]) {
+            Write-ProvisionEvent $Logs "mime-cache did not regenerate $name"
+            return 1
+        }
+    }
+    if ((Get-Content -LiteralPath "$logBase.stdout.log" -Tail 1) -cnotmatch '^\s*standard::fast-content-type: application/xml$') {
+        Write-ProvisionEvent $Logs 'mime-cache: GLib could not identify XML using the regenerated cache'
+        return 1
+    }
+    return 0
+}
+
 function Install-Cygwin($Root, $TempDir, [switch]$OpenSSH) {
     $logs = [IO.Directory]::CreateDirectory((Join-Path $TempDir 'cygwin-provision')).FullName
     $setup = Join-Path $TempDir 'setup-x86_64.exe'
@@ -191,12 +239,22 @@ function Install-Cygwin($Root, $TempDir, [switch]$OpenSSH) {
         $rc = Invoke-SetupPhase $setup $setupArgs $logBase (Join-Path $Root 'var/log') 540
         if ($rc -ne 0) { return $rc }
         # Unattended setup can finish with exit zero after extraction or postinstall errors.
-        $failure = Select-String -LiteralPath "$logBase.stdout.log" -List -CaseSensitive -Pattern '^abnormal exit: exit code=-?[1-9][0-9]*$', '^note: Installation incomplete\.'
-        if ($failure) {
-            Write-ProvisionEvent $logs "install $($failure.Line)"
+        $markers = '^abnormal exit: exit code=-?[1-9][0-9]*$', '^note: Installation incomplete\.'
+        $failures = @(Select-String -LiteralPath "$logBase.stdout.log" -CaseSensitive -Context 3,1 -Pattern $markers | Select-Object -First 2)
+        if (-not $failures.Count) { return 0 }
+        foreach ($item in $failures) { Write-ProvisionEvent $logs "install $($item.Line)" }
+        if ($failures.Count -gt 1) { return 1 }
+        $failure = $failures[0]
+
+        # Only retry the MIME writer, never another failed hook or an incomplete installation.
+        $hook = 'running: {0} --norc --noprofile "/etc/postinstall/zp_shared-mime-info.sh"' -f (Join-Path $Root 'bin/bash.exe')
+        $context = @($failure.Context.PreContext | Where-Object { $_ })
+        if ($failure.Line -cne 'abnormal exit: exit code=1' -or $context.Count -lt 2 -or
+            $context[-2] -cne $hook -or $context[-1] -cne 'Failed to write XML file; For permission problems, try rerunning as root' -or
+            $failure.Context.PostContext -cnotcontains 'Ending cygwin install') {
             return 1
         }
-        return 0
+        Invoke-ProvisionStage $logs 'mime-cache' { Repair-CygwinMimeCache $Root $logs }
     }
     if ($code -ne 0) { return $code }
 

@@ -58,7 +58,7 @@ Each endpoint job saves its verified controller identity and the topology checke
 
 ## Recovery
 
-For a Cygwin provisioning failure, check the setup logs and phase timings in `cygwin-provision-interop-attempt-N`.
+For a Cygwin provisioning failure, check the setup logs and phase timings in `cygwin-provision-interop-attempt-N`. If the only failure was the shared MIME database hook's XML write, `mime-cache.stdout.log` and `mime-cache.stderr.log` show the forced rebuild and cache check. An unsuccessful recovery stops the endpoint before configuration.
 
 We always try to revoke the cohort grant, remove its devices and revoke its enrolment keys. We remove a device only while its current node ID matches the lease. If a run fails before any key request, we record that no resources need cleanup without marking transfers as passed.
 
