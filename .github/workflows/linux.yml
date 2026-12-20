@@ -54,6 +54,7 @@ jobs:
             machine: aarch64
             runner: ubuntu-26.04-arm
             profiles: non-asan,self-peer,linux,no-userns
+            roll_sve: true
           - release: '24.04'
             arch: arm64
             machine: aarch64
@@ -78,10 +79,19 @@ jobs:
           echo "/usr/local/bin" >>"$GITHUB_PATH"
           mkdir -p test-results
       - name: Configure
-        run: ./configure --with-rrsync
+        run: ./configure --with-rrsync ${{ matrix.roll_sve && '--enable-roll-sve' || '' }}
       - name: Build
         id: build
         run: make check-progs
+      - name: SVE vector lengths and NEON fallback
+        if: ${{ matrix.roll_sve }}
+        run: |
+          sh .github/scripts/ubuntu-apt.sh install -y qemu-user
+          qemu-aarch64 -cpu cortex-a53 ./simdtest --require-no-sve
+          qemu-aarch64 -cpu a64fx,sve-default-vector-length=64 ./simdtest --require-sve=64
+          for bytes in 16 32 48 128 256; do
+            qemu-aarch64 -cpu "max,sve-default-vector-length=$bytes" ./simdtest "--require-sve=$bytes"
+          done
       - name: Installation check
         run: python3 -S .github/scripts/installcheck.py
       - name: Install

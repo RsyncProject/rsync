@@ -377,6 +377,48 @@ fi
 AC_SUBST(ROLL_SIMD)
 AC_SUBST(roll_neon)
 
+AC_ARG_ENABLE([roll-sve],
+    AS_HELP_STRING([--enable-roll-sve], [build an optional SVE rolling checksum for AArch64 Linux (default: no)]),
+    [], [enable_roll_sve=no])
+ROLL_SVE_OBJ=
+ROLL_SVE_CFLAGS=
+ROLL_SVE_TEST_LDFLAGS=
+case "$enable_roll_sve" in
+    no) ;;
+    yes)
+        case "$host_os:$roll_neon" in
+            linux*:yes) ;;
+            *) AC_MSG_ERROR([--enable-roll-sve requires AArch64 Linux with rolling-checksum SIMD enabled]) ;;
+        esac
+        AC_MSG_CHECKING([for scalable SVE intrinsics, Linux SVE runtime detection and test linker support])
+        # Preserve the build's target features. Only the checksum function adds SVE.
+        ROLL_SVE_CFLAGS='-msve-vector-bits=scalable -fno-lto'
+        ROLL_SVE_TEST_LDFLAGS='-Wl,--wrap=get_checksum1_sve'
+        save_CPPFLAGS=$CPPFLAGS
+        save_LDFLAGS=$LDFLAGS
+        CPPFLAGS="$CPPFLAGS $ROLL_SVE_CFLAGS"
+        LDFLAGS="$LDFLAGS $ROLL_SVE_TEST_LDFLAGS"
+        AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <arm_sve.h>
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+int get_checksum1_sve(void);
+__attribute__((target("+sve"), used)) int __wrap_get_checksum1_sve(void);
+int __wrap_get_checksum1_sve(void) {
+    svint32_t sums = svdot_s32(svdup_s32(0), svindex_s8(0, 1), svdup_s8(1));
+    return (int)svaddv_s32(svptrue_b32(), sums);
+}]], [[return (getauxval(AT_HWCAP) & HWCAP_SVE) ? get_checksum1_sve() : 0;]])],
+            [AC_MSG_RESULT([yes])], [AC_MSG_ERROR([cannot build the requested AArch64 SVE backend])])
+        CPPFLAGS=$save_CPPFLAGS
+        LDFLAGS=$save_LDFLAGS
+        ROLL_SVE_OBJ=simd-checksum-aarch64-sve.o
+        AC_DEFINE([USE_ROLL_SVE], [1], [Define to build the runtime-dispatched AArch64 SVE rolling checksum])
+        ;;
+    *) AC_MSG_ERROR([--enable-roll-sve accepts only yes or no]) ;;
+esac
+AC_SUBST(ROLL_SVE_OBJ)
+AC_SUBST(ROLL_SVE_CFLAGS)
+AC_SUBST(ROLL_SVE_TEST_LDFLAGS)
+
 AC_MSG_CHECKING([if assembler accepts noexecstack])
 OLD_CFLAGS="$CFLAGS"
 CFLAGS="$CFLAGS -Wa,--noexecstack"

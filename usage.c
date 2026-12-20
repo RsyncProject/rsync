@@ -178,6 +178,10 @@ static void print_info_flags(enum logcode f)
 #endif
 			"SIMD-roll",
 
+#ifdef USE_ROLL_SVE
+		roll_sve_available() ? "SVE-roll" : "no SVE-roll",
+#endif
+
 #ifndef USE_ROLL_ASM
 		"no "
 #endif
