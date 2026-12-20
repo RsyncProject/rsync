@@ -33,7 +33,6 @@ extern int allow_inc_recurse;
 extern int preallocate_files;
 extern int append_mode;
 extern int fuzzy_basis;
-extern int fuzzy_tree;
 extern int relative_paths;
 extern int implied_dirs;
 extern int ignore_non_existing_dirs;
@@ -705,11 +704,12 @@ void setup_protocol(int f_out,int f_in)
 	}
 
 	if (protocol_version < 29) {
-		if (fuzzy_basis || fuzzy_tree) {
+		const char *fuzzy_opt = fuzzy_tree_requested() ? "--fuzzy-tree" : fuzzy_basis ? "--fuzzy" : NULL;
+		if (fuzzy_opt) {
 			rprintf(FERROR,
 				"%s requires protocol 29 or higher"
 				" (negotiated %d).\n",
-				fuzzy_tree ? "--fuzzy-tree" : "--fuzzy", protocol_version);
+				fuzzy_opt, protocol_version);
 			exit_cleanup(RERR_PROTOCOL);
 		}
 

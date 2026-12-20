@@ -615,15 +615,11 @@ static void queue_keepalive(void)
 }
 
 #ifdef SUPPORT_FUZZY_TREE
-/* The legacy receiver reports active reads or reconstruction once per second.
- * Its notices go only to the generator; ordinary buffered output suffices. */
-static BOOL basis_liveness_due(time_t now)
+/* The legacy receiver reports active reads or reconstruction only to its generator. */
+static BOOL basis_liveness_due(void)
 {
-	static time_t last_notice;
-	if (basis_ticket_liveness_fd < 0 || iobuf.out_fd != basis_ticket_liveness_fd || now <= last_notice)
-		return False;
-	last_notice = now;
-	return True;
+	return basis_ticket_liveness_fd >= 0 && iobuf.out_fd == basis_ticket_liveness_fd
+	    && basis_ticket_progress_due();
 }
 #endif
 
@@ -992,7 +988,7 @@ static char *perform_io_loop(size_t needed, int flags, struct io_wakeup *wake)
 
 			iobuf.in.len += n;
 #ifdef SUPPORT_FUZZY_TREE
-			if (n > 0 && basis_ticket_liveness_fd >= 0 && basis_liveness_due(io_timeout ? last_io_in : time(NULL)))
+			if (n > 0 && basis_liveness_due())
 				queue_keepalive();
 #endif
 		}
@@ -1715,8 +1711,7 @@ void maybe_send_keepalive(time_t now, int flags)
 	if (flags & MSK_ACTIVE_RECEIVER) {
 		last_io_in = now; /* Fudge things when we're working hard on the files. */
 #ifdef SUPPORT_FUZZY_TREE
-		if (basis_ticket_liveness_fd >= 0)
-			basis_liveness = basis_liveness_due(now);
+		basis_liveness = basis_liveness_due();
 #endif
 	}
 

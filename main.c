@@ -685,10 +685,9 @@ static pid_t do_cmd(char *cmd, char *machine, char *user, char **remote_argv, in
 		setup_iconv();
 #endif
 	} else if (local_server) {
-		/* Local copies ordinarily use whole-file transfers. An explicit
-		 * --fuzzy-tree needs deltas unless the user chose --whole-file. */
-		if (whole_file < 0 && !write_batch && !fuzzy_tree)
-			whole_file = 1;
+		/* A receiver with -M options applies this default after parsing them. */
+		if (!remote_option_cnt)
+			set_local_whole_file_default();
 		set_allow_inc_recurse();
 		pid = local_child(argc, args, f_in_p, f_out_p, child_main);
 #ifdef ICONV_CONST
@@ -1588,6 +1587,7 @@ static int start_client(int argc, char *argv[])
 	int remote_argc, env_port = rsync_port;
 	int f_in, f_out;
 	int ret;
+	BOOL local_receiver_final;
 	pid_t pid;
 
 	if (stream_source && (!argv[0][0] || !argv[1][0])) {
@@ -1675,20 +1675,21 @@ static int start_client(int argc, char *argv[])
 	}
 	if (am_sender && remote_fuzzy_tree == 0)
 		fuzzy_tree = 0;
+	local_receiver_final = !am_sender || (local_server && !remote_option_cnt);
 	if (fuzzy_tree && !am_sender && remote_option_cnt) {
 		rprintf(FERROR, "--fuzzy-tree cannot be combined with sender remote options on a pull\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
-	if (fuzzy_tree && am_sender && daemon_connection) {
+	if (fuzzy_tree && am_sender && daemon_connection && (!remote_option_cnt || remote_fuzzy_tree >= 0)) {
 		rprintf(FERROR, "--fuzzy-tree is not supported on daemon receivers\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
-	if (fuzzy_tree && !am_sender && confine_root) {
+	if (fuzzy_tree && local_receiver_final && confine_root) {
 		rprintf(FERROR, "--fuzzy-tree is not supported on a confined receiver\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
 #ifndef SUPPORT_FUZZY_TREE
-	if (fuzzy_tree && (!am_sender || local_server)) {
+	if (fuzzy_tree && local_receiver_final) {
 		rprintf(FERROR, "--fuzzy-tree is not supported by this receiver\n");
 		exit_cleanup(RERR_UNSUPPORTED);
 	}

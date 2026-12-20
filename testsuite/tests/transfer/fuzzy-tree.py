@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 
+import errno
 import json
 import os
 import stat
+import subprocess
 import time
+from functools import partial
 
 from harness import TestContext, requires, run
 from harness.environment import RSYNC
 from harness.profile import archived_peer_supported_here
 from harness.results import test_fail
-from harness.rsync import forced_protocol, rsh_cmd, rsync_path_arg, run_rsync
+from harness.rsync import forced_protocol, rsh_cmd, rsync_argv, rsync_path_arg, run_rsync
 
 BLOCK = 1024
 
@@ -43,10 +46,10 @@ def endpoints(src, dest, direction, peer=RSYNC):
     return remote + [f'lh:{src}/', f'{dest}/']
 
 
-def transfer_data(src, dest, *options, scan=None, direction='local', peer=RSYNC):
-    result = run_rsync('-a', '--no-whole-file', '--stats', '--no-human-readable', '--debug=FUZZY2',
-                       f'--block-size={BLOCK}', *options, *endpoints(src, dest, direction, peer),
-                       capture_output=True, check=False)
+def transfer_data(src, dest, *options, scan=None, direction='local', peer=RSYNC, before_exec=None):
+    args = rsync_argv('-a', '--no-whole-file', '--stats', '--no-human-readable', '--debug=FUZZY2',
+                      f'--block-size={BLOCK}', *options, *endpoints(src, dest, direction, peer))
+    result = subprocess.run(args, capture_output=True, text=True, preexec_fn=before_exec)
     if result.returncode:
         test_fail(f'{dest.name}: rsync exited {result.returncode}: {result.stderr}')
     log = result.stdout + result.stderr
@@ -98,26 +101,44 @@ def check_slow_window(scratch, stamp):
             test_fail(f'{item.name}: wrong output behind a slow transfer')
 
 
-def check_legacy_skips(scratch, original, updated, stamp):
+def check_legacy_skips(scratch, stamp):
     # Protocol 29 does not send MSG_NO_SEND for files it cannot open.
-    src, dest = scratch / 'skipped-source', scratch / 'skipped-dest'
-    for i in range(9):
-        put(dest / 'old' / str(i), original, stamp - 60, 0o600)
-        put(src / 'new' / str(i), updated, stamp, 0o600 if i == 8 else 0o000)
-    if os.access(src / 'new/0', os.R_OK):
+    src = scratch / 'skipped-source'
+    files = []
+    for i in range(12):
+        name = f'file-{i:02}'
+        old = bytes([i]) * (8 * BLOCK)
+        data = old[:-BLOCK] + bytes([255 - i]) * BLOCK
+        put(src / 'new' / name, data, stamp, 0o000 if i < 8 else 0o640)
+        files.append((name, old, data))
+    if os.access(src / 'new/file-00', os.R_OK):
         return
-    start = time.monotonic()
-    proc = run_rsync('-a', '--fuzzy-tree', '--protocol=29', '--timeout=600',
-                     f'{src}/', f'{dest}/', capture_output=True, check=False)
-    if proc.returncode != 23 or (dest / 'new/8').read_bytes() != updated:
-        test_fail(f'protocol 29 did not finish the remaining file: {proc.stderr}')
-    if time.monotonic() - start >= 60:
-        test_fail('protocol 29 waited for missing tickets despite an idle receiver')
+    for label, timeout, options in (('control', 1, ()), ('one', 1, ('--fuzzy-tree',)),
+                                    ('two', 2, ('--fuzzy-tree',)), ('long', 600, ('--fuzzy-tree',))):
+        dest = scratch / f'skipped-{label}'
+        for name, old, _ in files:
+            put(dest / 'old' / name, old, stamp - 60, 0o600)
+        start = time.monotonic()
+        proc = run_rsync('-a', '--no-whole-file', '--protocol=29', f'--timeout={timeout}',
+                         *options, f'{src}/', f'{dest}/', capture_output=True, check=False)
+        elapsed = time.monotonic() - start
+        if proc.returncode != 23:
+            test_fail(f'{label}: expected partial transfer (23), got {proc.returncode}: {proc.stderr}')
+        for i, (name, _, data) in enumerate(files):
+            out = dest / 'new' / name
+            if i < 8:
+                if out.exists():
+                    test_fail(f'{label}: unreadable source {name} was installed')
+            elif not out.is_file() or out.read_bytes() != data:
+                test_fail(f'{label}: readable file {name} was not copied correctly')
+        if timeout == 600 and elapsed >= 60:
+            test_fail('protocol 29 waited for missing tickets despite an idle receiver')
 
 
 @requires(transports={'pipe'}, protocols={29, 30, 31, 32, 33},
           mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
 def test(context: TestContext):
+    capabilities = json.loads(run_rsync('-VV', capture_output=True).stdout)['capabilities']
     block = BLOCK
     original = b''.join(bytes([i]) * block for i in range(64))
     updated = original[:-block] + b'\xff' * block
@@ -128,17 +149,18 @@ def test(context: TestContext):
     old_entry = 'archive/old/report'
     source = put(context.source / entry, updated, stamp, 0o640)
 
-    def expect_refusal(label, diagnostic, *options, direction='local'):
-        dest = context.scratch / label
+    def expect_refusal(label, diagnostic, *options, direction='local',
+                       root=context.scratch, src=context.source):
+        dest = root / label
         basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
         result = run_rsync('-a', '--no-whole-file', '--fuzzy-tree', *options,
-                           *endpoints(context.source, dest, direction), capture_output=True, check=False)
-        if not result.returncode or diagnostic not in result.stderr:
+                           *endpoints(src, dest, direction), capture_output=True, check=False)
+        if not result.returncode or diagnostic not in result.stderr or '--fuzzy-tree' not in result.stderr:
             test_fail(f'{label}: expected --fuzzy-tree refusal: {result.stderr}')
-        if (dest / 'new').exists() or basis.read_bytes() != original:
+        if (dest / 'new').exists() or basis.read_bytes() != original or attributes(basis) != attrs:
             test_fail(f'{label}: the refused transfer changed the destination')
 
-    capabilities = json.loads(run_rsync('-VV', capture_output=True).stdout)['capabilities']
     if not capabilities['fuzzy_tree']:
         expect_refusal('unsupported-build', '--fuzzy-tree is not supported')
         return
@@ -149,8 +171,7 @@ def test(context: TestContext):
         expect_refusal('old-protocol', '--fuzzy-tree requires protocol 29')
         return
 
-    def transfer(dest, matched, *options, scan=None):
-        log = transfer_data(context.source, dest, *options, scan=scan)
+    def check_output(dest, log, matched):
         check_stats(dest, log, len(updated), matched)
         output = dest / entry
         if (not output.is_file() or output.read_bytes() != updated
@@ -158,12 +179,78 @@ def test(context: TestContext):
             test_fail(f'{dest.name}: output contents, permissions or mtime differ from the source')
         return output
 
+    def transfer(dest, matched, *options, scan=None, direction='local', peer=RSYNC):
+        log = transfer_data(context.source, dest, *options, scan=scan, direction=direction, peer=peer)
+        return check_output(dest, log, matched)
+
     def check_basis(basis, data, attrs, output):
         if basis.samefile(output) or basis.read_bytes() != data or attributes(basis) != attrs:
             test_fail(f'{basis}: the output is not independent of the original basis')
 
+    root = context.scratch / 'confined'
+    confined_src = root / 'source'
+    put(confined_src / entry, updated, stamp, 0o640)
+    for label, options in (('plain', ()), ('reparse', ('-M--fsync',))):
+        expect_refusal(label, 'confined receiver', f'--confine-root={root}', *options,
+                       root=root, src=confined_src)
+
+    for direction in ('local', 'push'):
+        for label, selection, options in (
+            ('negative-first', '--partial-dir=.part', ('-M--no-fuzzy-tree', '-M--fsync')),
+            ('negative-last', '--partial-dir=.part', ('-M--fsync', '-M--no-fuzzy-tree')),
+            ('filtered', '--exclude=/unused/', ('-M--no-fuzzy-tree', '-M--fsync')),
+        ):
+            dest = context.scratch / f'{label}-{direction}'
+            basis = put(dest / old_entry, original, stamp - 60, 0o600)
+            attrs = attributes(basis)
+            output = transfer(dest, 0, '--fuzzy-tree', *options, selection, direction=direction)
+            check_basis(basis, original, attrs, output)
+        expect_refusal(f'reenabled-{direction}', '--fuzzy-tree cannot be combined with',
+                       '-M--no-fuzzy-tree', '-M--fsync', '-M--fuzzy-tree', '--partial-dir=.part',
+                       direction=direction)
+
+    def descriptor_case(label, expect_donor, before_exec=None):
+        dest = context.scratch / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        log = transfer_data(context.source, dest, '--fuzzy-tree', before_exec=before_exec)
+        exhausted = any('cannot set up --fuzzy-tree; using ordinary transfer:' in line
+                        and line.endswith(f' ({errno.EMFILE})') for line in log.splitlines())
+        donor = not exhausted
+        if ((expect_donor is not None and donor != expect_donor)
+                or log.count('fuzzy tree scan:') != int(donor)):
+            test_fail(f'{label}: unexpected donor or descriptor fallback: {log}')
+        output = check_output(dest, log, unchanged if donor else 0)
+        check_basis(basis, original, attrs, output)
+        return donor
+
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        set_nofile = partial(resource.setrlimit, resource.RLIMIT_NOFILE)
+    except (ImportError, AttributeError):
+        print('Cannot set RLIMIT_NOFILE here; testing the ambient descriptor limit')
+        try:
+            n = os.sysconf('SC_OPEN_MAX')
+            soft_limit = n if n >= 0 else None
+        except (AttributeError, OSError, ValueError):
+            soft_limit = None
+    else:
+        soft_limit = None if soft == resource.RLIM_INFINITY else soft
+        ceiling = None if hard == resource.RLIM_INFINITY else hard
+        low = 32 if ceiling is None else min(32, ceiling)
+        # rsync raises its soft limit at startup. Cap both limits in the launched child alone.
+        descriptor_case('restricted-descriptors', False, partial(set_nofile, (low, low)))
+        if ceiling is None or ceiling >= 48:
+            descriptor_case('intermediate-descriptors', None, partial(set_nofile, (48, 48)))
+    # Ordinary descriptors, 32 reserved slots and eight outstanding donors fit at 64.
+    # Raising a smaller inherited soft limit is best effort.
+    expect_donor = True if soft_limit is None or soft_limit >= 64 else None
+    if not descriptor_case('moved-and-edited', expect_donor):
+        print(f'Inherited descriptor limit {soft_limit}: verified literal fallback at the available limit')
+        return
+
     for label, data, mtime, mode, matched in (
-        ('moved-and-edited', original, stamp - 60, 0o600, unchanged),
         ('moved', updated, stamp, 0o640, len(updated)),
         ('unrelated-same-metadata', different, stamp, 0o640, 0),
     ):
@@ -242,6 +329,22 @@ def test(context: TestContext):
         if (dest / entry).read_bytes() != updated or basis.read_bytes() != original:
             test_fail(f'{direction}: incorrect output or changed donor')
 
+    default_on = f'{rsync_path_arg(RSYNC)} --fuzzy-tree'
+    # Protocol 29 has no -e capability string. A top-level request marks a live push there.
+    live = ('--fuzzy-tree',) if protocol == 29 else ('-M--fsync',)
+    defaults = [('on', live, unchanged), ('off', ('-M--no-fuzzy-tree',), 0),
+                ('mixed-off', ('-M--no-fuzzy-tree', '-M--fsync'), 0),
+                ('client-off', ('--no-fuzzy-tree', '-M--fsync'), 0),
+                ('secluded-off', ('-s', '--no-fuzzy-tree', '-M--fsync'), 0)]
+    if protocol != 29:
+        defaults.append(('reenabled', ('--no-fuzzy-tree', '-M--fsync', '-M--fuzzy-tree'), unchanged))
+    for label, options, matched in defaults:
+        dest = context.scratch / f'receiver-default-{label}'
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        output = transfer(dest, matched, *options, direction='push', peer=default_on)
+        check_basis(basis, original, attrs, output)
+
     old = context.repository / 'old_versions/rsync_3.5.0'
     if protocol is None and archived_peer_supported_here(old):
         dest = context.scratch / 'archived-pull'
@@ -252,6 +355,31 @@ def test(context: TestContext):
         if (dest / entry).read_bytes() != updated:
             test_fail('incorrect output with an older sender')
 
+        # Only the generated server option bundle can identify a live client.
+        for label, startup, options in (('wrapper', f"{default_on} -e 'ssh -T'", ()),
+                                        ('operand', default_on, ('-M--rsh=.Tool',))):
+            root = context.scratch / f'archived-batch-{label}'
+            capture, replay, batch = root / 'capture', root / 'replay', root / 'record'
+            donor_attrs = {}
+            for dest in (capture, replay):
+                donor_attrs[dest] = attributes(put(dest / old_entry, original, stamp - 60, 0o600))
+            recording = [str(old), '-a', '--protocol=29', '--no-whole-file', '--stats',
+                         '--no-human-readable', f'--block-size={BLOCK}', f'--write-batch={batch}',
+                         *options, *endpoints(context.source, capture, 'push', startup)]
+            recorded = subprocess.run(recording, capture_output=True, text=True)
+            if recorded.returncode:
+                test_fail(f'{label}: archived batch recording failed: {recorded.stderr}')
+            played = subprocess.run([str(old), '-a', f'--read-batch={batch}', str(replay)],
+                                    capture_output=True, text=True)
+            if played.returncode:
+                test_fail(f'{label}: archived batch replay failed: {played.stderr}\n{recorded.stdout}')
+            check_stats(capture, recorded.stdout, len(updated), 0)
+            for dest in (capture, replay):
+                output = dest / entry
+                if not output.is_file() or output.read_bytes() != updated or attributes(output) != attributes(source):
+                    test_fail(f'{label}: archived batch: {dest.name} did not reproduce the source')
+                check_basis(dest / old_entry, original, donor_attrs[dest], output)
+
     if capabilities['batchfiles']:
         check_batches(context.scratch, original, updated, stamp)
 
@@ -261,6 +389,17 @@ def test(context: TestContext):
     if (not local_remote_option.returncode
             or '--fuzzy-tree supplied through -M needs --no-whole-file' not in local_remote_option.stderr):
         test_fail('local -M--fuzzy-tree silently used whole-file mode')
+
+    # Disabling the tree must restore the ordinary local whole-file default before validating --append.
+    for label, options in (('ordinary', ('-M--append',)),
+                           ('negated', ('--fuzzy-tree', '-M--append', '-M--no-fuzzy-tree'))):
+        dest = context.scratch / f'append-{label}'
+        prefix = put(dest / entry, updated[:block], stamp - 60, 0o600)
+        proc = run_rsync('-a', '--timeout=3', *options, f'{context.source}/', f'{dest}/',
+                         capture_output=True, check=False)
+        if (not proc.returncode or '--append cannot be used with --whole-file' not in proc.stderr
+                or prefix.read_bytes() != updated[:block]):
+            test_fail(f'{label}: receiver-only append was not refused before writing')
 
     for label, names, options, scan in (
         ('off', (old_entry,), (), False),
@@ -358,7 +497,11 @@ def test(context: TestContext):
     if protocol is None:
         check_slow_window(context.scratch, stamp)
     if protocol in (None, 29) and os.geteuid() != 0:
-        check_legacy_skips(context.scratch, original, updated, stamp)
+        for timeout in (1, 2):
+            dest = context.scratch / f'healthy-short-{timeout}'
+            put(dest / old_entry, original, stamp - 60, 0o600)
+            transfer(dest, unchanged, '--fuzzy-tree', '--protocol=29', f'--timeout={timeout}', scan=True)
+        check_legacy_skips(context.scratch, stamp)
 
 
 if __name__ == '__main__':

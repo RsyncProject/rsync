@@ -1,4 +1,4 @@
-/* Receiver-side, cross-directory delta bases. See COPYING for licence terms. */
+/* Receiver-side, cross-directory delta bases. */
 
 #include "rsync.h"
 #include "ifuncs.h"

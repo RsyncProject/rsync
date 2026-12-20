@@ -1,4 +1,4 @@
-/* Receiver-local fuzzy-tree basis tickets. GPLv3 or later; see COPYING for the linking exception. */
+/* Receiver-local fuzzy-tree basis tickets. */
 
 #include "rsync.h"
 
@@ -16,7 +16,9 @@
  * owns the parked fds for out-of-order files. Taking or cancelling a ticket
  * returns its slot, not file-transfer success. Enqueue the fd before publishing
  * the request. No pathname crosses this socket. */
-enum { TICKET_LIMIT = 8, FD_HEADROOM = 32, DEFAULT_WAIT_SECONDS = 60, LEGACY_IDLE_SECONDS = 2,
+enum { TICKET_LIMIT = 8, FD_HEADROOM = 32, DEFAULT_WAIT_SECONDS = 60,
+	/* A peer can independently select a one-second I/O timeout. */
+	LEGACY_IDLE_MS = 1000 / 2, LEGACY_NOTICE_MS = LEGACY_IDLE_MS / 2,
 	GEN_END = 0, RECV_END = 1 };
 extern int io_timeout;
 extern int protocol_version;
@@ -192,6 +194,16 @@ static int64 ticket_millis(void)
 #endif
 }
 
+BOOL basis_ticket_progress_due(void)
+{
+	static int64 last_notice = -1;
+	int64 now = ticket_millis();
+	if (last_notice >= 0 && now >= last_notice && now - last_notice < LEGACY_NOTICE_MS)
+		return False;
+	last_notice = now;
+	return True;
+}
+
 /* Flush requests before waiting. A short I/O inactivity limit does not bound
  * an active file. Protocol 29 can skip files without notice: wait only while
  * the receiver is active and cap the total wait even then. After a stalled
@@ -215,8 +227,7 @@ static int wait_for_slot(int ndx)
 		int active;
 		int64 before = now;
 		if (protocol_version == 29) {
-			/* Activity is a reason to wait, never a release of a slot. */
-			int64 idle = last_activity + LEGACY_IDLE_SECONDS * 1000 - now;
+			int64 idle = last_activity + LEGACY_IDLE_MS - now;
 			if (idle <= 0)
 				break;
 			remaining = MIN(remaining, idle);
