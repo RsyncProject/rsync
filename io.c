@@ -48,6 +48,7 @@ extern int io_timeout;
 extern int am_server;
 extern int am_sender;
 extern int am_receiver;
+extern int fuzzy_tree;
 extern int am_generator;
 extern int local_server;
 extern int msgs2stderr;
@@ -111,6 +112,9 @@ static struct {
 
 static time_t last_io_in;
 static time_t last_io_out;
+#ifdef SUPPORT_FUZZY_TREE
+int basis_ticket_liveness_fd = -1;
+#endif
 
 /* Absolute wall-clock bound for peer-controlled daemon handshake reads.
  * This is deliberately separate from io_timeout: the latter is an idle
@@ -604,6 +608,26 @@ static void handle_kill_signal(BOOL flush_ok)
 	exit_cleanup(RERR_SIGNAL);
 }
 
+static void queue_keepalive(void)
+{
+	if (!iobuf.msg.len && iobuf.out.len == iobuf.out_empty_len)
+		send_msg(MSG_DATA, "", 0, 0);
+}
+
+#ifdef SUPPORT_FUZZY_TREE
+/* The legacy receiver reports active reads or reconstruction only to its generator. */
+static BOOL basis_liveness_due(void)
+{
+	return basis_ticket_liveness_fd >= 0 && iobuf.out_fd == basis_ticket_liveness_fd
+	    && basis_ticket_progress_due();
+}
+#endif
+
+struct io_wakeup {
+	int fd, timeout_ms;
+	BOOL read_input;
+};
+
 /* Perform buffered input and/or output until specified conditions are met.
  * When given a "needed" read or write request, this returns without doing any
  * I/O if the needed input bytes or write space is already available.  Once I/O
@@ -644,10 +668,10 @@ static void handle_kill_signal(BOOL flush_ok)
  * we can because the read_a_msg() routine now reads its bytes out of the input
  * buffer.  In the old days, only raw data was in the input buffer, and any
  * unused raw data in the buf would prevent the reading of socket data. */
-static char *perform_io(size_t needed, int flags)
+static char *perform_io_loop(size_t needed, int flags, struct io_wakeup *wake)
 {
-	struct pollfd pfds[3];
-	int cnt, max_fd, npfds, poll_timeout, in_pollpos, out_pollpos, ff_pollpos;
+	struct pollfd pfds[4];
+	int cnt, max_fd, npfds, poll_timeout, timeout, in_pollpos, out_pollpos, ff_pollpos;
 	size_t empty_buf_len = 0;
 	xbuf *out;
 	char *data;
@@ -821,6 +845,16 @@ static char *perform_io(size_t needed, int flags)
 		} else
 			out = NULL;
 
+		/* An optional local event gets one pass through ordinary I/O. Its
+		 * owner consumes the event and maintains the overall wait deadline. */
+		if (wake) {
+			if (iobuf.in_fd == -2)
+				whine_about_eof(True);
+			pfds[npfds].fd = wake->fd;
+			pfds[npfds].events = POLLIN | POLLPRI;
+			pfds[npfds++].revents = 0;
+			max_fd = MAX(max_fd, wake->fd);
+		}
 		if (max_fd < 0) {
 			switch (flags & PIO_NEED_FLAGS) {
 			case PIO_NEED_INPUT:
@@ -861,9 +895,18 @@ static char *perform_io(size_t needed, int flags)
 		} else
 			poll_timeout = poll_timeout_ms();
 
-		cnt = poll(pfds, npfds, poll_timeout);
+		timeout = poll_timeout;
+		if (wake) {
+			timeout = MIN(timeout, wake->timeout_ms);
+			if (IN_MULTIPLEXED_AND_READY && iobuf.in.len > 512
+			 && (!iobuf.raw_input_ends_before || flist_receiving_enabled))
+				timeout = 0; /* The normal message pass below already has input. */
+		}
+		cnt = poll(pfds, npfds, timeout);
 
 		if (cnt <= 0) {
+			if (wake && cnt < 0 && errno != EINTR)
+				return NULL;
 			if (cnt < 0 && errno == EBADF) {
 				msgs2stderr = 1;
 				exit_cleanup(RERR_SOCKETIO);
@@ -872,7 +915,7 @@ static char *perform_io(size_t needed, int flags)
 				extra_flist_sending_enabled = False;
 				send_extra_file_list(sock_f_out, -1);
 				extra_flist_sending_enabled = !flist_eof;
-			} else
+			} else if (!wake || cnt < 0 || timeout == poll_timeout)
 				check_timeout((flags & PIO_NEED_INPUT) != 0, 0);
 			/* Just in case... */
 			if (in_pollpos >= 0)
@@ -888,6 +931,10 @@ static char *perform_io(size_t needed, int flags)
 			int p;
 			for (p = 0; p < npfds; p++) {
 				if (pfds[p].revents & POLLNVAL) {
+					if (wake && p == npfds - 1) {
+						errno = EBADF;
+						return NULL;
+					}
 					msgs2stderr = 1;
 					rsyserr(FERROR, EBADF, "perform_io: poll reported an invalid fd");
 					exit_cleanup(RERR_SOCKETIO);
@@ -936,8 +983,14 @@ static char *perform_io(size_t needed, int flags)
 					maybe_send_keepalive(last_io_in, 0);
 			}
 			stats.total_read += n;
+			if (wake && n > 0)
+				wake->read_input = True;
 
 			iobuf.in.len += n;
+#ifdef SUPPORT_FUZZY_TREE
+			if (n > 0 && basis_liveness_due())
+				queue_keepalive();
+#endif
 		}
 
 		if (stop_at_utime && time(NULL) >= stop_at_utime) {
@@ -998,6 +1051,8 @@ static char *perform_io(size_t needed, int flags)
 			handle_kill_signal(True);
 		if (got_sigusr2)
 			receive_sigusr2();
+		if (wake && cnt > 0 && (pfds[npfds - 1].revents & POLL_RD_BITS))
+			break;
 
 		/* We need to help prevent deadlock by doing what reading
 		 * we can whenever we are here trying to write. */
@@ -1016,6 +1071,8 @@ static char *perform_io(size_t needed, int flags)
 			 * such a change. */
 			forward_filesfrom_data();
 		}
+		if (wake)
+			break;
 	}
   double_break:
 
@@ -1039,6 +1096,11 @@ static char *perform_io(size_t needed, int flags)
 	}
 
 	return data;
+}
+
+static char *perform_io(size_t needed, int flags)
+{
+	return perform_io_loop(needed, flags, NULL);
 }
 
 static void raw_read_buf(char *buf, size_t len)
@@ -1645,8 +1707,13 @@ void maybe_flush_socket(int important)
  * right state for a keep-alive message). */
 void maybe_send_keepalive(time_t now, int flags)
 {
-	if (flags & MSK_ACTIVE_RECEIVER)
+	BOOL basis_liveness = False;
+	if (flags & MSK_ACTIVE_RECEIVER) {
 		last_io_in = now; /* Fudge things when we're working hard on the files. */
+#ifdef SUPPORT_FUZZY_TREE
+		basis_liveness = basis_liveness_due();
+#endif
+	}
 
 	/* Early in the transfer (before the receiver forks) the receiving side doesn't
 	 * care if it hasn't sent data in a while as long as it is receiving data (in
@@ -1656,14 +1723,13 @@ void maybe_send_keepalive(time_t now, int flags)
 	if (!am_sender && !am_receiver && !am_generator)
 		return;
 
-	if (now - last_io_out >= allowed_lull) {
+	if (basis_liveness || now - last_io_out >= allowed_lull) {
 		/* The receiver is special:  it only sends keep-alive messages if it is
 		 * actively receiving data.  Otherwise, it lets the generator timeout. */
-		if (am_receiver && now - last_io_in >= io_timeout)
+		if (am_receiver && !basis_liveness && now - last_io_in >= io_timeout)
 			return;
 
-		if (!iobuf.msg.len && iobuf.out.len == iobuf.out_empty_len)
-			send_msg(MSG_DATA, "", 0, 0);
+		queue_keepalive();
 		if (!(flags & MSK_ALLOW_FLUSH)) {
 			/* Let the caller worry about writing out the data. */
 		} else if (iobuf.msg.len)
@@ -1857,8 +1923,15 @@ static void read_a_msg(void)
 		val = raw_read_int();
 		if (am_generator)
 			got_flist_entry_status(FES_NO_SEND, val);
-		else
+		else {
+#ifdef SUPPORT_FUZZY_TREE
+			if (am_receiver && fuzzy_tree && basis_ticket_take(val, NULL) < -1) {
+				rsyserr(FERROR, errno, "discarding fuzzy-tree basis");
+				exit_cleanup(RERR_IPC);
+			}
+#endif
 			send_msg_int(MSG_NO_SEND, val);
+		}
 		iobuf.in_multiplexed = 1;
 		break;
 	case MSG_ERROR_SOCKET:
@@ -1999,6 +2072,16 @@ void wait_for_receiver(void)
 		}
 	}
 }
+
+#ifdef SUPPORT_FUZZY_TREE
+/* Return whether the normal receiver pipe had input. The ticket owner reads
+ * any descriptor credit and decides whether another wait is worthwhile. */
+int io_wait_for_ticket(int ticket_fd, int timeout_ms)
+{
+	struct io_wakeup wake = { ticket_fd, timeout_ms, False };
+	return perform_io_loop(0, 0, &wake) ? wake.read_input : -1;
+}
+#endif
 
 unsigned short read_shortint(int f)
 {
