@@ -1898,7 +1898,7 @@ static void read_a_msg(void)
 		break;
 	case MSG_ERROR_EXIT:
 		if (msg_bytes == 4)
-			val = raw_read_int();
+			val = check_vanished_status(raw_read_int());
 		else if (msg_bytes == 0)
 			val = 0;
 		else

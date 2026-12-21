@@ -1515,7 +1515,7 @@ int client_run(int f_in, int f_out, pid_t pid, int argc, char *argv[])
 		wait_process_with_flush(pid, &exit_code);
 	}
 
-	return MAX(exit_code, exit_code2);
+	return merge_exit_status(exit_code, exit_code2);
 }
 
 /* Start a client for either type of remote connection.  Work out

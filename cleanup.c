@@ -95,6 +95,22 @@ static pid_t cleanup_pid = 0;
 
 pid_t cleanup_child_pid = -1;
 
+/* A vanished-file warning must not mask a partial-transfer error from another process. */
+int merge_exit_status(int a, int b)
+{
+	if ((a == RERR_VANISHED && b == RERR_PARTIAL)
+	 || (b == RERR_VANISHED && a == RERR_PARTIAL))
+		return RERR_PARTIAL;
+	return MAX(a, b);
+}
+
+int check_vanished_status(int code)
+{
+	if (code == RERR_VANISHED && ((io_error & IOERR_GENERAL) || got_xfer_error))
+		return RERR_PARTIAL;
+	return code;
+}
+
 /**
  * Eventually calls exit(), passing @p code, therefore does not return.
  *
@@ -110,7 +126,8 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 	SIGACTION(SIGUSR1, SIG_IGN);
 	SIGACTION(SIGUSR2, SIG_IGN);
 
-	if (!exit_code) { /* Preserve first error exit info when recursing. */
+	/* Keep the first error on re-entry unless a partial transfer supersedes the warning. */
+	if (!exit_code || (exit_code == RERR_VANISHED && code == RERR_PARTIAL)) {
 		exit_code = code;
 		exit_file = file;
 		exit_line = line < 0 ? -line : line;
@@ -150,8 +167,7 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 			int pid = wait_process(cleanup_child_pid, &status, WNOHANG);
 			if (pid == cleanup_child_pid) {
 				status = WEXITSTATUS(status);
-				if (status > exit_code)
-					exit_code = status;
+				exit_code = merge_exit_status(exit_code, status);
 			}
 		}
 
@@ -221,6 +237,8 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 				exit_code = RERR_PARTIAL;
 		}
 
+		exit_code = check_vanished_status(exit_code);
+
 		/* If line < 0, this exit is after a MSG_ERROR_EXIT event, so
 		 * we don't want to output a duplicate error. */
 		if ((exit_code && line > 0)
@@ -272,6 +290,7 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 		break;
 	}
 
+	exit_code = check_vanished_status(exit_code);
 	if (called_from_signal_handler) {
 #ifdef GCOV_COVERAGE
 		/* _exit() bypasses the gcov atexit flush; rsync's generator (and

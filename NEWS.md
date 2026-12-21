@@ -59,6 +59,9 @@
 
 ## Bug fixes
 
+- Return exit status 23 when a partial-transfer error and a vanished source
+  file occur in the same run. A vanished file alone still returns 24.
+
 - Restore nested Unix sockets under `--specials` on platforms where rsync can
   bind through a checked destination directory descriptor.
 - Fixed `-X` transfers of user xattrs on NetBSD by using the native BSD
