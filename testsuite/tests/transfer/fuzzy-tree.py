@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import shlex
 import stat
 import subprocess
 import time
@@ -150,16 +151,17 @@ def test(context: TestContext):
     source = put(context.source / entry, updated, stamp, 0o640)
 
     def expect_refusal(label, diagnostic, *options, direction='local',
-                       root=context.scratch, src=context.source):
+                       root=context.scratch, src=context.source, peer=RSYNC):
         dest = root / label
         basis = put(dest / old_entry, original, stamp - 60, 0o600)
         attrs = attributes(basis)
         result = run_rsync('-a', '--no-whole-file', '--fuzzy-tree', *options,
-                           *endpoints(src, dest, direction), capture_output=True, check=False)
+                           *endpoints(src, dest, direction, peer), capture_output=True, check=False)
         if not result.returncode or diagnostic not in result.stderr or '--fuzzy-tree' not in result.stderr:
             test_fail(f'{label}: expected --fuzzy-tree refusal: {result.stderr}')
         if (dest / 'new').exists() or basis.read_bytes() != original or attributes(basis) != attrs:
             test_fail(f'{label}: the refused transfer changed the destination')
+        return result
 
     if not capabilities['fuzzy_tree']:
         expect_refusal('unsupported-build', '--fuzzy-tree is not supported')
@@ -330,6 +332,25 @@ def test(context: TestContext):
             test_fail(f'{direction}: incorrect output or changed donor')
 
     default_on = f'{rsync_path_arg(RSYNC)} --fuzzy-tree'
+    if protocol != 29:
+        wrapper = context.scratch / 'future-receiver'
+        wrapper.write_text('#!/bin/sh\n[ "$1" = --server ] || exit 1\n'
+                           'echo future-receiver-started >&2\n'
+                           'group=$2; shift 2\n'
+                           f'exec {default_on} --server "${{group}}Z" "$@"\n')
+        peer = f'sh {shlex.quote(str(wrapper))}'
+        dest = context.scratch / 'future-capability'
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        output = transfer(dest, unchanged, '--fuzzy-tree', direction='push', peer=peer)
+        check_basis(basis, original, attrs, output)
+        dest = context.scratch / 'future-disabled'
+        put(dest / old_entry, original, stamp - 60, 0o600)
+        transfer(dest, 0, '--no-fuzzy-tree', '-M--fsync', direction='push', peer=peer)
+        refused = expect_refusal('future-filter', '--fuzzy-tree cannot be combined with filters',
+                                 '--exclude=/unused/', '-M--fsync', direction='push', peer=peer)
+        if 'future-receiver-started' not in refused.stderr.splitlines():
+            test_fail('future-filter was refused before the receiver started')
     # Protocol 29 has no -e capability string. A top-level request marks a live push there.
     live = ('--fuzzy-tree',) if protocol == 29 else ('-M--fsync',)
     defaults = [('on', live, unchanged), ('off', ('-M--no-fuzzy-tree',), 0),

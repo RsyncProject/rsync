@@ -1676,7 +1676,7 @@ void set_local_whole_file_default(void)
  * capabilities. A wrapper or -M can supply a separate --rsh with any name. */
 static void read_tree_client_info(poptContext pc, int argc, const char **argv)
 {
-	const char *parsed = poptBadOption(pc, POPT_BADOPTION_NOALIAS), *s = NULL;
+	const char *parsed = poptBadOption(pc, POPT_BADOPTION_NOALIAS), *s = NULL, *required;
 	int i, matches = 0;
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--server") != 0)
@@ -1695,14 +1695,18 @@ static void read_tree_client_info(poptContext pc, int argc, const char **argv)
 	s += strspn(s, "0123456789");
 	if (*s++ != '.')
 		return;
-	s += strspn(s, "0123456789iLs");
-	if (strncmp(s, CLIENT_INFO_BASE_FLAGS, sizeof CLIENT_INFO_BASE_FLAGS - 1) != 0)
+	s += strspn(s, "0123456789");
+	/* Capability letters are a set. Keep the baseline check that distinguishes
+	 * this group from an ordinary -e argument, without fixing future letters. */
+	if (s[strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")])
 		return;
-	s += sizeof CLIENT_INFO_BASE_FLAGS - 1;
-	if ((*s != 'T' && *s != 't') || (s[1] && strcmp(s + 1, "N") != 0))
+	for (required = CLIENT_INFO_BASE_FLAGS; *required; required++)
+		if (!strchr(s, *required))
+			return;
+	if (!strchr(s, 't') && !strchr(s, 'T'))
 		return;
-	live_fuzzy_tree = *s == 't' ? TREE_FILTERED : TREE_LIVE;
-	if (s[1] == 'N')
+	live_fuzzy_tree = strchr(s, 't') ? TREE_FILTERED : TREE_LIVE;
+	if (strchr(s, 'N'))
 		requested_fuzzy_tree = 0; /* Later receiver arguments still take precedence. */
 }
 
