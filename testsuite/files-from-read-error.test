@@ -1,0 +1,22 @@
+#!/bin/sh
+
+# A --files-from list which cannot be read must not pass for a complete one.
+
+. "$suitedir/rsync.fns"
+
+RSYNC_RSH="$scratchdir/src/support/lsh.sh"
+export RSYNC_RSH
+
+mkdir "$fromdir" "$todir"
+echo data >"$fromdir/file"
+mkdir "$scratchdir/list"
+
+status=0
+$RSYNC -a --rsync-path="$RSYNC" --files-from="$scratchdir/list" \
+    "lh:$fromdir/" "$todir/" >"$outfile" 2>&1 || status=$?
+cat "$outfile"
+[ $status = 11 ] || test_fail "expected exit 11, got $status"
+grep 'failed to read --files-from input' "$outfile" >/dev/null \
+    || test_fail 'the read error was not reported'
+
+exit 0

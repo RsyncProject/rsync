@@ -389,6 +389,17 @@ static void safe_write(int fd, const char *buf, size_t len)
 	}
 }
 
+static NORETURN void filesfrom_error(int error)
+{
+	/* Cleanup can re-enter the I/O loop. Never terminate a failed list as if it were complete. */
+	ff_forward_fd = -1;
+	if (error)
+		rsyserr(FERROR, error, "failed to read --files-from input");
+	else
+		rprintf(FERROR, "poll rejected --files-from input\n");
+	exit_cleanup(RERR_FILEIO);
+}
+
 /* This is only called when files-from data is known to be available.  We read
  * a chunk of data and put it into the output buffer. */
 static void forward_filesfrom_data(void)
@@ -396,16 +407,18 @@ static void forward_filesfrom_data(void)
 	ssize_t len;
 
 	len = read(ff_forward_fd, ff_xb.buf + ff_xb.len, ff_xb.size - ff_xb.len);
-	if (len <= 0) {
-		if (len == 0 || errno != EINTR) {
-			/* Send end-of-file marker */
-			ff_forward_fd = -1;
-			write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1);
-			free_xbuf(&ff_xb);
-			if (ff_reenable_multiplex >= 0)
-				io_start_multiplex_out(ff_reenable_multiplex);
-			free_implied_include_partial_string();
-		}
+	if (len < 0) {
+		if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+			return;
+		filesfrom_error(errno);
+	}
+	if (len == 0) {
+		ff_forward_fd = -1;
+		write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1);
+		free_xbuf(&ff_xb);
+		if (ff_reenable_multiplex >= 0)
+			io_start_multiplex_out(ff_reenable_multiplex);
+		free_implied_include_partial_string();
 		return;
 	}
 
@@ -811,6 +824,9 @@ static char *perform_io(size_t needed, int flags)
 			if (out_pollpos >= 0)
 				pfds[out_pollpos].revents = 0;
 		}
+
+		if (cnt > 0 && ff_pollpos >= 0 && pfds[ff_pollpos].revents & POLLNVAL)
+			filesfrom_error(0); /* poll returned an event, not an errno. */
 
 		if (iobuf.in_fd >= 0 && in_pollpos >= 0 && pfds[in_pollpos].revents) {
 			size_t len, pos = iobuf.in.pos + iobuf.in.len;
@@ -1292,6 +1308,9 @@ int get_hlink_num(void)
  * for recv_file_list() to use. */
 void start_filesfrom_forwarding(int fd)
 {
+	STRUCT_STAT st;
+	int ret;
+
 	if (protocol_version < 31 && OUT_MULTIPLEXED) {
 		/* Older protocols send the files-from data w/o packaging
 		 * it in multiplexed I/O packets, so temporarily switch
@@ -1299,6 +1318,15 @@ void start_filesfrom_forwarding(int fd)
 		iobuf.msg.pos = iobuf.msg.len = 0; /* Be extra sure no messages go out. */
 		ff_reenable_multiplex = io_end_multiplex_out(MPLX_TO_BUFFERED);
 	}
+	/* Some systems reject directories in poll(); others let read() return
+	 * directory entries. Neither is a filename list. Don't require fstat on streams. */
+	do {
+		ret = do_fstat(fd, &st);
+	} while (ret < 0 && errno == EINTR);
+	if (ret < 0 && errno == EBADF)
+		filesfrom_error(EBADF);
+	if (ret == 0 && S_ISDIR(st.st_mode))
+		filesfrom_error(EISDIR);
 	ff_forward_fd = fd;
 
 	alloc_xbuf(&ff_xb, FILESFROM_BUFLEN);
