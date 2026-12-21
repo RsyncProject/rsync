@@ -158,7 +158,8 @@ jobs:
         run: |
           prefix=$(brew --prefix)
           openssl=$(brew --prefix openssl)
-          CPPFLAGS="-I$prefix/include -I$openssl/include" LDFLAGS="-L$prefix/lib -L$openssl/lib" ./configure --disable-md2man
+          CPPFLAGS="-I$XXHASH_PREFIX/include -I$prefix/include -I$openssl/include" \
+          LDFLAGS="-L$XXHASH_PREFIX/lib -L$prefix/lib -L$openssl/lib" ./configure --disable-md2man
       - name: Build
         run: make -j2
       - name: Transfers
