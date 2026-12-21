@@ -461,16 +461,22 @@ static void forward_filesfrom_data(void)
 	ssize_t len;
 
 	len = read(ff_forward_fd, ff_xb.buf + ff_xb.len, ff_xb.size - ff_xb.len);
-	if (len <= 0) {
-		if (len == 0 || errno != EINTR) {
-			/* Send end-of-file marker */
-			ff_forward_fd = -1;
-			write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1);
-			free_xbuf(&ff_xb);
-			if (ff_reenable_multiplex >= 0)
-				io_start_multiplex_out(ff_reenable_multiplex);
-			free_implied_include_partial_string();
-		}
+	if (len < 0) {
+		if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+			return;
+		/* Cleanup can re-enter the I/O loop. Do not retry a failed list
+		 * or let the sender mistake the prefix for the complete list. */
+		ff_forward_fd = -1;
+		rsyserr(FERROR, errno, "failed to read --files-from input");
+		exit_cleanup(RERR_FILEIO);
+	}
+	if (len == 0) {
+		ff_forward_fd = -1;
+		write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1);
+		free_xbuf(&ff_xb);
+		if (ff_reenable_multiplex >= 0)
+			io_start_multiplex_out(ff_reenable_multiplex);
+		free_implied_include_partial_string();
 		return;
 	}
 
