@@ -62,6 +62,9 @@
 
 ## Bug fixes
 
+- Do not let a vanished source file (exit 24) hide a separate transfer error
+  (exit 23), such as a failure to write a file's extended attributes.
+
 - Restore nested Unix sockets under `--specials` on platforms where rsync can
   bind through a checked destination directory descriptor.
 - Fixed `-X` transfers of user xattrs on NetBSD by using the native BSD

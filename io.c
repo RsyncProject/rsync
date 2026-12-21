@@ -82,6 +82,7 @@ extern iconv_t ic_send, ic_recv;
 
 int csum_length = SHORT_SUM_LENGTH; /* initial value */
 int allowed_lull = 0;
+int legacy_daemon_xfer_error = 0;
 int msgdone_cnt = 0;
 int forward_flist_data = 0;
 BOOL flist_receiving_enabled = False;
@@ -1986,7 +1987,15 @@ static void read_a_msg(void)
 		/* We don't set in_multiplexed value back to 1 before writing this message
 		 * because the write might loop back and read yet another message, over and
 		 * over again, while waiting for room to put the message in the msg buffer. */
-		rwrite((enum logcode)tag, data, msg_bytes, !am_generator);
+		if (tag == MSG_ERROR_XFER && daemon_connection > 0 && !am_sender && protocol_version < 28
+		 && (!am_generator || !msg_bytes)) {
+			/* Old daemons use this tag for vanished files too. Keep their
+			 * diagnostics separate from failures observed on this client. */
+			legacy_daemon_xfer_error = 1;
+			if (!am_generator)
+				rwrite(FERROR, data, msg_bytes, 1);
+		} else
+			rwrite((enum logcode)tag, data, msg_bytes, !am_generator);
 		iobuf.in_multiplexed = 1;
 		if (first_message) {
 			if (list_only && !am_sender && tag == 1 && msg_bytes < sizeof data) {
@@ -1998,7 +2007,7 @@ static void read_a_msg(void)
 		break;
 	case MSG_ERROR_EXIT:
 		if (msg_bytes == 4)
-			val = raw_read_int();
+			val = check_vanished_status(raw_read_int());
 		else if (msg_bytes == 0)
 			val = 0;
 		else
