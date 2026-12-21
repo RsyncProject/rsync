@@ -95,6 +95,7 @@ class Changes(unittest.TestCase):
             '.github/scripts/install-cygwin.ps1': {'other', 'interoperability', 'diagnostics'},
             '.github/scripts/test-install-cygwin.ps1': {'other', 'diagnostics'},
             '.github/scripts/prepare-macos.sh': {'macos', 'interoperability', 'diagnostics'},
+            '.github/scripts/test-prepare-macos.sh': {'diagnostics'},
             '.github/scripts/prepare-manpages.sh': {'linux', 'macos', 'diagnostics'},
             '.github/scripts/prepare-vm-host.sh': {'bsd', 'other', 'diagnostics', 'interoperability'},
             '.github/scripts/unpack-android-artifact.sh': {'android', 'diagnostics'},
