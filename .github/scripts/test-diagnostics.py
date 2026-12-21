@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -16,83 +16,27 @@ diagnostics = runpy.run_path(str(Path(__file__).with_name('diagnostics.py')))
 
 
 class Diagnostics(unittest.TestCase):
-    @unittest.skipUnless(os.name == 'posix' and shutil.which('sh'), 'macOS setup test needs POSIX sh')
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('sh', path=os.defpath), 'macOS setup test needs POSIX sh')
     def test_macos_xxhash_provisioning(self):
-        setup = Path(__file__).with_name('prepare-macos.sh').resolve()
-        with tempfile.TemporaryDirectory(prefix='rsync-brew-') as directory:
-            root = Path(directory)
-            keg = root / 'keg'
-            keg.mkdir()
-            for formula in ('openssl@3', 'zstd', 'lz4', 'libidn2'):
-                (root / formula).symlink_to(keg, target_is_directory=True)
-            uname = root / 'uname'
-            uname.write_text('#!/bin/sh\n[ "$1" = -m ] || exit 97\necho "$TEST_ARCH"\n', encoding='ascii')
-            uname.chmod(0o755)
-            brew = root / 'brew'
-            brew.write_text(
-                '#!/bin/sh\n'
-                'case "$1" in\n'
-                '    --prefix)\n'
-                '        [ "$#" -eq 2 ] || exit 97\n'
-                '        [ "$2" != "$FAIL_FORMULA" ] || exit 29\n'
-                '        case "$2" in openssl) set -- "$1" openssl@3 ;; esac\n'
-                '        printf "%s/%s\\n" "$BREW_ROOT" "$2" ;;\n'
-                '    install|fetch) echo "$*" >> "$BREW_ROOT/actions";;\n'
-                '    --cache) [ "$*" = "--cache --build-from-source xxhash" ] || exit 97\n'
-                '        echo "$BREW_ROOT/xxhash.tar";;\n'
-                '    *) exit 97 ;;\n'
-                'esac\n', encoding='ascii')
-            brew.chmod(0o755)
-            actions = root / 'actions'
-            exports = root / 'github-env'
-
-            def run_setup(arch, fail_formula=''):
-                actions.write_text('')
-                exports.write_text('')
-                env = dict(os.environ, PATH=os.pathsep.join((str(root), os.environ['PATH'])),
-                           BREW_ROOT=str(root), TEST_ARCH=arch, FAIL_FORMULA=fail_formula,
-                           RUNNER_TEMP=str(root), GITHUB_ENV=str(exports))
-                return subprocess.run(['sh', str(setup)], cwd=root, env=env, capture_output=True, timeout=10)
-
-            result = run_setup('arm64')
-            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
-            self.assertEqual(actions.read_text().splitlines(), ['install automake xxhash'])
-            self.assertEqual(exports.read_text(), f'XXHASH_PREFIX={root / "xxhash"}\n')
-            result = run_setup('arm64', 'openssl')
-            self.assertEqual((result.returncode, result.stdout), (29, b''))
-            self.assertEqual((actions.read_text(), exports.read_text()), ('', ''))
-
-            (root / 'xxhash').symlink_to(keg, target_is_directory=True)
-            (root / 'automake').symlink_to(keg, target_is_directory=True)
-            result = run_setup('x86_64')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(actions.read_text(), '')
-            self.assertEqual(exports.read_text(), f'XXHASH_PREFIX={root / "xxhash"}\n')
-
-            (root / 'xxhash').unlink()
-            (root / 'automake').unlink()
-            (root / 'xxhash').symlink_to(root / 'removed-keg', target_is_directory=True)
-            self.assertNotEqual(run_setup('x86_64').returncode, 0)  # No source archive.
-            self.assertEqual(exports.read_text(), '')
-            source = root / 'xxhash-test'
-            source.mkdir()
-            (source / 'LICENSE').write_text('xxHash test notice\n')
-            (source / 'xxhash.h').write_text('int test_xxhash(void);\n')
-            (source / 'xxhash.c').write_text('#include "xxhash.h"\nint test_xxhash(void) { return 42; }\n')
-            with tarfile.open(root / 'xxhash.tar', 'w') as archive:
-                archive.add(source, arcname=source.name)
-            result = run_setup('x86_64')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(actions.read_text().splitlines(), ['fetch --build-from-source xxhash', 'install automake'])
-            key, value = exports.read_text().strip().split('=', 1)
-            prefix = Path(value)
-            self.assertEqual((key, prefix.parent), ('XXHASH_PREFIX', root))
-            probe = root / 'probe.c'
-            probe.write_text('#include <xxhash.h>\nint main(void) { return test_xxhash() != 42; }\n')
-            subprocess.run(['cc', '-I', prefix / 'include', probe, prefix / 'lib/libxxhash.a', '-o', root / 'probe'],
-                           check=True, timeout=10)
-            subprocess.run([root / 'probe'], check=True, timeout=10)
-            self.assertEqual((root / 'LICENSE.xxhash').read_bytes(), (source / 'LICENSE').read_bytes())
+        fixture = Path(__file__).with_name('test-prepare-macos.sh').resolve()
+        with tempfile.TemporaryDirectory(prefix='rsync-brew-') as directory, tempfile.TemporaryFile() as log:
+            with subprocess.Popen(['sh', str(fixture), directory], cwd=directory, env={'PATH': os.defpath},
+                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                  start_new_session=True) as proc:
+                try:
+                    status = proc.wait(timeout=60)
+                except subprocess.TimeoutExpired as error:
+                    status = str(error)
+                finally:
+                    if proc.returncode is None:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        proc.wait()
+            if status != 0:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 16384))
+                self.fail(f'macOS setup fixture: {status}\n' + log.read().decode(errors='replace'))
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('sh'),
                          'VM SSH test needs POSIX, bash and sh')
