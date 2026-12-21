@@ -99,7 +99,7 @@ def script(selected, name):
         enable(selected, *OUTPUTS)
     elif base == 'check-results' and not test:
         enable(selected, *OUTPUTS)
-    elif test and base in ('check-results', 'results', 'changes'):
+    elif test and base in ('check-results', 'results', 'changes', 'prepare-macos'):
         enable(selected, 'diagnostics')
     elif base == 'check-platform':
         enable(selected, 'linux', 'macos', 'other', 'diagnostics')

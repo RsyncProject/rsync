@@ -85,13 +85,13 @@ jobs:
 
   android:
     name: Android
-    needs: [changes, macos]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.android == 'true' && (github.event_name != 'schedule' || github.event.schedule == '42 8 * * 1') }}
     uses: ./.github/workflows/android.yml
 
   archive:
     name: Archive
-    needs: [changes, macos]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.archive == 'true' && (github.event_name != 'schedule' || github.event.schedule == '42 8 * * 1') }}
     uses: ./.github/workflows/archive.yml
 
