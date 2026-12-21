@@ -445,6 +445,14 @@ enum delret {
 #define SUPPORT_STREAM_SOURCE
 #endif
 
+#if defined HAVE_SOCKETPAIR && defined HAVE_SENDMSG && defined HAVE_RECVMSG && defined SCM_RIGHTS \
+ && defined CMSG_SPACE && defined CMSG_LEN && defined HAVE_FDOPENDIR && defined AT_FDCWD \
+ && defined AT_SYMLINK_NOFOLLOW && defined O_DIRECTORY && defined O_NOFOLLOW && O_CLOEXEC \
+ && !defined RSYNC_TEST_NO_AT_FDCWD && !defined __CYGWIN__ \
+ && (defined SUPPORT_STREAM_SOURCE || defined O_REGULAR)
+#define SUPPORT_FUZZY_TREE
+#endif
+
 #ifdef HAVE_SYS_IOCTL_H
 #include <sys/ioctl.h>
 #endif

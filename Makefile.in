@@ -41,7 +41,8 @@ GENFILES=configure.sh aclocal.m4 config.h.in rsync.1 rsync.1.html \
 HEADERS=byteorder.h config.h errcode.h proto.h rsync.h ifuncs.h itypes.h inums.h \
 	lib/addrinfo.h lib/md-defines.h lib/mdigest.h lib/permstring.h lib/pool_alloc.h lib/wildmatch.h
 LIBOBJ=lib/wildmatch.o lib/compat.o lib/snprintf.o lib/mdfour.o lib/md5.o \
-	lib/permstring.o lib/pool_alloc.o lib/sysacls.o lib/sysxattrs.o lib/acl.o @LIBOBJS@
+	lib/permstring.o lib/pool_alloc.o lib/sysacls.o lib/sysxattrs.o lib/acl.o \
+	lib/fuzzy-tree.o lib/basis-ticket.o @LIBOBJS@
 zlib_OBJS=zlib/deflate.o zlib/inffast.o zlib/inflate.o zlib/inftrees.o \
 	zlib/trees.o zlib/zutil.o zlib/adler32.o zlib/compress.o zlib/crc32.o
 OBJS1_NO_MAIN=flist.o rsync.o generator.o receiver.o cleanup.o sender.o exclude.o \
@@ -58,7 +59,7 @@ OBJS=$(OBJS1) $(OBJS2) $(OBJS3) $(DAEMON_OBJ) $(LIBOBJ) @BUILD_ZLIB@ @BUILD_POPT
 TLS_OBJ = tls.o syscall.o util2.o t_stub.o lib/compat.o lib/snprintf.o lib/permstring.o lib/sysxattrs.o @BUILD_POPT@
 
 # Programs we must have to run the test cases
-CHECK_PROGS = rsync$(EXEEXT) tls$(EXEEXT) getgroups$(EXEEXT) getfsdev$(EXEEXT) \
+CHECK_PROGS = rsync$(EXEEXT) tls$(EXEEXT) getgroups$(EXEEXT) getfsdev$(EXEEXT) t_fuzzy_index$(EXEEXT) \
 	testrun$(EXEEXT) trimslash$(EXEEXT) t_unsafe$(EXEEXT) t_chmod_secure$(EXEEXT) \
 	t_byteorder$(EXEEXT) t_byteorder_portable$(EXEEXT) \
 	t_fileio_buffer$(EXEEXT) \
@@ -305,6 +306,9 @@ t_safe_arg_main.o: main.c $(HEADERS)
 	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -Dmain=rsync_unused_main -c $(srcdir)/main.c -o t_safe_arg_main.o
 T_RSYNC_OBJ = t_safe_arg_main.o $(OBJS1_NO_MAIN) $(OBJS2) $(OBJS3) $(DAEMON_OBJ) $(LIBOBJ) @BUILD_ZLIB@ @BUILD_POPT@
 T_SAFE_ARG_OBJ = t_safe_arg.o $(T_RSYNC_OBJ)
+t_fuzzy_index$(EXEEXT): $(srcdir)/testsuite/fixtures/fuzzy-index.c $(T_RSYNC_OBJ)
+	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ $(srcdir)/testsuite/fixtures/fuzzy-index.c $(T_RSYNC_OBJ) $(LIBS)
+
 t_safe_arg$(EXEEXT): $(T_SAFE_ARG_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(T_SAFE_ARG_OBJ) $(LIBS)
 
@@ -404,8 +408,9 @@ proto: proto.h-tstamp
 proto.h: proto.h-tstamp
 	@if test -f proto.h; then :; else cp -p $(srcdir)/proto.h .; fi
 
-proto.h-tstamp: $(srcdir)/*.c $(srcdir)/lib/compat.c daemon-parm.h
-	$(AWK) -f $(srcdir)/mkproto.awk $(srcdir)/*.c $(srcdir)/lib/compat.c daemon-parm.h
+PROTO_SRC=$(srcdir)/*.c $(srcdir)/lib/compat.c $(srcdir)/lib/fuzzy-tree.c $(srcdir)/lib/basis-ticket.c daemon-parm.h
+proto.h-tstamp: $(PROTO_SRC)
+	$(AWK) -f $(srcdir)/mkproto.awk $(PROTO_SRC)
 
 .PHONY: man
 man: rsync.1 rsync-ssl.1 rsyncd.conf.5 @MAKE_RRSYNC_1@
