@@ -74,6 +74,8 @@
   transfer.
 - Report buffered diagnostic and logfile write failures instead of returning
   success after dropping output.
+- Report a read error on a forwarded `--files-from` list instead of treating
+  the last bytes read as a complete filename and reporting success.
 - Preserve directories and their requested attributes in `--backup-dir`
   when removing them during a deletion pass. Leave the original directory
   in place if its backup fails.
