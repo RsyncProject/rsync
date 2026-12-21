@@ -56,6 +56,7 @@ extern int called_from_signal_handler;
 extern int need_messages_from_generator;
 extern int kluge_around_eof;
 extern int got_xfer_error;
+extern int legacy_daemon_xfer_error;
 extern volatile sig_atomic_t got_sigusr2;
 extern int old_style_args;
 extern int msgs2stderr;
@@ -1195,6 +1196,10 @@ static int do_recv(int f_in, int f_out, char *local_name)
 			output_needs_newline = 0;
 		}
 
+		/* Pass the fact of a legacy daemon error to the generator. The
+		 * receiver already printed the diagnostic where it occurred. */
+		if (legacy_daemon_xfer_error)
+			send_msg(MSG_ERROR_XFER, "", 0, 0);
 		write_int(f_out, NDX_DONE);
 		send_msg(MSG_STATS, (char*)&stats.total_read, sizeof stats.total_read, 0);
 		if (protocol_version >= 33) {
@@ -1571,7 +1576,11 @@ int client_run(int f_in, int f_out, pid_t pid, int argc, char *argv[])
 		wait_process_with_flush(pid, &exit_code);
 	}
 
-	return MAX(exit_code, exit_code2);
+	/* A shell status of 24 accounts for the old daemon's diagnostic, not a local failure. */
+	if (legacy_daemon_xfer_error && exit_code != RERR_VANISHED
+	 && !exit_code2 && (am_generator || !exit_code))
+		exit_code2 = RERR_PARTIAL;
+	return merge_exit_status(exit_code, exit_code2);
 }
 
 /* Start a client for either type of remote connection.  Work out
