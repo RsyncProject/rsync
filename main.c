@@ -36,6 +36,8 @@
 #endif
 
 extern int dry_run;
+extern int do_xfers;
+extern int do_compression;
 extern int list_only;
 extern int io_timeout;
 extern int am_root;
@@ -78,6 +80,13 @@ extern unsigned int curr_dir_len;
 extern int module_id;
 extern int rsync_port;
 extern int whole_file;
+extern int fuzzy_tree;
+extern int basis_ticket_liveness_fd;
+extern int remote_fuzzy_tree;
+extern int remote_option_cnt;
+extern char *confine_root;
+extern int inplace;
+extern int write_devices;
 extern int stream_source;
 extern struct name_num_item *xfer_sum_nni;
 extern int read_batch;
@@ -119,7 +128,7 @@ extern char curr_dir[MAXPATHLEN];
 extern char backup_dir_buf[MAXPATHLEN];
 extern char *basis_dir[MAX_BASIS_DIRS+1];
 extern struct file_list *first_flist;
-extern filter_rule_list daemon_filter_list, implied_filter_list;
+extern filter_rule_list filter_list, daemon_filter_list, implied_filter_list;
 
 uid_t our_uid;
 gid_t our_gid;
@@ -127,6 +136,9 @@ int am_receiver = 0;  /* Only set to 1 after the receiver/generator fork. */
 int am_generator = 0; /* Only set to 1 after the receiver/generator fork. */
 int local_server = 0;
 int per_dir_basis_root_fd = -1;
+#ifdef SUPPORT_FUZZY_TREE
+int fuzzy_tree_root_fd = -1;
+#endif
 int daemon_connection = 0; /* 0 = no daemon, 1 = daemon via remote shell, -1 = daemon via socket */
 mode_t orig_umask = 0;
 int batch_gen_fd = -1;
@@ -674,10 +686,9 @@ static pid_t do_cmd(char *cmd, char *machine, char *user, char **remote_argv, in
 		setup_iconv();
 #endif
 	} else if (local_server) {
-		/* If the user didn't request --[no-]whole-file, force
-		 * it on, but only if we're not batch processing. */
-		if (whole_file < 0 && !write_batch)
-			whole_file = 1;
+		/* A receiver with -M options applies this default after parsing them. */
+		if (!remote_option_cnt)
+			set_local_whole_file_default();
 		set_allow_inc_recurse();
 		pid = local_child(argc, args, f_in_p, f_out_p, child_main);
 #ifdef ICONV_CONST
@@ -801,6 +812,15 @@ static char *get_local_name(struct file_list *flist, char *dest_path)
 					full_fname(dest_path));
 				exit_cleanup(RERR_FILESELECT);
 			}
+#ifdef SUPPORT_FUZZY_TREE
+			/* Only an explicitly selected, existing destination directory
+			 * can be searched. A single output filename does not grant its parent. */
+			if (fuzzy_tree && do_xfers && !dry_run && whole_file <= 0 && !inplace
+			 && do_compression != CPRES_ZLIB
+			 && !stream_source && !write_devices && !read_batch && !write_batch
+			 && am_root >= 0 && !filter_list.head && !daemon_filter_list.head)
+				fuzzy_tree_root_fd = secure_relative_dirfd(NULL, ".");
+#endif
 			if (per_dir_basis) {
 				/* The receiver and generator inherit the selected directory. */
 				per_dir_basis_root_fd = secure_relative_dirfd(NULL, ".");
@@ -1119,6 +1139,15 @@ static int do_recv(int f_in, int f_out, char *local_name)
 
 	io_flush(FULL_FLUSH);
 
+#ifdef SUPPORT_FUZZY_TREE
+	if (fuzzy_tree_root_fd >= 0 && basis_tickets_init() < 0) {
+		if (DEBUG_GTE(FUZZY, 1))
+			rsyserr(FINFO, errno, "cannot set up --fuzzy-tree; using ordinary transfer");
+		close(fuzzy_tree_root_fd);
+		fuzzy_tree_root_fd = -1;
+	}
+	fuzzy_tree = fuzzy_tree_root_fd >= 0;
+#endif
 	if ((pid = do_fork()) == -1) {
 		rsyserr(FERROR, errno, "fork failed in do_recv");
 		exit_cleanup(RERR_IPC);
@@ -1127,6 +1156,13 @@ static int do_recv(int f_in, int f_out, char *local_name)
 	if (pid == 0) {
 		am_receiver = 1;
 		send_msgs_to_gen = am_server;
+#ifdef SUPPORT_FUZZY_TREE
+		if (fuzzy_tree) {
+			basis_tickets_after_fork(False);
+			close(fuzzy_tree_root_fd);
+			fuzzy_tree_root_fd = -1;
+		}
+#endif
 
 		close(error_pipe[0]);
 
@@ -1143,6 +1179,10 @@ static int do_recv(int f_in, int f_out, char *local_name)
 			io_start_buffering_in(f_in);
 		io_start_multiplex_out(f_out);
 
+#ifdef SUPPORT_FUZZY_TREE
+		if (fuzzy_tree && protocol_version == 29)
+			basis_ticket_liveness_fd = f_out;
+#endif
 		recv_files(f_in, f_out, local_name, placement_fd);
 		if (per_dir_basis_root_fd >= 0) {
 			close(per_dir_basis_root_fd);
@@ -1194,6 +1234,10 @@ static int do_recv(int f_in, int f_out, char *local_name)
 	if (placement_fd >= 0)
 		close(placement_fd);
 	am_generator = 1;
+#ifdef SUPPORT_FUZZY_TREE
+	if (fuzzy_tree)
+		basis_tickets_after_fork(True);
+#endif
 	implied_filter_list.head = implied_filter_list.tail = NULL;
 	flist_receiving_enabled = True;
 
@@ -1219,6 +1263,14 @@ static int do_recv(int f_in, int f_out, char *local_name)
 #endif
 
 	generate_files(f_out, local_name);
+#ifdef SUPPORT_FUZZY_TREE
+	if (fuzzy_tree) {
+		basis_tickets_close();
+		fuzzy_tree_free();
+		close(fuzzy_tree_root_fd);
+		fuzzy_tree_root_fd = -1;
+	}
+#endif
 	if (per_dir_basis_root_fd >= 0) {
 		close(per_dir_basis_root_fd);
 		per_dir_basis_root_fd = -1;
@@ -1280,6 +1332,10 @@ static void do_server_recv(int f_in, int f_out, int argc, char *argv[])
 	else
 		io_start_buffering_in(f_in);
 	recv_filter_list(f_in);
+	if (fuzzy_tree && filter_list.head) {
+		rprintf(FERROR, "--fuzzy-tree cannot be combined with receiver filters\n");
+		exit_cleanup(RERR_SYNTAX);
+	}
 
 	if (filesfrom_fd >= 0) {
 		/* We need to send the files-from names to the sender at the
@@ -1540,6 +1596,7 @@ static int start_client(int argc, char *argv[])
 	int remote_argc, env_port = rsync_port;
 	int f_in, f_out;
 	int ret;
+	BOOL local_receiver_final;
 	pid_t pid;
 
 	if (stream_source && (!argv[0][0] || !argv[1][0])) {
@@ -1625,6 +1682,27 @@ static int start_client(int argc, char *argv[])
 		rprintf(FERROR, "--stream-source requires a local source and destination\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
+	if (am_sender && remote_fuzzy_tree == 0)
+		fuzzy_tree = 0;
+	local_receiver_final = !am_sender || (local_server && !remote_option_cnt);
+	if (fuzzy_tree && !am_sender && remote_option_cnt) {
+		rprintf(FERROR, "--fuzzy-tree cannot be combined with sender remote options on a pull\n");
+		exit_cleanup(RERR_SYNTAX);
+	}
+	if (fuzzy_tree && am_sender && daemon_connection && (!remote_option_cnt || remote_fuzzy_tree >= 0)) {
+		rprintf(FERROR, "--fuzzy-tree is not supported on daemon receivers\n");
+		exit_cleanup(RERR_SYNTAX);
+	}
+	if (fuzzy_tree && local_receiver_final && confine_root) {
+		rprintf(FERROR, "--fuzzy-tree is not supported on a confined receiver\n");
+		exit_cleanup(RERR_SYNTAX);
+	}
+#ifndef SUPPORT_FUZZY_TREE
+	if (fuzzy_tree && local_receiver_final) {
+		rprintf(FERROR, "--fuzzy-tree is not supported by this receiver\n");
+		exit_cleanup(RERR_UNSUPPORTED);
+	}
+#endif
 
 	if (preserve_fileflags && (!local_server || list_only)) {
 		rprintf(FERROR, "--preserve-nodump is only supported for local transfers\n");

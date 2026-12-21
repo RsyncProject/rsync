@@ -46,8 +46,8 @@ jobs:
         run: |
           BREW_PREFIX=$(brew --prefix)
           OPENSSL_PREFIX=$(brew --prefix openssl)
-          CPPFLAGS="-I${BREW_PREFIX}/include -I${OPENSSL_PREFIX}/include" \
-          LDFLAGS="-L${BREW_PREFIX}/lib -L${OPENSSL_PREFIX}/lib" \
+          CPPFLAGS="-I${XXHASH_PREFIX}/include -I${BREW_PREFIX}/include -I${OPENSSL_PREFIX}/include" \
+          LDFLAGS="-L${XXHASH_PREFIX}/lib -L${BREW_PREFIX}/lib -L${OPENSSL_PREFIX}/lib" \
           ./configure --with-rrsync --enable-iconv --enable-acl-support --enable-xattr-support
       - name: Build
         id: build
@@ -58,7 +58,16 @@ jobs:
         run: /usr/local/bin/rsync --version
       - name: Features
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: python3 -S testsuite/tools/check-features.py "$PWD/rsync" zstd lz4 xxh128 xxh3 xxh64 iconv IDN ACLs xattrs > "$PWD/test-results/features.json"
+        run: |
+          python3 -S testsuite/tools/check-features.py "$PWD/rsync" zstd lz4 xxh128 xxh3 xxh64 iconv IDN ACLs xattrs > "$PWD/test-results/features.json"
+          case "$XXHASH_PREFIX" in
+            "$RUNNER_TEMP"/*)
+              test -s LICENSE.xxhash
+              libraries=$(otool -L "$PWD/rsync")
+              case "$libraries" in
+                *libxxhash*.dylib*) printf 'Expected static xxHash:\n%s\n' "$libraries" >&2; exit 1 ;;
+              esac ;;
+          esac
       - name: Directory descriptors
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
@@ -87,6 +96,7 @@ jobs:
           if-no-files-found: error
           path: |
             rsync
+            LICENSE.xxhash
             rsync-ssl
             rsync.1
             rsync-ssl.1

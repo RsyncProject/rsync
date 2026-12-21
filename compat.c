@@ -704,11 +704,12 @@ void setup_protocol(int f_out,int f_in)
 	}
 
 	if (protocol_version < 29) {
-		if (fuzzy_basis) {
+		const char *fuzzy_opt = fuzzy_tree_requested() ? "--fuzzy-tree" : fuzzy_basis ? "--fuzzy" : NULL;
+		if (fuzzy_opt) {
 			rprintf(FERROR,
-				"--fuzzy requires protocol 29 or higher"
+				"%s requires protocol 29 or higher"
 				" (negotiated %d).\n",
-				protocol_version);
+				fuzzy_opt, protocol_version);
 			exit_cleanup(RERR_PROTOCOL);
 		}
 

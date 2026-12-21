@@ -97,6 +97,11 @@ static void print_info_flags(enum logcode f)
 #endif
 			"inplace",
 
+#ifndef SUPPORT_FUZZY_TREE
+		"no "
+#endif
+			"fuzzy-tree",
+
 #ifndef HAVE_FTRUNCATE
 		"no "
 #endif

@@ -703,6 +703,12 @@ void send_files(int f_in, int f_out)
 			rprintf(FERROR_XFER, "receive_sums failed\n");
 			exit_cleanup(RERR_PROTOCOL);
 		}
+		/* A batch cannot replay references to an unnamed basis for a new file. */
+		if (write_batch && s->count
+		 && (iflags & (ITEM_IS_NEW | ITEM_BASIS_TYPE_FOLLOWS | ITEM_XNAME_FOLLOWS)) == ITEM_IS_NEW) {
+			free_sums(s);
+			s = new0(struct sum_struct);
+		}
 
 #ifdef SUPPORT_STREAM_SOURCE
 		if (stream_source) {
