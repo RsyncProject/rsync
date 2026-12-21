@@ -126,15 +126,15 @@ class Changes(unittest.TestCase):
         for key in ('push:', 'schedule:', 'workflow_dispatch:', 'queue:'):
             self.assertNotIn(key, pr)
 
-    def test_staged_families_keep_selection_after_prerequisite_failure(self):
+    def test_android_and_archive_only_need_change_selection(self):
         workflow = (Path(__file__).resolve().parents[1] / 'workflows/ci.yml').read_text()
-        for family, prerequisite in (('android', 'macos'), ('archive', 'macos')):
+        for family in ('android', 'archive'):
             with self.subTest(family=family):
                 match = re.search(r'^  ' + family + r':\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)',
                                   workflow, re.M | re.S)
                 self.assertIsNotNone(match)
                 block = match.group(1)
-                self.assertIn('needs: [changes, ' + prerequisite + ']', block)
+                self.assertIn('    needs: changes', block.splitlines())
                 condition = next(line.strip() for line in block.splitlines() if line.strip().startswith('if: '))
                 prefix, suffix = 'if: ${{ !cancelled() && ', ' }}'
                 self.assertTrue(condition.startswith(prefix) and condition.endswith(suffix))
