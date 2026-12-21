@@ -10,7 +10,7 @@ import time
 from functools import partial
 
 from harness import TestContext, requires, run
-from harness.environment import RSYNC
+from harness.environment import RSYNC, TOOLDIR
 from harness.profile import archived_peer_supported_here
 from harness.results import test_fail
 from harness.rsync import forced_protocol, rsh_cmd, rsync_argv, rsync_path_arg, run_rsync
@@ -172,6 +172,14 @@ def test(context: TestContext):
     elif protocol < 29:
         expect_refusal('old-protocol', '--fuzzy-tree requires protocol 29')
         return
+
+    index_helper = TOOLDIR / 't_fuzzy_index'
+    if not index_helper.is_file():
+        test_fail('Missing fuzzy-tree test helper. Build it with: make t_fuzzy_index')
+    index_root = context.scratch / 'index-allocation'
+    put(index_root / 'old/report.bin', b'x' * 4096, stamp, 0o600)
+    (index_root / 'new').mkdir()
+    subprocess.run([str(index_helper), str(index_root)], check=True, timeout=10)
 
     def check_output(dest, log, matched):
         check_stats(dest, log, len(updated), matched)

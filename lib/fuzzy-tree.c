@@ -22,7 +22,7 @@ struct tree_entry {
 	OFF_T size;
 };
 
-enum { TREE_UNAVAILABLE = -1, TREE_NEW, TREE_NAMES_READY, TREE_SIZES_READY };
+enum { TREE_UNAVAILABLE = -1, TREE_NEW, TREE_NAMES_READY, TREE_NAMES_ONLY, TREE_SIZES_READY };
 
 static struct {
 	int state;
@@ -190,10 +190,6 @@ static void build_tree(int root_fd, const STRUCT_STAT *st)
 	tree.state = TREE_UNAVAILABLE;
 	tree.root = *st;
 	ok = fd >= 0 && scan_directory(fd, path, 0, 0);
-	if (ok && tree.count) {
-		tree.size_index = my_alloc(NULL, tree.count, sizeof *tree.size_index, NULL, 0);
-		ok = tree.size_index != NULL;
-	}
 	if (ok && tree.count > 1)
 		qsort(tree.entries, tree.count, sizeof *tree.entries, compare_entries);
 	if (DEBUG_GTE(FUZZY, 2))
@@ -307,6 +303,11 @@ static size_t name_bound(const char *name, int upper)
 static void sort_by_size(void)
 {
 	size_t i;
+	tree.size_index = my_alloc(NULL, tree.count, sizeof *tree.size_index, NULL, 0);
+	if (!tree.size_index) {
+		tree.state = TREE_NAMES_ONLY;
+		return;
+	}
 	tree.state = TREE_UNAVAILABLE;
 	for (i = 0; i < tree.count; i++)
 		tree.size_index[i] = (uint32)i;
@@ -421,6 +422,10 @@ static const struct tree_entry *choose_entry(const char *target, const char *nam
 		OFF_T slack = MAX(target_size / 16, 4096);
 		if (tree.state == TREE_NAMES_READY)
 			sort_by_size();
+		if (tree.state != TREE_SIZES_READY) {
+			*status = "no-size-index";
+			return NULL;
+		}
 		extension = name_extension(name);
 		low = size_lower_bound(MAX(target_size - slack, 1));
 		/* The exclusive end can exceed the largest signed file size. */
