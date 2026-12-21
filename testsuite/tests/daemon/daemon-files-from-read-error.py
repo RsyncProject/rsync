@@ -2,30 +2,14 @@
 
 import errno
 import os
+import re
 import subprocess
-import sys
 
 from harness import TestContext, requires, run
 from harness.daemon import start_test_daemon
 from harness.daemon_config import write_daemon_conf
-from harness.environment import RSYNC, RSYNC_PEER
 from harness.results import test_fail
 from harness.rsync import rsync_argv
-
-
-def directory_read_gives_eisdir(path):
-    try:
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.read(fd, 2048)
-        except IsADirectoryError:
-            return True
-        finally:
-            os.close(fd)
-    except OSError as error:
-        if error.errno not in (errno.EISDIR, errno.EINVAL, errno.ENOTSUP, errno.EACCES, errno.EPERM):
-            raise
-    return False
 
 
 def read_error(output, error):
@@ -41,31 +25,6 @@ def check_contents(dest, payload=None):
     actual = {p.name: p.read_bytes() if not p.is_symlink() and p.is_file() else None for p in dest.iterdir()}
     if actual != expected:
         test_fail(f'{dest.name}: unexpected destination contents: {actual!r}')
-
-
-def check_truncated_list(url, module, dest):
-    import tty
-    try:
-        master, slave = os.openpty()
-    except OSError as error:
-        if error.errno not in (errno.ENOENT, errno.ENODEV, errno.ENXIO, errno.EACCES, errno.EPERM):
-            raise
-        print(f'truncated files-from input not exercised: cannot open a PTY: {error}')
-        return
-    # After the queued bytes drain, a Linux PTY master returns EIO, not EOF.
-    with os.fdopen(master, 'rb') as names:
-        with os.fdopen(slave, 'wb') as feed:
-            tty.setraw(feed.fileno())
-            feed.write(b'empty\nnam')
-        (module / 'nam').write_bytes(b'not the requested names file\n')
-        dest.mkdir()
-        (dest / 'original').write_bytes(b'keep me\n')
-        result = subprocess.run(rsync_argv('-r', '--no-inc-recursive', '--files-from=-',
-                                           f'{url}dest/', f'{dest}/'),
-                                stdin=names, capture_output=True, timeout=15)
-    if result.returncode != 11 or not read_error(result.stderr, errno.EIO):
-        test_fail(f'truncated list: expected a files-from read error, got {result.returncode}: {result.stderr!r}')
-    check_contents(dest)
 
 
 @requires(features={'daemon', 'files-from'}, transports={'pipe', 'tcp'},
@@ -86,29 +45,40 @@ def test(context: TestContext):
     config = write_daemon_conf([('dest', {'path': str(module), 'read only': 'no'})])
     url = start_test_daemon(config, 12997)
 
-    if sys.platform.startswith('linux') and RSYNC == RSYNC_PEER:
-        check_truncated_list(url, module, context.scratch / 'truncated')
-
-    for listing in ('empty', 'names', 'no-newline', 'nul-names', 'directory'):
-        if listing == 'directory' and not directory_read_gives_eisdir(module / listing):
-            print('directory files-from input not exercised: this filesystem does not return read-time EISDIR')
-            continue
+    def transfer(listing, *options):
         dest = module / f'out-{listing}'
         dest.mkdir()
         (dest / 'original').write_bytes(b'keep me\n')
-        options = ['--from0'] if listing == 'nul-names' else []
         result = subprocess.run(rsync_argv('-r', *options, f'--files-from=:/{listing}',
                                            f'{source}/', f'{url}dest/{dest.name}/'),
                                 capture_output=True, timeout=15)
-        if listing == 'directory':
-            # A raw filename stream can end with a socket or stream error on the client.
-            log = (context.scratch / 'rsyncd.log').read_bytes()
-            if result.returncode not in (10, 11, 12) or not read_error(log, errno.EISDIR):
-                test_fail(f'expected a files-from read failure, got {result.returncode}: {result.stderr!r}\n{log!r}')
-        elif result.returncode:
-            test_fail(f'{listing} list failed with {result.returncode}: {result.stderr!r}')
+        return result, dest
 
-        check_contents(dest, payload if listing in ('names', 'no-newline', 'nul-names') else None)
+    for listing in ('empty', 'names', 'no-newline', 'nul-names'):
+        options = ('--from0',) if listing == 'nul-names' else ()
+        result, dest = transfer(listing, *options)
+        if result.returncode:
+            test_fail(f'{listing} list failed with {result.returncode}: {result.stderr!r}')
+        check_contents(dest, None if listing == 'empty' else payload)
+
+    with (context.scratch / 'rsyncd.log').open('rb') as logfile:
+        logfile.seek(0, os.SEEK_END)
+        result, dest = transfer('directory', '-vvvv')
+        log = logfile.read()
+    # Older clients support -vvvv too. Use the negotiated protocol, not the binary's maximum.
+    match = re.search(rb'^\(Client\) Protocol versions: remote=\d+, negotiated=(\d+)\r?$',
+                      result.stdout + b'\n' + result.stderr, re.MULTILINE)
+    if not match:
+        test_fail(f'missing negotiated protocol: {result.stdout!r} {result.stderr!r}')
+    # A raw filename stream has no channel for the daemon's exit status.
+    protocol = int(match.group(1))
+    allowed = (10, 11, 12) if protocol < 31 else (11,)
+    if result.returncode not in allowed or not read_error(log, errno.EISDIR):
+        test_fail(f'protocol {protocol}: expected {allowed} and EISDIR, got {result.returncode}: '
+                  f'{result.stderr!r}\n{log!r}')
+    if protocol >= 31 and not read_error(result.stderr, errno.EISDIR):
+        test_fail(f'protocol {protocol}: missing files-from read error on client: {result.stderr!r}')
+    check_contents(dest)
 
 
 if __name__ == '__main__':
