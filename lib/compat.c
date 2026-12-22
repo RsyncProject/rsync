@@ -198,19 +198,34 @@ char *do_big_num(int64 num, int human_flag, const char *fract)
 			powi *= mult;
 			++unit;
 		}
+		/* A value that rounds up to mult is shown in the next unit:
+		 * 999.6K is 1.00M, not 1000K. */
+		if (powi > 1 && unit[1] != '\0' && (double) abs_num / powi >= mult - 0.5) {
+			powi *= mult;
+			++unit;
+		}
 		unit[1] = '\0';
 
 		if (powi > 1) {
-			unsigned int powj = 1, precision = 2;
+			unsigned int precision = 2;
 
+			/* Keep three significant digits after rounding:
+			 * 9.996K is 10.0K, not 10.00K. */
 			for (; precision > 0; precision--) {
-				powj *= 10;
-				if (abs_num / powi < powj)
+				int digits = 0;
+				snprintf(bufs[n], sizeof bufs[0], "%.*f", precision,
+					(double) abs_num / powi);
+				for (s = bufs[n]; *s; s++) {
+					if (isDigit(s))
+						digits++;
+				}
+				if (digits <= 3)
 					break;
 			}
 
-			snprintf(bufs[n], sizeof bufs[0], "%.*f%s%s", precision,
-				(double) num / powi, unit, *unit && mult == 1024 ? "i" : "");
+			snprintf(bufs[n], sizeof bufs[0], "%s%.*f%s%s", num < 0 ? "-" : "",
+				precision, (double) abs_num / powi, unit,
+				*unit && mult == 1024 ? "i" : "");
 			return bufs[n];
 		}
 	}

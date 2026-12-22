@@ -65,6 +65,10 @@
 - Do not let a vanished source file (exit 24) hide a separate transfer error
   (exit 23), such as a failure to write a file's extended attributes.
 
+- Keep human-readable numbers at three significant digits when rounding
+  carries: 9,999 bytes is now `10.0K` rather than `10.00K`, and 999,999
+  bytes is `1.00M` rather than `1000K`.
+
 - Restore nested Unix sockets under `--specials` on platforms where rsync can
   bind through a checked destination directory descriptor.
 - Fixed `-X` transfers of user xattrs on NetBSD by using the native BSD
