@@ -658,6 +658,10 @@ in the values of parameters.  See that section for details.
     non-chrooted module), **not** this filter; do not rely on `exclude`/`filter` to
     confine a peer who can introduce or traverse a symlink.
 
+    Filter rules are sensitive to case and Unicode normalization even when the
+    filesystem is not. On macOS, the daemon also checks the name stored on disk
+    if the item exists.
+
     The "filter" parameter takes a space-separated list of daemon filter rules,
     though it is smart enough to know not to split a token at an internal space
     in a rule (e.g. "`- /foo  - /bar`" is parsed as two rules).  You may specify

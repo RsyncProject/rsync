@@ -41,6 +41,7 @@ extern int sanitize_paths;
 extern int protocol_version;
 extern int trust_sender_args;
 extern int module_id;
+extern int module_dirfd;
 extern int operator_path_resolve;
 
 /* Set while the daemon loads its own filter parameters; see parse_filter_file(). */
@@ -1184,8 +1185,8 @@ int is_implied_parent_dir(const char *name)
 
 /* Return -1 if file "name" is defined to be excluded by the specified
  * exclude list, 1 if it is included, and 0 if it was not matched. */
-int check_filter(filter_rule_list *listp, enum logcode code,
-		 const char *name, int name_flags)
+static int check_rules(filter_rule_list *listp, enum logcode code,
+		       const char *name, int name_flags)
 {
 	filter_rule *ent;
 
@@ -1193,13 +1194,13 @@ int check_filter(filter_rule_list *listp, enum logcode code,
 		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE)
 			continue;
 		if (ent->rflags & FILTRULE_PERDIR_MERGE) {
-			int rc = check_filter(ent->u.mergelist, code, name, name_flags);
+			int rc = check_rules(ent->u.mergelist, code, name, name_flags);
 			if (rc)
 				return rc;
 			continue;
 		}
 		if (ent->rflags & FILTRULE_CVS_IGNORE) {
-			int rc = check_filter(&cvs_filter_list, code, name, name_flags);
+			int rc = check_rules(&cvs_filter_list, code, name, name_flags);
 			if (rc)
 				return rc;
 			continue;
@@ -1211,6 +1212,56 @@ int check_filter(filter_rule_list *listp, enum logcode code,
 	}
 
 	return 0;
+}
+
+#ifdef HAVE_GETATTRLISTAT
+static int get_stored_path(const char *fname, char *stored)
+{
+	char path[MAXPATHLEN], name[MAXPATHLEN], *leaf, *slash;
+
+	if (*fname != '/' && curr_dir_len > module_dirlen + 1)
+		pathjoin(path, sizeof path, curr_dir + module_dirlen + 1, fname);
+	else
+		strlcpy(path, fname + (*fname == '/'), sizeof path);
+	clean_fname(path, CFN_COLLAPSE_DOT_DOT_DIRS | CFN_DROP_TRAILING_DOT_DIR);
+	if (*path == '.' && !path[1])
+		return 0;
+
+	*stored = '\0';
+	for (leaf = path; leaf; leaf = slash) {
+		if ((slash = strchr(leaf, '/')) != NULL)
+			*slash = '\0';
+		if (get_stored_name(module_dirfd, path, name, sizeof name) <= 0)
+			strlcpy(name, leaf, sizeof name);
+		strlcat(stored, name, BIGPATHBUFLEN);
+		if (slash) {
+			*slash++ = '/';
+			strlcat(stored, "/", BIGPATHBUFLEN);
+		}
+	}
+
+	return strcmp(path, stored) != 0;
+}
+#endif
+
+int check_filter(filter_rule_list *listp, enum logcode code,
+		 const char *name, int name_flags)
+{
+	int ret = check_rules(listp, code, name, name_flags);
+#ifdef HAVE_GETATTRLISTAT
+	char stored[BIGPATHBUFLEN];
+
+	if (ret >= 0 && listp == &daemon_filter_list && !(name_flags & NAME_IS_XATTR)
+	 && get_stored_path(name, stored)) {
+		unsigned int save_len = curr_dir_len;
+		curr_dir_len = module_dirlen;
+		if (check_rules(listp, code, stored, name_flags) < 0)
+			ret = -1;
+		curr_dir_len = save_len;
+	}
+#endif
+
+	return ret;
 }
 
 #define RULE_STRCMP(s,r) rule_strcmp((s), (r), sizeof (r) - 1)
