@@ -2,6 +2,12 @@
 
 ## Changes in this version:
 
+### BUG FIXES:
+- Applied daemon filter rules on macOS to the name stored on disk as well as the
+  requested name. On a filesystem which ignores case or Unicode form, another
+  spelling of an excluded name could bypass the rule. Other platforms still
+  check only the requested name.
+
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 
 ## Changes in this version:
