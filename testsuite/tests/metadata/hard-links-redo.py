@@ -16,7 +16,7 @@ base = SCRATCHDIR / 'hard-links-redo'
 rmtree(base)
 source = base / 'source'
 source.mkdir(parents=True)
-members = ('f1', 'f2', 'f3')
+members = ('f1', 'f2', 'f3', 'f4')
 data = b'source data\n' * 1000
 (source / 'f1').write_bytes(data)
 for member in members[1:]:
@@ -24,7 +24,7 @@ for member in members[1:]:
 
 # A different prefix makes --append-verify fail and send the file again
 for mode in ('--inc-recursive', '--no-inc-recursive'):
-    for existing in ('f1', 'f3'):
+    for existing in members:
         name = f'{mode[2:]}-{existing}'
         destination = base / name
         destination.mkdir()
