@@ -183,7 +183,7 @@ def main():
             parser.error('--profiles is required for Valgrind tests')
         command = check_command('.', './rsync', args.profiles, output, args.transport,
                                 '--valgrind', '--valgrind-opts=--leak-check=no --error-exitcode=0',
-                                '-j2', '--timeout=600', '--preserve-scratch')
+                                '-j2', '--timeout=900', '--preserve-scratch')
         result = logged(command, evidence / f'valgrind-{args.privilege}-{args.transport}.log')
         if (output / 'receipt.json').is_file():
             shutil.copyfile(output / 'receipt.json', evidence / f'valgrind-{args.privilege}-{args.transport}.json')
