@@ -1188,11 +1188,13 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 		 * the file-type checks below unpredictably.  mode 0 is the one
 		 * legitimate exception: --delete-missing-args (missing_args==2)
 		 * sends a missing arg as a mode-0 entry (IS_MISSING_FILE), the
-		 * generator's delete signal (#910). */
+		 * generator's delete signal (#910).  The generator skips Solaris
+		 * doors (0150000), and event ports or BSD whiteouts (0160000). */
 		if (mode != 0 || missing_args != 2) {
 		    if (!S_ISREG(mode) && !S_ISDIR(mode) && !S_ISLNK(mode)
 		     && !S_ISCHR(mode) && !S_ISBLK(mode)
-		     && !S_ISFIFO(mode) && !S_ISSOCK(mode)) {
+		     && !S_ISFIFO(mode) && !S_ISSOCK(mode)
+		     && (mode & _S_IFMT) != 0150000 && (mode & _S_IFMT) != 0160000) {
 			rprintf(FERROR, "invalid file mode 0%o for %s [%s]\n",
 				(unsigned)mode, lastname, who_am_i());
 			exit_cleanup(RERR_PROTOCOL);
