@@ -94,6 +94,7 @@
 #define FLAG_MOD_NSEC (1<<12)	/* sender/receiver/generator */
 #define FLAG_GOT_DIR_FLIST (1<<13)/* sender/receiver/generator - dir_flist only */
 #define FLAG_HLINK_WAIT (1<<14) /* generator (w/FLAG_HLINKED): counted in in_progress, pending hard-link processing */
+#define FLAG_HLINK_IN_FLIGHT (1<<15) /* generator (w/FLAG_HLINKED): counted in hlinks_in_flight */
 
 /* These flags are passed to functions but not stored. */
 
@@ -306,6 +307,7 @@ enum msgcode {
 	MSG_SUCCESS=100,/* successfully updated indicated flist index */
 	MSG_DELETED=101,/* successfully deleted a file on receiving side */
 	MSG_NO_SEND=102,/* sender failed to open a file we wanted */
+	MSG_HLINK_RECV=103,/* receiver is done with a hard-linked file (siblings only) */
 };
 
 enum filetype {

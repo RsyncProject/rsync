@@ -710,6 +710,9 @@ int recv_files(int f_in, int f_out, char *local_name)
 #endif
 	int ndx, recv_ok, one_inplace, write_to_device;
 	mode_t write_devices_saved_mode = 0;
+#ifdef SUPPORT_HARD_LINKS
+	BOOL hlink_received = False;
+#endif
 
 	if (DEBUG_GTE(RECV, 1))
 		rprintf(FINFO, "recv_files(%d) starting\n", cur_flist->used);
@@ -726,6 +729,14 @@ int recv_files(int f_in, int f_out, char *local_name)
 		const char *basedir = NULL;
 
 		cleanup_disable();
+
+#ifdef SUPPORT_HARD_LINKS
+		/* Sent after any MSG_SUCCESS or MSG_REDO for the same file */
+		if (hlink_received) {
+			send_msg_int(MSG_HLINK_RECV, ndx);
+			hlink_received = False;
+		}
+#endif
 
 		/* This call also sets cur_flist. */
 		ndx = read_ndx_and_attrs(f_in, f_out, &iflags, &fnamecmp_type,
@@ -885,6 +896,9 @@ int recv_files(int f_in, int f_out, char *local_name)
 				discard_receive_data(f_in, file);
 			continue;
 		}
+#ifdef SUPPORT_HARD_LINKS
+		hlink_received = !inc_recurse && phase && preserve_hard_links && F_IS_HLINKED(file);
+#endif
 		if (write_batch < 0) {
 			log_item(FCLIENT, file, iflags, NULL);
 			if (!am_server)

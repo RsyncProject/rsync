@@ -55,6 +55,7 @@ extern int delete_during;
 extern int delete_after;
 extern int missing_args;
 extern int msgdone_cnt;
+extern int hlinks_in_flight;
 extern int ignore_errors;
 extern int remove_source_files;
 extern int delay_updates;
@@ -2252,6 +2253,14 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 	if (read_batch)
 		goto cleanup;
+#ifdef SUPPORT_HARD_LINKS
+	/* The end of the first phase already covers its own files, including any
+	 * that an older sender skipped without a report */
+	if (!inc_recurse && phase && preserve_hard_links && F_IS_HLINKED(file)) {
+		file->flags |= FLAG_HLINK_IN_FLIGHT;
+		hlinks_in_flight++;
+	}
+#endif
 
 	if (statret != 0 || whole_file)
 		write_sum_head(f_out, NULL);
@@ -2553,6 +2562,7 @@ void generate_files(int f_out, const char *local_name)
 	int i, ndx, next_loopchk = 0;
 	char fbuf[MAXPATHLEN];
 	int itemizing;
+	BOOL early_delay_done;
 	enum logcode code;
 	int save_info_flist = info_levels[INFO_FLIST];
 	int save_info_progress = info_levels[INFO_PROGRESS];
@@ -2683,7 +2693,10 @@ void generate_files(int f_out, const char *local_name)
 
 	while (1) {
 		check_for_finished_files(itemizing, code, 1);
-		if (msgdone_cnt)
+		/* A hard-linked file requested in this phase can still need another
+		 * member sent or its group linked. A protocol 29 sender does not
+		 * report a failed open, so do not wait for it here */
+		if (msgdone_cnt && (hlinks_in_flight <= 0 || protocol_version < 30))
 			break;
 		wait_for_receiver();
 	}
@@ -2694,14 +2707,16 @@ void generate_files(int f_out, const char *local_name)
 
 	write_ndx(f_out, NDX_DONE);
 
-	/* Reduce round-trip lag-time for a useless delay-updates phase. */
-	if (protocol_version >= 29 && EARLY_DELAY_DONE_MSG())
+	/* Reduce round-trip lag-time for a useless delay-updates phase, unless
+	 * it is needed to report links made after a protocol 29 redo */
+	early_delay_done = EARLY_DELAY_DONE_MSG() && hlinks_in_flight <= 0;
+	if (protocol_version >= 29 && early_delay_done)
 		write_ndx(f_out, NDX_DONE);
 
 	if (protocol_version >= 31 && EARLY_DELETE_DONE_MSG()) {
 		if ((INFO_GTE(STATS, 2) && (delete_mode || force_delete)) || read_batch)
 			write_del_stats(f_out);
-		if (EARLY_DELAY_DONE_MSG()) /* Can't send this before delay */
+		if (early_delay_done) /* Can't send this before delay */
 			write_ndx(f_out, NDX_DONE);
 	}
 
@@ -2717,7 +2732,7 @@ void generate_files(int f_out, const char *local_name)
 		phase++;
 		if (DEBUG_GTE(GENR, 1))
 			rprintf(FINFO, "generate_files phase=%d\n", phase);
-		if (!EARLY_DELAY_DONE_MSG()) {
+		if (!early_delay_done) {
 			write_ndx(f_out, NDX_DONE);
 			if (protocol_version >= 31 && EARLY_DELETE_DONE_MSG())
 				write_ndx(f_out, NDX_DONE);

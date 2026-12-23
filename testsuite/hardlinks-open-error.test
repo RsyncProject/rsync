@@ -18,8 +18,6 @@ fi
 
 for option in --inc-recursive --no-inc-recursive; do
     for existing in none first all; do
-	# Without a destination file this order still ends in a protocol error.
-	[ "$option $existing" = '--no-inc-recursive none' ] && continue
 	rm -rf "$todir"
 	mkdir "$todir" "$todir/sub"
 	if [ $existing != none ]; then

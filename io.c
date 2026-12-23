@@ -75,6 +75,7 @@ extern iconv_t ic_send, ic_recv;
 int csum_length = SHORT_SUM_LENGTH; /* initial value */
 int allowed_lull = 0;
 int msgdone_cnt = 0;
+int hlinks_in_flight = 0; /* requested after the first phase without inc_recurse */
 int forward_flist_data = 0;
 BOOL flist_receiving_enabled = False;
 
@@ -1143,6 +1144,14 @@ void send_msg_success(const char *fname, int num)
 		send_msg_int(MSG_SUCCESS, num);
 }
 
+static void hlink_settled(struct file_struct *file)
+{
+	if (file->flags & FLAG_HLINK_IN_FLIGHT) {
+		file->flags &= ~FLAG_HLINK_IN_FLIGHT;
+		hlinks_in_flight--;
+	}
+}
+
 static void got_flist_entry_status(enum festatus status, int ndx)
 {
 	struct file_list *flist = flist_for_ndx(ndx, "got_flist_entry_status");
@@ -1177,6 +1186,8 @@ static void got_flist_entry_status(enum festatus status, int ndx)
 				flist_ndx_push(&hlink_list, ndx);
 				if (inc_recurse)
 					flist->in_progress++;
+				else if (status == FES_NO_SEND)
+					hlink_settled(file);
 			}
 		}
 #endif
@@ -1746,6 +1757,18 @@ static void read_a_msg(void)
 			send_msg_int(MSG_NO_SEND, val);
 		iobuf.in_multiplexed = 1;
 		break;
+	case MSG_HLINK_RECV: {
+		struct file_list *flist;
+		if (msg_bytes != 4 || !am_generator)
+			goto invalid_msg;
+		val = raw_read_int();
+		iobuf.in_multiplexed = 1;
+		flist = flist_for_ndx(val, "read_a_msg.hlink_recv");
+		if (val < flist->ndx_start)
+			goto invalid_msg;
+		hlink_settled(flist->files[val - flist->ndx_start]);
+		break;
+	}
 	case MSG_ERROR_SOCKET:
 	case MSG_ERROR_UTF8:
 	case MSG_CLIENT:
