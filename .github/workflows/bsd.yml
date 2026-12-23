@@ -108,6 +108,8 @@ jobs:
             ln -sf /usr/pkg/bin/python3.12 /usr/pkg/bin/python3
             /usr/sbin/groupadd rsynctest-extra
             /usr/sbin/useradd -m -d /home/rsynctest -g =uid -G rsynctest-extra -s /bin/sh rsynctest
+            # This image is cached and "sync: tar" never removes old files
+            rm -rf "$GITHUB_WORKSPACE"
           run: python3 -S .github/scripts/guest.py netbsd --release "${{ matrix.release }}"
       - name: Verify guest results
         run: python3 -S .github/scripts/guest.py check

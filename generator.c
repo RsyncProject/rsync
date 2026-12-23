@@ -2759,11 +2759,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		if (inplace && make_backups > 0 && fnamecmp_type == FNAMECMP_FNAME) {
 			if (!(back_file = make_file(fname, NULL, NULL, 0, NO_FILTERS)))
 				goto pretend_missing;
-			if (copy_inplace_backup(fname, -1, back_file->mode, -1) < 0) {
-				unmake_file(back_file);
-				back_file = NULL;
-				goto cleanup;
-			}
+			if (copy_inplace_backup(fname, -1, back_file->mode, -1) < 0)
+				goto backup_failed;
 			backupptr = get_backup_name(fname);
 		}
 		goto notify_others;
@@ -2805,16 +2802,19 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		if (!(back_file = make_file(fname, NULL, NULL, 0, NO_FILTERS)))
 			goto pretend_missing;
 		if (copy_inplace_backup(fname, fd, back_file->mode, sx.st.st_size) < 0) {
+		  backup_failed:
 			unmake_file(back_file);
 			back_file = NULL;
+#ifdef SUPPORT_HARD_LINKS
+			if (!replacing_hlink && F_IS_HLINKED(file))
+				handle_skipped_hlink(file, itemizing, code, f_out);
+#endif
 			goto cleanup;
 		}
 		/* dup() shares the file offset; map_file() starts reading at zero. */
 		if (do_lseek(fd, 0, SEEK_SET) != 0) {
 			rsyserr(FERROR_XFER, errno, "cannot rewind delta basis %s", full_fname(fname));
-			unmake_file(back_file);
-			back_file = NULL;
-			goto cleanup;
+			goto backup_failed;
 		}
 		backupptr = get_backup_name(fname);
 		fnamecmp_type = FNAMECMP_BACKUP;

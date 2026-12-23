@@ -93,6 +93,8 @@ jobs:
               sleep 5
             done
             ln -sf /usr/pkg/bin/python3.12 /usr/pkg/bin/python3
+            # This image is cached and "sync: tar" never removes old files
+            rm -rf "$GITHUB_WORKSPACE"
           run: |
             ./configure --disable-md2man --disable-zstd --disable-xxhash --disable-lz4 --disable-idn \
               --disable-acl-support --disable-xattr-support

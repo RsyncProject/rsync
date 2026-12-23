@@ -81,14 +81,20 @@
   transfer.
 - Report buffered diagnostic and logfile write failures instead of returning
   success after dropping output.
+- Return exit code 23 when an update is discarded because its backup or its
+  `--delay-updates` staging directory cannot be created. The old file was kept
+  but the run could report success. With `--hard-links` a failed `--inplace`
+  backup could also hang.
 - Report a read error on a forwarded `--files-from` list instead of treating
   the last bytes read as a complete filename and reporting success.
 - Preserve directories and their requested attributes in `--backup-dir`
   when removing them during a deletion pass. Leave the original directory
   in place if its backup fails.
-- Treat xattr copy errors as file-copy failures. Refuse an in-place delta
+- Treat xattr copy errors as failed backups. Refuse an in-place delta
   update before changing its destination when copying the backup fails to
   write, copy xattrs or close.
+- Skip Solaris doors and event ports and BSD whiteouts instead of aborting the
+  transfer with an invalid file mode error (#1143).
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
 - Align names in daemon module listings where the padding fits the line limit.
