@@ -85,6 +85,8 @@
 - Treat xattr copy errors as file-copy failures. Refuse an in-place delta
   update before changing its destination when copying the backup fails to
   write, copy xattrs or close.
+- Skip Solaris doors and event ports and BSD whiteouts instead of aborting the
+  transfer with an invalid file mode error (#1143).
 - Send keepalives during file-list checksumming on multiplexed streams.
   Client uploads using protocols below 30 cannot send these keepalives.
 - Align names in daemon module listings where the padding fits the line limit.
