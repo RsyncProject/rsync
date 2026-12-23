@@ -912,6 +912,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			if (inc_recurse && first_flist) {
 				if (read_batch) {
 					ndx = first_flist->used + first_flist->ndx_start;
+					/* The batch has no more resends for this list, and
+					 * the generator waits for every file it owes */
+					we_want_redo(ndx);
 					gen_wants_ndx(ndx, first_flist->flist_num);
 				}
 				flist_free(first_flist);
@@ -920,6 +923,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			} else if (read_batch && first_flist) {
 				ndx = first_flist->used;
 				gen_wants_ndx(ndx, first_flist->flist_num);
+				if (phase > 0) /* the resends were in phase 1 */
+					we_want_redo(ndx);
 			}
 #ifdef SUPPORT_FUZZY_TREE
 			if (fuzzy_tree && phase == 0)
