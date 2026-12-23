@@ -876,7 +876,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 #endif
 	int ndx, recv_ok, one_inplace, write_to_device;
 #ifdef SUPPORT_HARD_LINKS
-	BOOL hlink_received = False;
+	int hlink_ndx = -1;
 #endif
 
 	reset_basis_parent_cache();
@@ -905,9 +905,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 
 #ifdef SUPPORT_HARD_LINKS
 		/* Sent after any MSG_SUCCESS or MSG_REDO for the same file */
-		if (hlink_received) {
-			send_msg_int(MSG_HLINK_RECV, ndx);
-			hlink_received = False;
+		if (hlink_ndx >= 0) {
+			send_msg_int(MSG_HLINK_RECV, hlink_ndx);
+			hlink_ndx = -1;
 		}
 #endif
 
@@ -1075,7 +1075,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			continue;
 		}
 #ifdef SUPPORT_HARD_LINKS
-		hlink_received = !inc_recurse && phase && preserve_hard_links && F_IS_HLINKED(file);
+		if (!inc_recurse && phase && preserve_hard_links && F_IS_HLINKED(file))
+			hlink_ndx = ndx;
 #endif
 		if (write_batch < 0) {
 			log_item(FCLIENT, file, iflags, NULL);
