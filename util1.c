@@ -472,7 +472,8 @@ int open_per_dir_basis(int root_fd, const char *dir, const char *fname,
  * descriptor.
  *
  * In either case, if --xattrs are being preserved, the dest file will
- * have its xattrs set from the source file.
+ * have its xattrs set from the source file.  A return of 1 means that only
+ * the xattrs could not be copied.
  *
  * This is used in conjunction with the --temp-dir, --backup, and
  * --copy-dest options. */
@@ -543,6 +544,7 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 	int ofd, len = 0;
 	char buf[1024 * 8];
 	OFF_T prealloc_len = 0, offset = 0;
+	int xattr_errno = 0;
 
 	if (tmpfilefd >= 0) {
 		ofd = tmpfilefd;
@@ -628,13 +630,8 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 	/* Read the source xattrs through the held source fd (ifd) and set them
 	 * through ofd while both are still held, so a parent-symlink race can't
 	 * redirect the read out of tree or the write onto a file outside it. */
-	if (preserve_xattrs && copy_xattrs(source, ifd, dest, ofd) < 0) {
-		int save_errno = errno;
-		close(ofd);
-		close(ifd);
-		errno = save_errno;
-		return -1;
-	}
+	if (preserve_xattrs && copy_xattrs(source, ifd, dest, ofd) < 0)
+		xattr_errno = errno ? errno : EIO;
 #endif
 
 	if (do_fsync && fsync(ofd) < 0) {
@@ -658,6 +655,10 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 		return -1;
 	}
 
+	if (xattr_errno) {
+		errno = xattr_errno;
+		return 1;
+	}
 	return 0;
 }
 
@@ -782,7 +783,7 @@ int robust_rename(const char *from, const char *to, const char *partialptr,
 				operator_path_resolve = 1;
 			rc = copy_file(from, to, -1, mode);
 			operator_path_resolve = save;
-			if (rc != 0)
+			if (rc < 0)
 				return -2;
 			if (*from == '/')
 				operator_path_resolve = 1;

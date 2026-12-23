@@ -638,7 +638,7 @@ int copy_inplace_backup(const char *fname, int source_fd, mode_t mode, OFF_T max
 	}
 	ofd = open_inplace_backup(fname, mode);
 	if (ofd >= 0)
-		return copy_file_from_fd(fname, ifd, backup_dir_buf, ofd, mode, max_len);
+		return copy_file_from_fd(fname, ifd, backup_dir_buf, ofd, mode, max_len) == 0 ? 0 : -1;
 	close(ifd);
 	return -1;
 }
@@ -941,7 +941,7 @@ static int make_backup_inner(const char *fname, BOOL prefer_rename)
 
 	/* Copy to backup tree if a file. */
 	if (!ret) {
-		if (copy_file(fname, buf, -1, file->mode) < 0) {
+		if (copy_file(fname, buf, -1, file->mode) != 0) {
 			rsyserr(FERROR, errno, "keep_backup failed: %s -> \"%s\"",
 				full_fname(fname), buf);
 			unmake_file(file);
