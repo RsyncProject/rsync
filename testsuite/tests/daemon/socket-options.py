@@ -9,7 +9,7 @@ from harness.results import test_fail
 from harness.rsync import run_rsync
 
 
-@requires(features={'daemon', 'tcp'}, transports={'tcp'}, min_peer='4.0.0',
+@requires(features={'daemon', 'tcp'}, transports={'tcp'}, min_peer='3.5.3',
           mutates={'environment', 'filesystem', 'process', 'socket'}, tags={'daemon'})
 def test(context: TestContext):
     module = context.scratch / 'module'

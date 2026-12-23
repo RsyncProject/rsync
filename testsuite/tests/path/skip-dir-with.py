@@ -8,7 +8,7 @@ from harness.results import test_fail, test_skipped
 from harness.rsync import run_rsync
 
 
-@requires(features={'dirfd_pinning', 'symlink'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'dirfd_pinning', 'symlink'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'regression'})
 def test(context: TestContext):
     source = context.source

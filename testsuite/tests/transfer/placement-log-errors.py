@@ -8,7 +8,7 @@ from harness.results import test_fail
 from harness.rsync import forced_protocol, rsync_argv
 
 
-@requires(features={'linux_interpose'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'linux_interpose'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
 def test(context: TestContext):
     fixture = context.repository / 'testsuite/fixtures/placement-error.c'

@@ -9,7 +9,7 @@ from harness.results import test_fail
 from harness.rsync import rsync_argv
 
 
-@requires(transports={'pipe'}, min_peer='4.0.0',
+@requires(transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem'}, tags={'regression'})
 def test(context: TestContext):
     source = context.scratch / 'source'

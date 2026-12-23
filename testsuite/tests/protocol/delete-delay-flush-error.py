@@ -19,7 +19,7 @@ def limit_file_size(limit):
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
 
-@requires(transports={'pipe'}, min_peer='4.0.0', mutates={'filesystem', 'process'}, tags={'regression'})
+@requires(transports={'pipe'}, min_peer='3.5.3', mutates={'filesystem', 'process'}, tags={'regression'})
 def test(context: TestContext):
     src = context.source
     source_dir = src / 'd'

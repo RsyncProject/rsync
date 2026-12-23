@@ -12,7 +12,7 @@ DIRECTORIES_ONLY = '--ignore-non-existing-directory'
 
 
 @requires(features={'daemon', 'remote-shell'}, transports={'pipe', 'tcp'},
-          min_peer='4.0.0', mutates={'environment', 'filesystem', 'process', 'socket'},
+          min_peer='3.5.3', mutates={'environment', 'filesystem', 'process', 'socket'},
           tags={'transfer'})
 def test(context: TestContext):
     source = context.source

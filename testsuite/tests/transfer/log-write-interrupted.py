@@ -42,7 +42,7 @@ def wait_for_stdout_write(process, signal_bit=0):
     test_fail('rsync did not block writing stdout')
 
 
-@requires(features={'proc_fd'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'proc_fd'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'regression'})
 def test(context: TestContext):
     source = context.source

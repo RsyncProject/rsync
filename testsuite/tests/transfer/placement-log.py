@@ -7,7 +7,7 @@ from harness.results import test_fail
 from harness.rsync import forced_protocol, rsh_cmd, rsync_argv, rsync_path_arg, run_rsync
 
 
-@requires(transports={'pipe'}, min_peer='4.0.0', mutates={'filesystem', 'process'},
+@requires(transports={'pipe'}, min_peer='3.5.3', mutates={'filesystem', 'process'},
           tags={'transfer', 'regression'})
 def test(context: TestContext):
     context.source.mkdir()

@@ -9,7 +9,7 @@ from harness.filesystem import makepath
 from harness.results import test_fail
 from harness.rsync import forced_protocol, rsync_argv
 
-metadata(transports={'pipe'}, min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
+metadata(transports={'pipe'}, min_peer={'primary': '3.5.3', 'secondary': '2.6.0'},
          mutates={'filesystem', 'process'}, tags={'daemon', 'regression'})
 
 module = SCRATCHDIR / 'module'

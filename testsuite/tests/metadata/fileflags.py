@@ -11,7 +11,7 @@ from harness import TestContext, requires, run
 from harness.rsync import rsync_argv, run_rsync
 
 
-@requires(transports={'pipe'}, min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
+@requires(transports={'pipe'}, min_peer={'primary': '3.5.3', 'secondary': '2.6.0'},
           mutates={'filesystem', 'process'}, tags={'metadata', 'regression'})
 def test(context: TestContext):
     native_tmp = os.environ.get('RSYNC_FILEFLAGS_TEST_TMP')

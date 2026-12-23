@@ -148,7 +148,7 @@ def check_directories(context, cleanup):
         test_fail('\n'.join(failures))
 
 
-@requires(transports={'pipe'}, min_peer='4.0.0',
+@requires(transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
 def test(context: TestContext):
     with ExitStack() as cleanup:

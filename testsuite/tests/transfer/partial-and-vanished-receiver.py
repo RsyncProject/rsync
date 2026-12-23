@@ -10,7 +10,7 @@ from harness.rsync import rsh_cmd, rsync_path_arg, run_rsync
 
 
 @requires(features={'daemon', 'remote-shell'}, transports={'pipe'},
-          min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
+          min_peer={'primary': '3.5.3', 'secondary': '2.6.0'},
           mutates={'filesystem', 'process'}, tags={'regression', 'transfer', 'version-mix'})
 def test(context: TestContext):
     root = context.scratch / 'files'

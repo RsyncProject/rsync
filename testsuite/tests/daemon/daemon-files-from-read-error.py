@@ -28,7 +28,7 @@ def check_contents(dest, payload=None):
 
 
 @requires(features={'daemon', 'files-from'}, transports={'pipe', 'tcp'},
-          min_peer={'primary': '3.0.0', 'secondary': '4.0.0'},
+          min_peer={'primary': '3.0.0', 'secondary': '3.5.3'},
           mutates={'environment', 'filesystem', 'process', 'socket'}, tags={'regression', 'version-mix'})
 def test(context: TestContext):
     source, module = context.source, context.destination

@@ -11,7 +11,7 @@ from harness.rsync import rsync_argv
 from harness.xattrs import is_supported
 
 
-@requires(features={'linux_interpose', 'xattr_runtime'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'linux_interpose', 'xattr_runtime'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'metadata', 'regression'})
 def test(context: TestContext):
     if not is_supported():

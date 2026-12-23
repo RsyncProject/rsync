@@ -5,7 +5,7 @@ from harness.results import test_fail
 from harness.rsync import run_rsync
 
 
-@requires(transports={'pipe'}, min_peer={'primary': '4.0.0', 'secondary': '2.6.0'},
+@requires(transports={'pipe'}, min_peer={'primary': '3.5.3', 'secondary': '2.6.0'},
           mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
 def test(context: TestContext):
     prefix = b'P' * (256 * 1024 + 17)

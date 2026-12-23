@@ -13,7 +13,7 @@ DAEMON_PORT = 12948
 EXPANSION_SLACK = 2048  # Extra space reserved by expand_vars().
 
 
-@requires(features={'daemon'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'daemon'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'environment', 'filesystem', 'process'}, tags={'configuration', 'regression'})
 def test(context: TestContext):
     context.source.mkdir()

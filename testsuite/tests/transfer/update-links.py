@@ -25,7 +25,7 @@ def check_link(path, target):
 
 
 @requires(features={'remote-shell', 'symlink', 'symlink_timestamps'}, transports={'pipe'},
-          min_peer='4.0.0', mutates={'filesystem', 'process'}, tags={'transfer'})
+          min_peer='3.5.3', mutates={'filesystem', 'process'}, tags={'transfer'})
 def test(context: TestContext):
     probe = context.scratch / 'timestamp-probe'
     try:

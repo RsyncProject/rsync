@@ -8,7 +8,7 @@ from harness.rsync import run_rsync
 
 
 @requires(features={'dac_restriction', 'dirfd_pinning', 'nonroot'}, transports={'pipe'},
-          min_peer='4.0.0', mutates={'filesystem', 'process'}, tags={'regression'})
+          min_peer='3.5.3', mutates={'filesystem', 'process'}, tags={'regression'})
 def test(context: TestContext):
     if os.geteuid() == 0:
         test_skipped('root can inspect a mode-000 source directory', capability='nonroot')

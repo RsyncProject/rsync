@@ -14,7 +14,7 @@ def mode(path):
     return stat.S_IMODE(path.lstat().st_mode)
 
 
-@requires(features={'xattr_runtime', 'hardlinks'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'xattr_runtime', 'hardlinks'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process'}, tags={'metadata', 'regression'})
 def test(context: TestContext):
     if not is_supported():

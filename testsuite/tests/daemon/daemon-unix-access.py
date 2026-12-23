@@ -69,7 +69,7 @@ def check_proxy_refused(listener, config, log, label, reason, *, remote_shell=Fa
             test_fail(f'{label}: daemon did not log the expected proxy trust refusal')
 
 
-@requires(features={'unix_listener'}, transports={'pipe'}, min_peer='4.0.0',
+@requires(features={'unix_listener'}, transports={'pipe'}, min_peer='3.5.3',
           mutates={'filesystem', 'process', 'socket'}, tags={'daemon', 'regression'})
 def test(context: TestContext):
     if not hasattr(socket, 'AF_UNIX') or sys.platform == 'cygwin':

@@ -37,7 +37,7 @@ def failing_list(scratch):
 
 
 @requires(features={'daemon', 'files-from'}, transports={'pipe', 'tcp'},
-          min_peer={'primary': '4.0.0', 'secondary': '3.0.0'},
+          min_peer={'primary': '3.5.3', 'secondary': '3.0.0'},
           mutates={'environment', 'filesystem', 'process', 'socket'}, tags={'regression', 'version-mix'})
 def test(context: TestContext):
     module, dest = context.source, context.destination
