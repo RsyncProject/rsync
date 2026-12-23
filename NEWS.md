@@ -81,6 +81,9 @@
   `--delay-updates` staging directory cannot be created. The old file was kept
   but the run could report success. With `--hard-links` a failed `--inplace`
   backup could also hang.
+- Return exit code 23 from `--read-batch` when a file fails verification and
+  the batch has no resend for it. The run could hang or, without incremental
+  recursion, report success (#1248).
 - Report a read error on a forwarded `--files-from` list instead of treating
   the last bytes read as a complete filename and reporting success.
 - Preserve directories and their requested attributes in `--backup-dir`
