@@ -639,7 +639,7 @@ int copy_file_from_fd(const char *source, int ifd, const char *dest, int tmpfile
 
 	if (do_fsync && fsync(ofd) < 0) {
 		int save_errno = errno;
-		rsyserr(FERROR, errno, "fsync failed on %s", full_fname(dest));
+		rsyserr(FERROR_XFER, errno, "fsync failed on %s", full_fname(dest));
 		close(ofd);
 		close(ifd);
 		errno = save_errno;

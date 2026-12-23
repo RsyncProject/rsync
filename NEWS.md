@@ -77,6 +77,10 @@
   transfer.
 - Report buffered diagnostic and logfile write failures instead of returning
   success after dropping output.
+- Return exit code 23 when an update is discarded because its backup or its
+  `--delay-updates` staging directory cannot be created. The old file was kept
+  but the run could report success. With `--hard-links` a failed `--inplace`
+  backup could also hang.
 - Report a read error on a forwarded `--files-from` list instead of treating
   the last bytes read as a complete filename and reporting success.
 - Preserve directories and their requested attributes in `--backup-dir`

@@ -323,7 +323,7 @@ static int validate_backup_dir(void)
 	if (do_lstat_at(backup_dir_buf, &st) < 0) {
 		if (errno == ENOENT)
 			return 0;
-		rsyserr(FERROR, errno, "backup lstat %s failed", backup_dir_buf);
+		rsyserr(FERROR_XFER, errno, "backup lstat %s failed", backup_dir_buf);
 		return -1;
 	}
 	if (!S_ISDIR(st.st_mode)) {
@@ -367,7 +367,7 @@ static BOOL copy_valid_path(const char *fname, const char *suffix)
 	char *b, *rel = backup_dir_buf + backup_dir_len, *name = rel;
 
 	if (stringjoin(rel, backup_dir_remainder, parts, sizeof parts / sizeof parts[0]) >= backup_dir_remainder) {
-		rprintf(FERROR, "backup filename too long\n");
+		rprintf(FERROR_XFER, "backup filename too long\n");
 		return False;
 	}
 
@@ -417,7 +417,7 @@ static BOOL copy_valid_path(const char *fname, const char *suffix)
 				if (val == 0)
 					continue;
 			} else
-				rsyserr(FERROR, errno, "backup mkdir %s failed", backup_dir_buf);
+				rsyserr(FERROR_XFER, errno, "backup mkdir %s failed", backup_dir_buf);
 			*name = '\0';
 			ret = False;
 			goto cleanup;
@@ -510,7 +510,7 @@ static char *backup_name(const char *fname, const char *suffix)
 	if (stringjoin(backup_dir_buf, MAXPATHLEN, parts, sizeof parts / sizeof parts[0]) < MAXPATHLEN)
 		return backup_dir_buf;
 
-	rprintf(FERROR, "backup filename too long\n");
+	rprintf(FERROR_XFER, "backup filename too long\n");
 	return NULL;
 }
 
@@ -901,7 +901,7 @@ static int make_backup_inner(const char *fname, BOOL prefer_rename)
 	if ((am_root && preserve_devices && IS_DEVICE(file->mode))
 	 || (preserve_specials && IS_SPECIAL(file->mode))) {
 		if (do_mknod_at(buf, file->mode, sx.st.st_rdev) < 0)
-			rsyserr(FERROR, errno, "mknod %s failed", full_fname(buf));
+			rsyserr(FERROR_XFER, errno, "mknod %s failed", full_fname(buf));
 		else if (DEBUG_GTE(BACKUP, 1))
 			rprintf(FINFO, "make_backup: DEVICE %s successful.\n", fname);
 		ret = 2;
@@ -918,7 +918,7 @@ static int make_backup_inner(const char *fname, BOOL prefer_rename)
 			ret = 2;
 		} else {
 			if (do_symlink_at(sl, buf) < 0)
-				rsyserr(FERROR, errno, "link %s -> \"%s\"", full_fname(buf), sl);
+				rsyserr(FERROR_XFER, errno, "link %s -> \"%s\"", full_fname(buf), sl);
 			else if (DEBUG_GTE(BACKUP, 1))
 				rprintf(FINFO, "make_backup: SYMLINK %s successful.\n", fname);
 			ret = 2;
