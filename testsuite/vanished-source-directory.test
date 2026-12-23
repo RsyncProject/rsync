@@ -1,0 +1,28 @@
+#!/bin/sh
+
+# A source directory which disappears must not stop later sources.
+
+. "$suitedir/rsync.fns"
+
+SSH="$scratchdir/src/support/lsh.sh"
+mkdir "$fromdir"
+echo one >"$fromdir/later1"
+echo two >"$fromdir/later2"
+
+for delete in --delete-before --delete-during; do
+    rm -rf "$todir"
+    mkdir "$todir" "$todir/prune" "$todir/prune/gone"
+    echo gone >"$todir/prune/gone/file"
+    # The remote side lists this source before the destination deletes it.
+    status=0
+    $RSYNC -r $delete --timeout=10 -e "$SSH" --rsync-path="$RSYNC" \
+	"lh:$todir/prune/gone/" "lh:$fromdir/" "$todir/" >"$outfile" 2>&1 || status=$?
+    cat "$outfile"
+    [ $status = 23 ] || test_fail "$delete: expected exit 23, got $status"
+    [ ! -f "$todir/file" ] || test_fail "$delete: the source did not disappear"
+    for name in later1 later2; do
+	cmp "$fromdir/$name" "$todir/$name" || test_fail "$delete: $name is missing"
+    done
+done
+
+exit 0

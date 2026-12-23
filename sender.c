@@ -423,6 +423,7 @@ void send_files(int f_in, int f_out)
 	uchar fnamecmp_type;
 	int iflags, xlen;
 	struct file_struct *file;
+	BOOL path_ok;
 	int phase = 0, max_phase = protocol_version >= 29 ? 2 : 1;
 	int itemizing = am_server ? logfile_format_has_i : stdout_format_has_i;
 	enum logcode log_code = log_before_transfer ? FLOG : FINFO;
@@ -494,8 +495,7 @@ void send_files(int f_in, int f_out)
 		} else {
 			path = slash = "";
 		}
-		if (!change_pathname(file, NULL, 0))
-			continue;
+		path_ok = change_pathname(file, NULL, 0);
 		f_name(file, fname);
 
 		if (DEBUG_GTE(SEND, 1))
@@ -506,6 +506,9 @@ void send_files(int f_in, int f_out)
 		 && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)))
 			recv_xattr_request(file, f_in);
 #endif
+
+		if (!path_ok && (!do_xfers || !(iflags & ITEM_TRANSFER)))
+			continue;
 
 		if (!(iflags & ITEM_TRANSFER)) {
 			maybe_log_item(file, iflags, itemizing, xname);
@@ -572,6 +575,12 @@ void send_files(int f_in, int f_out)
 			io_error |= IOERR_GENERAL;
 			rprintf(FERROR_XFER, "receive_sums failed\n");
 			exit_cleanup(RERR_PROTOCOL);
+		}
+		if (!path_ok) {
+			free_sums(s);
+			if (protocol_version >= 30)
+				send_msg_int(MSG_NO_SEND, ndx);
+			continue;
 		}
 
 		if (symlink_optout_allowed()) {
