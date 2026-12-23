@@ -144,6 +144,23 @@ if not re.search(r'Total file size: 1[,.]000 bytes', below_threshold):
     test_fail("-hh should preserve raw byte formatting below the binary-unit "
               f"threshold:\n{below_threshold}")
 
+# Rounding to three significant digits can carry into another digit or into
+# the next unit.
+for size, options, expected in (
+    (9_999, ('-h',), r'10[,.]0K'),
+    (99_999, ('-h',), r'100K'),
+    (999_999, ('-h',), r'1[,.]00M'),
+    (1_048_575, ('-hh',), r'1[,.]00Mi'),
+):
+    rmtree(src)
+    rmtree(TODIR)
+    makepath(src)
+    make_data_file(src / 'rounding', size)
+    rounded = out('-a', *options, '--stats', f'{src}/', f'{TODIR}/').stdout
+    if not re.search(rf'Total file size: {expected} bytes', rounded):
+        test_fail(f"{' '.join(options)} did not round {size} bytes to three "
+                  f"significant digits:\n{rounded}")
+
 # File-list counts are grouped like other counts, and never get a unit suffix.
 rmtree(src)
 rmtree(TODIR)
