@@ -120,6 +120,14 @@
   `--delay-updates` staging directory cannot be created. The old file was kept
   but the run could report success. With `--hard-links` a failed `--inplace`
   backup could also hang.
+- Send a hard-linked file again when its data failed verification and other
+  members of the group are waiting for it. Previously it kept the wrong data
+  and the other members were missing while the run reported success or hung.
+- Finish hard-linked files which are still being sent before ending a transfer
+  without incremental recursion. A file which could not be opened or had to be
+  sent again could end the run with a protocol error.
+- Continue with later sources after a source directory disappears during a
+  transfer. Everything after it was skipped before.
 - Return exit code 23 from `--read-batch` when a file fails verification and
   the batch has no resend for it. The run could hang or, without incremental
   recursion, report success (#1248).
