@@ -5,13 +5,15 @@
 Version | Support
 --- | ---
 Current stable line | Security and correctness fixes
-3.2.x LTS | Security fixes only
+3.2.x LTS | Security fixes and serious bug fixes
 Other releases | Unsupported
 
 The `lts/3.2` branch is based on rsync 3.2.7 and receives fixes for
-vulnerabilities which affect that line. It does not receive new features,
-performance changes or general bug fixes except where a change is required to
-apply or verify a security fix.
+vulnerabilities and serious bugs which affect that line. A serious bug can lose
+or corrupt data, stop a transfer or report success after a failure. Regressions
+within the line also qualify. It does not receive new features, performance
+changes or other bug fixes except where a change is required to apply or verify
+one of these fixes.
 
 The Rsync Project maintainers own this branch. The line has no indefinite
 support guarantee. Its retirement date will be announced at least six months
