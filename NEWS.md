@@ -86,7 +86,7 @@
 - Preserve directories and their requested attributes in `--backup-dir`
   when removing them during a deletion pass. Leave the original directory
   in place if its backup fails.
-- Treat xattr copy errors as file-copy failures. Refuse an in-place delta
+- Treat xattr copy errors as failed backups. Refuse an in-place delta
   update before changing its destination when copying the backup fails to
   write, copy xattrs or close.
 - Skip Solaris doors and event ports and BSD whiteouts instead of aborting the
