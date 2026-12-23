@@ -1,0 +1,27 @@
+#!/bin/sh
+
+# An update which is thrown away must not be reported as a success.
+
+. "$suitedir/rsync.fns"
+
+mkdir "$fromdir"
+echo new >"$fromdir/file"
+suffix=`awk 'BEGIN { for (i = 0; i < 8192; i++) printf "x" }'`
+
+refused() {
+    label="$1"
+    shift
+    rm -rf "$todir"
+    mkdir "$todir"
+    echo older >"$todir/file"
+    status=0
+    $RSYNC -a "$@" "$fromdir/" "$todir/" || status=$?
+    [ $status = 23 ] || test_fail "$label: expected exit 23, got $status"
+    [ "`cat "$todir/file"`" = older ] || test_fail "$label: the file was replaced"
+}
+
+refused 'missing partial directory' --delay-updates --partial-dir="$scratchdir/missing/partial"
+refused 'in-place backup' --inplace --whole-file --backup --suffix="$suffix"
+refused 'in-place delta backup' --inplace --no-whole-file --backup --suffix="$suffix"
+
+exit 0

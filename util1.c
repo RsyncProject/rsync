@@ -500,7 +500,7 @@ int copy_file(const char *source, const char *dest, int tmpfilefd, mode_t mode)
 
 	if (do_fsync && fsync(ofd) < 0) {
 		int save_errno = errno;
-		rsyserr(FERROR, errno, "fsync failed on %s", full_fname(dest));
+		rsyserr(FERROR_XFER, errno, "fsync failed on %s", full_fname(dest));
 		close(ofd);
 		close(ifd);	/* ifd is held open until after the xattr copy below */
 		errno = save_errno;

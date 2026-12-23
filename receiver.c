@@ -1196,7 +1196,7 @@ int recv_files(int f_in, int f_out, char *local_name)
 			}
 		} else if (keep_partial && partialptr && (!one_inplace || delay_updates)) {
 			if (!handle_partial_dir(partialptr, PDIR_CREATE)) {
-				rprintf(FERROR,
+				rprintf(FERROR_XFER,
 					"Unable to create partial-dir for %s -- discarding %s.\n",
 					local_name ? local_name : f_name(file, NULL),
 					recv_ok ? "completed file" : "partial file");
