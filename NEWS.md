@@ -142,6 +142,10 @@
   for the authenticated account rather than another account sharing its UID.
   When an `@group` rule is reached, refuse a real account if its group lookup
   fails instead of using a later fallback rule.
+- Apply daemon filter rules on macOS to the name stored on disk as well as the
+  requested name. On any filesystem that ignores case or Unicode form, another
+  spelling of an excluded name could bypass the rule. Other platforms still
+  check only the requested name.
 
 ## 3.5 maintenance line
 
