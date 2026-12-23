@@ -17,6 +17,7 @@ metadata(features={'dac_restriction', 'hardlinks', 'nonroot'}, transports={'pipe
 if os.geteuid() == 0:
     test_skipped('root can open a mode-000 source file', capability='nonroot')
 
+protocol = forced_protocol()
 base = SCRATCHDIR / 'hard-links-open-error'
 rmtree(base)
 source = base / 'source'
@@ -77,6 +78,7 @@ def transfer(source_dir, destination, expected, *options):
               for path in destination.rglob('*') if path.is_file()}
     if actual != expected:
         test_fail(f'{name}: unexpected destination files: {actual!r}')
+    return output
 
 
 for name, options in (('incremental', ()), ('non-incremental', ('--no-inc-recursive',))):
@@ -92,6 +94,23 @@ for name, options in (('incremental', ()), ('non-incremental', ('--no-inc-recurs
 transfer(source, make_destination('missing-waiters'),
          dict(c1=old_data, other=separate_data))
 
+subdirectory = source / 'sub'
+subdirectory.mkdir()
+os.link(source / 'c1', subdirectory / 'c4')
+members = ('c1', 'c2', 'c3', 'sub/c4')
+for name, options in (('missing-incremental', ()),
+                      ('missing-non-incremental', ('--no-inc-recursive',))):
+    destination = base / name
+    destination.mkdir()
+    output = transfer(source, destination, {'other': separate_data}, *options)
+    # Protocol 29 does not report a failed source open to the generator
+    if protocol is None or protocol >= 30:
+        for member in members:
+            if f'"{source / member}"' not in output:
+                test_fail(f'{name}: {member} was not tried: {output!r}')
+(subdirectory / 'c4').unlink()
+subdirectory.rmdir()
+
 destination = make_destination('skipped-replacement')
 seed(destination, 'c2', newer_data, newer_time)
 transfer(source, destination,
@@ -99,7 +118,6 @@ transfer(source, destination,
 if (destination / 'c2').stat().st_mtime != newer_time:
     test_fail('skipped-replacement: --update changed the newer file timestamp')
 
-protocol = forced_protocol()
 if protocol is None or protocol >= 30:
     os.link(source / 'c1', source / 'c4')
     destination = make_destination('later-basis')
