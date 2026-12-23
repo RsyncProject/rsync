@@ -1,0 +1,31 @@
+#!/bin/sh
+
+# A hard-linked file which fails verification must be sent again, whichever
+# member of its group it is.
+
+. "$suitedir/rsync.fns"
+
+members='f1 f2 f3 f4'
+mkdir "$fromdir"
+awk 'BEGIN { for (i = 0; i < 1000; i++) print "source data" }' >"$fromdir/f1"
+for name in f2 f3 f4; do
+    ln "$fromdir/f1" "$fromdir/$name" || test_skipped "Can't create hard links"
+done
+
+for option in --inc-recursive --no-inc-recursive; do
+    for existing in $members; do
+	rm -rf "$todir"
+	mkdir "$todir"
+	# A different prefix makes --append-verify fail and send the file again.
+	echo 'different prefix' >"$todir/$existing"
+	$RSYNC -aH --append-verify $option --timeout=10 "$fromdir/" "$todir/" \
+	    || test_fail "$option, $existing: rsync failed"
+	for name in $members; do
+	    cmp "$fromdir/f1" "$todir/$name" || test_fail "$option, $existing: $name is wrong"
+	done
+	count=`ls -i "$todir" | awk '{ print $1 }' | sort -u | wc -l`
+	[ $count = 1 ] || test_fail "$option, $existing: the members are not hard links to one file"
+    done
+done
+
+exit 0
