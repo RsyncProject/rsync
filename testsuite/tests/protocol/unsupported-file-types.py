@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import time
 
 from harness import metadata
@@ -13,6 +14,7 @@ metadata(features={'tcp'}, transports={'tcp'}, tags={'protocol', 'regression'})
 PORTS = 13015, 13016
 require_tcp('the protocol sender requires TCP')
 claim_ports(*PORTS)
+identity = 'uid = 0\ngid = 0\n' if os.getuid() == 0 else ''
 
 
 def receive(name, port, modes):
@@ -23,7 +25,7 @@ def receive(name, port, modes):
     config.write_text(f'''pid file = {SCRATCHDIR}/{name}.pid
 use chroot = no
 log file = {log}
-
+{identity}
 [module]
     path = {module}
     read only = no
