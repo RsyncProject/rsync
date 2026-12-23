@@ -59,9 +59,44 @@
   SHA-256 support. Default negotiation is unchanged.
 - Add `--skip-dir-with` to omit source directories marked by a regular file
   in recursive local copies without deletion.
+- Add receiver-side `--time-only` for archives that preserve a source file's
+  modification time while storing its data in another form (#719).
+- Add `--ignore-non-existing-directory` to skip source directories which do not
+  exist at the destination while still adding files to those which do (#595).
+- Accept `--files-from` with one source and no destination to list the
+  selected entries (#473).
+- Let rrsync senders skip missing operands with `--ignore-missing-args`.
+  Refuse the transfer if every operand is missing (#1174).
+- Verify IP address certificates in `rsync-ssl` with OpenSSL and accept IPv6
+  addresses (#1036).
+- Accept PROXY protocol headers on filesystem-named Unix sockets when
+  `unix:` or `*` is listed as a trusted proxy (#1205).
+- Add `--with-rsyncd-distconf` to build a daemon which reads a vendor
+  configuration when `/etc/rsyncd.conf` is absent (#551).
+- Provide an optional systemd drop-in which restricts the daemon's process
+  execution (#800).
+- Use NEON for rolling checksums on AArch64 and SVE on AArch64 Linux where the
+  CPU supports it (#1233, #1242).
+- Store block checksums at their transmitted width to reduce the sender's
+  memory use on large files (#1232).
+- Use `getentropy()` for temporary file names where available instead of
+  opening `/dev/urandom` for each file (#1163).
+- Allow builds from source trees without the bundled popt and zlib (#608).
 
 ## Bug fixes
 
+- Preserve the existing destination prefix during sparse resumes with
+  `--append` or `--append-verify`.
+- Fix locale-dependent option and daemon keyword matching and parse fractional
+  sizes exactly.
+- Preserve complete logfile records and escape undecodable bytes (#1162).
+- Copy every child directory when a source directory is read-only and
+  modification times are not preserved (#609).
+- Reject user and group IDs which are too large instead of using a truncated
+  value in `--chown`, `--usermap` and `--groupmap` (#1237).
+- Reject units, decimals and overflow in `--stop-after` and overflow in
+  `--stop-at` instead of stopping at the wrong time (#1206, #1223).
+- Exit successfully from a daemon connection which only lists modules (#639).
 - Do not let a vanished source file (exit 24) hide a separate transfer error
   (exit 23), such as a failure to write a file's extended attributes.
 
@@ -112,18 +147,6 @@
 
 Release notes for compatible fixes and incremental improvements are maintained
 in the [stable/3.5 NEWS](https://github.com/RsyncProject/rsync/blob/stable/3.5/NEWS.md).
-
-### Pending 3.5.3 backports
-
-- Preserve the existing destination prefix during sparse resumes with
-  `--append` or `--append-verify`.
-- Reduce repeated basis-directory traversal in non-daemon `--link-dest`
-  transfers (#1180).
-- Fix locale-dependent option and daemon keyword matching and parse fractional
-  sizes exactly.
-- Preserve complete logfile records and escape undecodable bytes (#1162).
-- Add receiver-side `--time-only` for archives that preserve a source file's
-  modification time while storing its data in another form (#719).
 
 # NEWS for rsync 3.5.2 (4 Nov 2026)
 
