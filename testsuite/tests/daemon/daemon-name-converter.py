@@ -16,6 +16,9 @@ from harness.rsync import rsync_argv
 
 metadata(features={'ownership'}, transports={'pipe', 'tcp'})
 
+if os.geteuid() != 0:
+    test_skipped('only root maps names to other accounts', capability='ownership')
+
 rmtree(FROMDIR)
 make_tree(FROMDIR, depth=2)
 destination = SCRATCHDIR / 'destination'
