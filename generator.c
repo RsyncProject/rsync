@@ -2378,7 +2378,9 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 
 #ifdef SUPPORT_HARD_LINKS
-	if (preserve_hard_links && F_HLINK_NOT_FIRST(file)
+	/* A file requested earlier leads its group. F_HL_PREV() then points to
+	 * the members waiting for it, so a redo must not wait for them */
+	if (preserve_hard_links && F_HLINK_NOT_FIRST(file) && !(file->flags & FLAG_FILE_SENT)
 	 && hard_link_check(file, ndx, fname, statret, &sx, itemizing, code))
 		goto cleanup;
 #endif
@@ -2685,7 +2687,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 
 	if (statret != 0) {
 #ifdef SUPPORT_HARD_LINKS
-		if (!replacing_hlink && preserve_hard_links && F_HLINK_NOT_LAST(file)) {
+		if (!replacing_hlink && preserve_hard_links && F_HLINK_NOT_LAST(file)
+		 && !(file->flags & FLAG_FILE_SENT)) {
 			file->flags |= FLAG_HLINK_WAIT;
 			cur_flist->in_progress++;
 			goto cleanup;
@@ -2789,7 +2792,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	  pretend_missing:
 		/* pretend the file didn't exist */
 #ifdef SUPPORT_HARD_LINKS
-		if (!replacing_hlink && preserve_hard_links && F_HLINK_NOT_LAST(file)) {
+		if (!replacing_hlink && preserve_hard_links && F_HLINK_NOT_LAST(file)
+		 && !(file->flags & FLAG_FILE_SENT)) {
 			file->flags |= FLAG_HLINK_WAIT;
 			cur_flist->in_progress++;
 			goto cleanup;
