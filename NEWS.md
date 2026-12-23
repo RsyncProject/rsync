@@ -35,6 +35,15 @@ features and retains protocol 31.
 - Fixed hangs and aborted transfers with `--hard-links` after a hard link
   cannot be created, a source file cannot be opened, a transfer fails or an
   `--inplace` backup fails (#741).
+- Sent a hard-linked file again when its data failed verification and other
+  members of the group were waiting for it. Previously it kept the wrong data
+  and the other members were missing while the run reported success or hung.
+- Finished hard-linked files which are still being sent before ending a transfer
+  without incremental recursion. The run could end with a protocol error.
+- Continued with later sources after a source directory disappears during a
+  transfer. Everything after it was skipped before.
+- Added the `munge symlinks` prefix when a daemon backup has to recreate a
+  symlink instead of renaming it.
 - Kept the transfer running and reported the original error when a diagnostic
   is too long to print in full.
 
