@@ -22,6 +22,7 @@ class Changes(unittest.TestCase):
     def test_documentation_selects_no_test_family(self):
         for paths in (['README.md'], ['SECURITY.md', '.github/INTEROPERABILITY.md'],
                       ['INSTALL.md', 'NEWS.md', '.github/FUNDING.yml'],
+                      ['AGENTS.md', 'CONTRIBUTING.md'],
                       ['README.md', 'SECURITY.md', 'rsync-web/security.html', 'rsync-web/bug-tracking.html'],
                       ['rsync-web/header.html', 'rsync-web/tech_report/tech_report.css', 'rsync-web/bar1.jpg']):
             with self.subTest(paths=paths):
@@ -115,7 +116,7 @@ class Changes(unittest.TestCase):
         pr, _, pr_jobs = (workflows / 'ci-pr.yml').read_text().partition('\njobs:\n')
         self.assertTrue(master_jobs)
         self.assertEqual(master_jobs, pr_jobs)
-        self.assertIn('    branches: [master]', master.splitlines())
+        self.assertIn('    branches: [master, stable/3.5]', master.splitlines())
         self.assertIn('  queue: max', master.splitlines())
         self.assertIn("  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' "
                       "&& 'master' || format('run-{0}', github.run_id) }}", master.splitlines())
