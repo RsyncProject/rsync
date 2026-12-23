@@ -1,3 +1,57 @@
+# NEWS for rsync 3.2.9 (UNRELEASED)
+
+This release of the 3.2 LTS line fixes a daemon access rule, several bugs which
+could lose data or stop a transfer and four regressions in 3.2.8. It adds no
+features and retains protocol 31.
+
+## Changes in this version:
+
+### SECURITY FIXES:
+
+- Refused a daemon login that resolves to a differently spelled system account
+  when evaluating an `@group` rule. This could bypass a group `deny` or `ro`
+  rule through a later rule. Group membership is evaluated for the
+  authenticated account rather than another account sharing its UID. A failed
+  group lookup for a real account refuses the login.
+
+### BUG FIXES:
+
+- Preserved existing destination data when `--append` or `--append-verify` is
+  combined with `--sparse`. A resumed transfer could replace the existing
+  prefix with a hole.
+- Refused an `--inplace` update when its `--backup` copy cannot be completely
+  written, given its xattrs or closed. The only copy of the old data could
+  previously be overwritten after the backup had failed.
+- Kept unwritten data in order after a failed buffered write so a later flush
+  cannot repeat or skip part of a file.
+- Returned exit code 23 when an update is discarded because its backup or its
+  `--delay-updates` staging directory could not be created. The old file was
+  kept but the run could report success.
+- Reported read errors on `--files-from` input instead of treating the names
+  read so far as the complete list.
+- Returned exit code 23 from `--read-batch` when a file fails verification and
+  the batch has no resend for it. The run could hang or, without incremental
+  recursion, report success (#1248).
+- Fixed hangs and aborted transfers with `--hard-links` after a hard link
+  cannot be created, a source file cannot be opened, a transfer fails or an
+  `--inplace` backup fails (#741).
+- Kept the transfer running and reported the original error when a diagnostic
+  is too long to print in full.
+
+### REGRESSIONS FIXED FROM 3.2.8:
+
+- Tolerated a refused permission change when neither `--perms` nor
+  `--executability` was requested. This restores copies to filesystems which
+  reject chmod (#1176).
+- Skipped Solaris doors and event ports and BSD whiteouts instead of aborting
+  the transfer with an invalid file mode error (#1143).
+- Restored transfers to Android shared storage, where a parent directory can
+  be opened but not inspected (#1170).
+- Restored transfers whose relative names fit but whose full path is longer
+  than the system limit (#1238).
+
+------------------------------------------------------------------------------
+
 # NEWS for rsync 3.2.8 (15 Nov 2026)
 
 This is the first release in the 3.2 LTS line. It supersedes rsync 3.2.7 and
