@@ -1,0 +1,37 @@
+#!/bin/sh
+
+# A batch cannot resend a file which fails verification. Report that instead
+# of waiting for it or claiming success.
+
+. "$suitedir/rsync.fns"
+
+new="$scratchdir/new"
+batch="$scratchdir/batch"
+awk 'BEGIN { for (i = 0; i < 30000; i++) printf "line %d\n", i }' >"$new"
+
+for option in --inc-recursive --no-inc-recursive --delay-updates; do
+    rm -rf "$fromdir" "$todir" "$batch" "$batch.sh"
+    for name in changed intact; do
+	makepath "$fromdir/$name" "$todir/$name"
+	cp "$new" "$todir/$name/file"
+	(cat "$new"; echo end) >"$fromdir/$name/file"
+	touch -t 200001010000 "$todir/$name/file"
+    done
+    $RSYNC -a $option --no-whole-file --only-write-batch="$batch" "$fromdir/" "$todir/" \
+	|| test_fail "$option: could not write the batch"
+
+    # The batch now copies a block which this file no longer has.
+    sed '1s/line/LINE/' "$new" >"$todir/changed/file"
+    touch -t 200001010000 "$todir/changed/file"
+    cp "$todir/changed/file" "$scratchdir/damaged"
+
+    status=0
+    $RSYNC -a $option --read-batch="$batch" "$todir/" || status=$?
+    [ $status = 23 ] || test_fail "$option: expected exit 23, got $status"
+    cmp "$scratchdir/damaged" "$todir/changed/file" \
+	|| test_fail "$option: the unverified update replaced the file"
+    cmp "$fromdir/intact/file" "$todir/intact/file" \
+	|| test_fail "$option: the other update was not applied"
+done
+
+exit 0
