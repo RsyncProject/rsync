@@ -28,9 +28,14 @@ def test(context: TestContext):
     daemon_peer = ("env REMOTE_HOST=127.0.0.1 SSH_CLIENT='127.0.0.1 1 2' "
                    f"SSH_CONNECTION='127.0.0.1 1 127.0.0.1 2' {peer} --config={shlex.quote(str(conf))}")
 
+    # 2.6.0 writes its exit message after the client has finished and returns 12
+    # if the pipe has closed. Keep reading so that it returns its real status.
+    drain = ('sh -c \'{ "$@"; echo $? >"$0"; } | { cat; cat >/dev/null; }; exit "$(cat "$0")"\' '
+             f'{shlex.quote(str(context.scratch / "peer-status"))}')
+
     causes = (('vanished', True, False, 24), ('partial', False, True, 23), ('mixed', True, True, 23))
-    modes = [('shell', f'lh:{root}/', (f'--rsync-path={peer}',), causes),
-             ('daemon27', 'lh::files/', ('--protocol=27', f'--rsync-path={daemon_peer}'), causes)]
+    modes = [('shell', f'lh:{root}/', (f'--rsync-path={drain} {peer}',), causes),
+             ('daemon27', 'lh::files/', ('--protocol=27', f'--rsync-path={drain} {daemon_peer}'), causes)]
     if RSYNC == RSYNC_PEER:
         # The current daemon uses the generic error tag at protocol 27. Without
         # its exit status the client must not turn that notification into success.
