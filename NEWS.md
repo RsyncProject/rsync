@@ -24,12 +24,156 @@
   during `--copy-links` transfers.
 - Changed to `/` immediately after a module chroot, before selecting an inner
   module directory. A failed working-directory reset aborts the connection.
+- Preserved existing destination data when `--append` or `--append-verify` is
+  combined with `--sparse`. A resumed transfer could replace the existing
+  prefix with a hole.
+- Refused an `--inplace` update when its `--backup` copy cannot be completely
+  written, given its xattrs or closed. The only copy of the old data could
+  previously be overwritten after the backup had failed.
+- Returned exit code 23 when an update is discarded because its backup or its
+  `--delay-updates` staging directory could not be created. The old file was
+  kept but the run could report success.
+- Reported `--delete-delay` failures which leave queued deletions undone.
+  Without incremental recursion a failed queue falls back to
+  `--delete-after`.
+- Reported read errors on `--files-from` input instead of treating the names
+  read so far as the complete list.
+- Returned exit code 23 rather than 24 when a transfer error and a vanished
+  source file occur in the same run.
+- Returned exit code 23 from `--read-batch` when a file fails verification and
+  the batch has no resend for it. The run could hang or, without incremental
+  recursion, report success (#1248).
+- Kept unwritten data in order after a failed buffered write so a later flush
+  cannot repeat or skip part of a file.
+- Fixed hangs with `--hard-links` after a source file cannot be opened, a
+  transfer fails or an `--inplace` backup fails.
+- Finished hard-linked files which are still being sent before ending a transfer
+  without incremental recursion. A file which could not be opened or had to be
+  sent again could end the run with a protocol error.
+- Sent a hard-linked file again when its data failed verification and other
+  members of the group were waiting for it. Previously it kept the wrong data
+  and the other members were missing while the run reported success or hung.
+- Continued with later sources after a source directory disappears during a
+  transfer. Everything after it was skipped before.
+- Preserved directories and their requested attributes in `--backup-dir` when
+  removing them during a deletion pass. The original directory is left in place
+  if its backup fails.
+- Tolerated a refused permission change when neither `--perms` nor
+  `--executability` was requested. This restores copies to filesystems which
+  reject chmod.
+- Skipped Solaris doors and event ports and BSD whiteouts instead of aborting
+  the transfer with an invalid file mode error (#1143).
+- Restored transfers to Android shared storage, where a parent directory can
+  be opened but not inspected. These have failed since 3.5.0 (#1170).
+- Refused a daemon login that resolves to a differently spelled system account
+  when evaluating an `@group` rule. This could bypass a group `deny` or `ro`
+  rule through a later rule. Group membership is evaluated for the
+  authenticated account rather than another account sharing its UID. A failed
+  group lookup for a real account refuses the login.
+- Kept human-readable numbers at three significant digits when rounding
+  carries. 9,999 bytes is now `10.0K` rather than `10.00K` and 999,999 bytes
+  is `1.00M` rather than `1000K` (#1249).
+- Restored the speed of non-daemon `--link-dest` transfers, which had been
+  much slower since 3.5.0 because each lookup walked the whole basis path
+  again (#1180).
+- Restored nested Unix sockets under `--specials` on platforms such as FreeBSD
+  where rsync can bind through a checked destination directory (#1209).
+- Copied every child directory when a source directory is read-only and
+  modification times are not preserved (#609).
+- Added the `munge symlinks` prefix when a daemon backup has to recreate a
+  symlink instead of renaming it.
+- Rejected user and group IDs which are too large instead of using a truncated
+  value in `--chown`, `--usermap` and `--groupmap` (#1237).
+- Rejected units, decimals and overflow in `--stop-after` and overflow in
+  `--stop-at` instead of stopping at the wrong time (#1206, #1223).
+- Sent keepalives while hashing files for `--checksum` so large files no longer
+  reach the peer's `--timeout`. Client uploads using protocols below 30 cannot
+  send them (#839).
+- Preserved complete logfile records and escaped undecodable bytes (#1162).
+- Reported buffered diagnostic and logfile write failures instead of returning
+  success after dropping output.
+- Fixed locale-dependent option and daemon keyword matching and parsed
+  fractional sizes exactly.
+- Fixed user xattr transfers on NetBSD and a silent loss of xattrs on Cygwin
+  when the name list did not fit the initial buffer. Growing an existing xattr
+  is refused on NetBSD because FFS can corrupt other attributes.
+- Resumed writes interrupted by a child process exiting, retried when another
+  process creates the same logfile and accepted filesystems which do not
+  support default ACLs.
+- Exited successfully from a daemon connection which only lists modules (#639).
+- Avoided a division by zero in `--progress` when an empty file grows during a
+  transfer.
+- Kept the `--info=progress2` time field as an estimate until the transfer ends
+  and showed `??:??:??` when data remains but nothing is moving. Without
+  incremental recursion the estimate leaves out files which needed no transfer.
 
 ### ENHANCEMENTS:
+- Added `--fuzzy-tree` to find a read-only delta basis elsewhere in the
+  destination for a missing or renamed file. File placement and deletion timing
+  are unchanged.
+- Added `--ignore-non-existing-directory` to skip source directories which do
+  not exist at the destination while still adding files to those which do
+  (#595).
+- Added `--skip-dir-with` to omit source directories marked by a regular file in
+  recursive local copies without deletion.
+- Added `--update-links` to skip newer destination symlinks independently of
+  `--update`.
+- Added `--compare-dest-per-dir` and `--copy-dest-per-dir` to reuse missing
+  regular files' bases within an existing local destination tree.
+- Added `--file-transfer-budget` to bound the logical size of regular files
+  admitted for transfer in a local copy.
+- Added `--placement-log` for local receivers to record verified regular files
+  that reached their final names.
+- Added `--chmod-dest` for fake-super backups. Physical file and directory
+  permissions can be set independently of those stored for restoration.
+- Added `--stream-source` for local FIFO transfers on supported Linux builds. An
+  exact byte count and EOF are required before a regular destination is
+  replaced.
+- Added `--preserve-nodump` to preserve the native `nodump` flag on regular
+  files and directories in local FreeBSD transfers.
+- Accepted `--files-from` with one source and no destination to list the
+  selected entries (#473).
+- Added SHA-3 (`sha3-256`, `sha3-384` and `sha3-512`) and SHA-256 (`sha256`)
+  transfer checksums for builds with OpenSSL support. Default negotiation is
+  unchanged.
+- Accepted `TCP_CONGESTION=NAME` in socket options on supported Linux builds and
+  distinguished unknown names, unavailable options and malformed values.
+- Allowed daemon modules to apply PAM account policy after rsync authentication.
+  Both build-time support and the module setting are disabled by default.
+- Accepted `unix:` in module host rules for named Unix domain sockets and PROXY
+  protocol headers on those sockets when `unix:` or `*` is listed as a trusted
+  proxy (#1164, #1205).
+- Added `--with-rsyncd-distconf` to build a daemon which reads a vendor
+  configuration when `/etc/rsyncd.conf` is absent (#551).
+- Provided an optional systemd drop-in which restricts the daemon's process
+  execution (#800).
+- Let rrsync administrators require a server-side transfer log outside the
+  restricted directory with `-log FILE`. Transfers are refused when the log
+  cannot be opened and later write failures are reported.
+- Used NEON for rolling checksums on AArch64 and SVE on AArch64 Linux where the
+  CPU supports it (#1233, #1242).
+- Reused checked directories for ordinary scans and file reads beneath a
+  verified sender root and avoided redundant stats in fresh receiver
+  directories.
 - Added socat as an `rsync-ssl` TLS transport with certificate and hostname
   verification plus client-certificate support.
+- Verified IP address certificates in `rsync-ssl` with OpenSSL and accepted
+  IPv6 addresses (#1036).
+- Added receiver-side `--time-only` for archives that preserve a source file's
+  modification time while storing its data in another form (#719).
+- Let rrsync senders skip missing operands with `--ignore-missing-args`.
+  The transfer is refused if every operand is missing (#1174).
+- Reduced the sender's memory use on large files by storing block checksums at
+  their transmitted width (#1232).
+- Used `getentropy()` for temporary file names where available instead of
+  opening `/dev/urandom` for each file (#1163).
+- Aligned names in daemon module listings where the padding fits the line
+  limit.
 
 ### BUILD AND TESTS:
+- Resolved the extra libraries needed to link a static OpenSSL and allowed
+  builds from source trees without the bundled popt and zlib (#426, #608).
+- Fixed AVX2 detection for the assembly checksum benchmark (#501).
 - Reworked test discovery, platform profiles and JSON test results. The runner
   now lives under `testsuite/` and uses Python 3.7 or later with no third-party
   Python packages.
@@ -39,14 +183,6 @@
 - Added installed-binary TLS checks, release-archive qualification and Linux
   storage tests for encrypted volumes, mount boundaries, space exhaustion,
   device transfers and `--copy-as`.
-
-### Pending 3.5.3 backports
-
-- Fix locale-dependent option and daemon keyword matching and parse fractional
-  sizes exactly.
-- Preserve complete logfile records and escape undecodable bytes (#1162).
-- Add receiver-side `--time-only` for archives that preserve a source file's
-  modification time while storing its data in another form (#719).
 
 # NEWS for rsync 3.5.2 (4 Nov 2026)
 
