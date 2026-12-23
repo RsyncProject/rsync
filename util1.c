@@ -381,7 +381,8 @@ static int unlink_and_reopen(const char *dest, mode_t mode)
  * descriptor.
  *
  * In either case, if --xattrs are being preserved, the dest file will
- * have its xattrs set from the source file.
+ * have its xattrs set from the source file.  A return of 1 means that only
+ * the xattrs could not be copied.
  *
  * This is used in conjunction with the --temp-dir, --backup, and
  * --copy-dest options. */
@@ -391,6 +392,7 @@ int copy_file(const char *source, const char *dest, int tmpfilefd, mode_t mode)
 	char buf[1024 * 8];
 	int len;   /* Number of bytes read into `buf'. */
 	OFF_T prealloc_len = 0, offset = 0;
+	int ret = 0;
 
 	/* For any hardened (non-chrooted) receiver, route the source open through
 	 * secure_relative_open so a parent-symlink on the source path (e.g.
@@ -509,8 +511,8 @@ int copy_file(const char *source, const char *dest, int tmpfilefd, mode_t mode)
 	/* Read the source xattrs through the held source fd (ifd) and set them
 	 * through ofd while both are still held, so a parent-symlink race can't
 	 * redirect the read out of tree or the write onto a file outside it. */
-	if (preserve_xattrs)
-		copy_xattrs(source, ifd, dest, ofd);
+	if (preserve_xattrs && copy_xattrs(source, ifd, dest, ofd) < 0)
+		ret = 1;
 #endif
 
 	if (close(ifd) < 0) {
@@ -525,7 +527,7 @@ int copy_file(const char *source, const char *dest, int tmpfilefd, mode_t mode)
 		return -1;
 	}
 
-	return 0;
+	return ret;
 }
 
 /* MAX_RENAMES should be 10**MAX_RENAMES_DIGITS */
@@ -636,7 +638,7 @@ int robust_rename(const char *from, const char *to, const char *partialptr,
 				operator_path_resolve = 1;
 			rc = copy_file(from, to, -1, mode);
 			operator_path_resolve = save;
-			if (rc != 0)
+			if (rc < 0)
 				return -2;
 			if (*from == '/')
 				operator_path_resolve = 1;

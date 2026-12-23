@@ -1,0 +1,31 @@
+#!/bin/sh
+
+# An --inplace update must not overwrite the only copy of a file whose backup
+# could not be written.
+
+. "$suitedir/rsync.fns"
+
+mkdir "$fromdir"
+echo new >"$fromdir/file"
+old="$scratchdir/old"
+awk 'BEGIN { for (i = 0; i < 100000; i++) printf "line %d\n", i }' >"$old"
+
+limited() {
+    (trap '' XFSZ; ulimit -f 256; "$@") 2>&1
+}
+
+if limited cp "$old" "$scratchdir/probe" >/dev/null; then
+    test_skipped "Can't limit the size of a file"
+fi
+
+for mode in --whole-file --no-whole-file; do
+    rm -rf "$todir"
+    mkdir "$todir"
+    cp "$old" "$todir/file"
+    status=0
+    limited $RSYNC -a --inplace $mode --backup "$fromdir/" "$todir/" || status=$?
+    [ $status = 23 ] || test_fail "$mode: expected exit 23, got $status"
+    cmp "$old" "$todir/file" || test_fail "$mode: the file changed after its backup failed"
+done
+
+exit 0
