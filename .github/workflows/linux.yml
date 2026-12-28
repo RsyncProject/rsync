@@ -136,6 +136,11 @@ jobs:
       - name: Storage
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.release == '24.04' && matrix.arch == 'amd64' }}
         run: sudo python3 -B -S testsuite/tools/check-storage.py --binary "$PWD/rsync" --output "$PWD/test-results/root/storage"
+      - name: Build archived peers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.release == '24.04' && matrix.arch == 'amd64' }}
+        run: |
+          sh .github/scripts/ubuntu-apt.sh install -y autoconf
+          old_versions/build.sh 3.1.3 3.2.7 3.4.1 3.5.0
       - name: Tests (root pipe)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: sudo python3 -S testsuite/tools/check.py "$PWD" "$PWD/rsync" "pipe,root,${{ matrix.profiles }}" "$PWD/test-results/root/pipe" -j8

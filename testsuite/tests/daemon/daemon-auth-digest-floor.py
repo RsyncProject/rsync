@@ -7,7 +7,6 @@ from harness.daemon_config import write_daemon_conf
 from harness.daemon import start_test_daemon
 from harness.environment import FROMDIR, RSYNC, SCRATCHDIR, SRCDIR
 from harness.filesystem import make_tree, makepath, rmtree
-from harness.profile import archived_peer_supported_here
 from harness.process import split_rsync_cmd
 from harness.results import test_fail, test_skipped
 from harness.rsync import rsync_argv, run_rsync
@@ -73,25 +72,9 @@ if proc.returncode == 0 or 'auth failed' not in proc.stderr:
               f"transfer failure: rc={proc.returncode} stderr={proc.stderr!r}")
 
 old_rsync = SRCDIR / 'old_versions' / 'rsync_3.1.3'
-if not old_rsync.is_file() or not os.access(old_rsync, os.X_OK):
+if not old_rsync.is_file():
     print("daemon auth-digest floor: strong client accepted, bad-floor refused; "
-          "skipped the md5-downgrade case (no old_versions/rsync_3.1.3 here)")
-    raise SystemExit(0)
-
-if not archived_peer_supported_here(old_rsync):
-    print("daemon auth-digest floor: strong client accepted, bad-floor refused; "
-          "skipped the md5-downgrade case (archived peer targets another OS or architecture)")
-    raise SystemExit(0)
-
-try:
-    probe = subprocess.run([str(old_rsync), '--version'],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    runs = probe.returncode == 0 and 'version 3.1.3' in probe.stdout
-except OSError:
-    runs = False
-if not runs:
-    print("daemon auth-digest floor: strong client accepted, bad-floor refused; "
-          "skipped the md5-downgrade case (rsync_3.1.3 does not run on this OS/arch)")
+          "skipped the md5-downgrade case (old_versions/build.sh 3.1.3 builds its client)")
     raise SystemExit(0)
 
 proc = push('nofloor', nofloordir, rsync_cmd=str(old_rsync))

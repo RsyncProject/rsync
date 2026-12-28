@@ -1,14 +1,15 @@
-The rsync_* files are static Linux X86-64 binaries for mixed-version tests. We run them only in isolated test environments because they contain historical defects.
-
-Optional test subcases check the host operating system and architecture before probing these executables. A foreign static binary must not be run merely to discover that it is unavailable.
-
-binaries.json records each binary's SHA-256, release commit, protocol and build inputs. Peer profiles under testsuite/profiles identify the releases; test metadata determines which checks apply. The runner checks binary hashes, version banners and release tags before using an archived peer.
-
-To rebuild a release:
+The mixed-version tests run old rsync releases against the current one. build.sh builds those releases from the commits in releases.txt:
 ```sh
-old_versions/build_static.sh 3.2.7
+old_versions/build.sh
 ```
 
-The script builds from the release tag and checks architecture, static linkage, local copying and a stdio-daemon transfer before replacing the binary. RSYNC_REPO selects another source checkout and RSYNC_OUTPUT selects a separate output file.
+Name the releases to build only some of them. The ordinary tests use four and skip their mixed-version cases when these are missing:
+```sh
+old_versions/build.sh 3.1.3 3.2.7 3.4.1 3.5.0
+```
 
-Build adjustments accommodate older Autoconf inputs and libc declarations. OpenSSL, IDN and _FORTIFY_SOURCE are disabled. When replacing a binary, update its manifest entry and run the tests in both executable roles over pipe and TCP.
+The script needs Linux, Autoconf, Perl and a clone with its full history. Each release is built with the host's compiler and libraries because a static binary built elsewhere can crash when its glibc loads the host's name service modules.
+
+Build adjustments accommodate older Autoconf inputs and libc declarations. OpenSSL, IDN and _FORTIFY_SOURCE are disabled. The releases contain known defects so run them only in isolated test environments.
+
+To add a release, list its commit in releases.txt and add a matching profile under testsuite/profiles.

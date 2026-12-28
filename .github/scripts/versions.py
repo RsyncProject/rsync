@@ -7,7 +7,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'testsuite'))
 from harness.check_recipe import check_command
-from harness.profile import load_binaries
 
 
 def main():
@@ -19,7 +18,7 @@ def main():
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     archive = Path('old_versions')
-    records = load_binaries(archive)
+    versions = [line.split()[0] for line in (archive / 'releases.txt').read_text().splitlines()]
     current = Path(args.current).resolve(strict=True)
     status = 0
     active = None
@@ -38,11 +37,8 @@ def main():
 
     previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        for name in sorted(records, key=lambda value: tuple(
-                int(part) for part in value[len('rsync_'):].split('.'))):
-            peer = archive / name
-            peer.chmod(peer.stat().st_mode | 0o111)
-            version = peer.name[len('rsync_'):]
+        for version in versions:
+            peer = archive / f'rsync_{version}'
             profile = 'peer-' + version
             primary, secondary = ((peer.resolve(), current) if args.role == 'primary'
                                   else (current, peer.resolve()))
