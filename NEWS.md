@@ -1,3 +1,7 @@
+# NEWS for rsync 4.0.0 (UNRELEASED)
+
+## Changes in this version:
+
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 
 ## Changes in this version:

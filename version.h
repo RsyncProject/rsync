@@ -1,2 +1,2 @@
-#define RSYNC_VERSION "3.5.3"
+#define RSYNC_VERSION "4.0.0dev"
 #define MAINTAINER_TZ_OFFSET 10.0
