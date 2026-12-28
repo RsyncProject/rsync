@@ -85,7 +85,7 @@ manipulate ACLs and to run the rsync testsuite.
 
 Install the PAM development library and configure with `--enable-pam` to allow
 daemon modules to opt in to PAM account checks. Configure the system's `rsync`
-PAM service before setting `use pam = yes` in [rsyncd.conf](rsyncd.conf.5.md).
+PAM service before setting `use pam = yes` in [rsyncd.conf](https://download.samba.org/pub/rsync/rsyncd.conf.5).
 
 ## Xattr support
 
