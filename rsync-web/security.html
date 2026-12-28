@@ -39,13 +39,33 @@ migration. Broad rewrites, removals and compatibility breaks belong in the next
 major release. The 3.2 LTS line receives only security
 fixes and fixes for serious bugs.
 
-<p>Use 3.5.2 for the current stable line. Users who must remain on the 3.2 line
-should use 3.2.8. Other releases are unsupported upstream.
+<p>Use 3.5.3 for the current stable line. Users who must remain on the 3.2 line
+should use 3.2.9. Other releases are unsupported upstream.
 
 <p>If you cannot upgrade, the advisories below give the affected versions and
 the conditions each issue needs. Several are only reachable in a non-default
 configuration, and some of the older ones can be mitigated from rsyncd.conf
 without an upgrade.
+
+<p><a name="s3_5_3"></a><hr>
+<h3>Security fixes in 3.5.3</h3>
+<i class=date>29 December 2026</i>
+
+<p>Rsync 3.5.3 fixes two ways past the "auth users" rules of a daemon module.
+Both need a
+password which the module accepts. The 3.2 LTS line is fixed in
+<a href="https://github.com/RsyncProject/rsync/releases/tag/v3.2.9">3.2.9</a>.
+
+<ul>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-155834">CVE-2026-155834</a>
+(MEDIUM) &mdash; a user can skip their own "deny" or "ro" rule by changing the
+case of their username, where the system's account lookup ignores case and the
+module also has a group rule.
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-155835">CVE-2026-155835</a>
+(MEDIUM) &mdash; where two accounts share a UID, a group rule can check the
+wrong account. A user can gain the other account's access or skip a "deny" or
+"ro" rule for their own group.
+</ul>
 
 <p><a name="s3_2_8"></a><hr>
 <h3>Security fixes in 3.2.8</h3>

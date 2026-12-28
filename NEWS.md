@@ -1,6 +1,22 @@
-# NEWS for rsync 3.5.3 (UNRELEASED)
+# NEWS for rsync 3.5.3 (29 Dec 2026)
 
 ## Changes in this version:
+
+### SECURITY FIXES:
+- CVE-2026-155834 (MEDIUM): A daemon user could skip their own `deny` or `ro`
+  rule in `auth users` by changing the case of their username. Rsync matches
+  usernames exactly but the system's account lookup may ignore case. With
+  `alice:deny, @staff`, logging in as `ALICE` with the password for `@staff`
+  was accepted. A username which differs from the account's own spelling is now
+  refused when an `@group` rule is reached. Reported by Christopher Meng
+  (cicku).
+- CVE-2026-155835 (MEDIUM): Daemon `@group` rules could check the groups of the
+  wrong account when accounts share a UID. A user could gain access given to
+  the other account or skip a `deny` or `ro` rule for their own group. Groups
+  are now looked up by the username which logged in. Reported by Zinan Wei
+  (weizn11).
+- Refused a daemon login when the group lookup for a real account fails instead
+  of skipping the `@group` rule and continuing to a later one.
 
 ### BUG FIXES:
 - Treated unsupported no-follow symlink chmod operations as skipped rather than
@@ -65,11 +81,6 @@
   the transfer with an invalid file mode error (#1143).
 - Restored transfers to Android shared storage, where a parent directory can
   be opened but not inspected. These have failed since 3.5.0 (#1170).
-- Refused a daemon login that resolves to a differently spelled system account
-  when evaluating an `@group` rule. This could bypass a group `deny` or `ro`
-  rule through a later rule. Group membership is evaluated for the
-  authenticated account rather than another account sharing its UID. A failed
-  group lookup for a real account refuses the login.
 - Kept human-readable numbers at three significant digits when rounding
   carries. 9,999 bytes is now `10.0K` rather than `10.00K` and 999,999 bytes
   is `1.00M` rather than `1000K` (#1249).
@@ -6023,6 +6034,7 @@ to develop and test fixes.
 
 | RELEASE DATE | VER.   | DATE OF COMMIT\* | PROTOCOL    |
 |--------------|--------|------------------|-------------|
+| 29 Dec 2026  | 3.5.3  |                  | 33          |
 | 04 Nov 2026  | 3.5.2  |                  | 33          |
 | 21 Sep 2026  | 3.5.1  | 21 Sep 2026      | 33          |
 | 13 Aug 2026  | 3.5.0  |                  | 32          |
