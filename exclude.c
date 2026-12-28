@@ -210,6 +210,8 @@ static uchar cur_elide_value = REMOTE_RULE;
  * values (so we can pop back to them later) and set the tail to NULL.
  */
 
+static void free_filter_index(filter_rule_list *listp);
+
 static void teardown_mergelist(filter_rule *ex)
 {
 	int j;
@@ -223,6 +225,7 @@ static void teardown_mergelist(filter_rule *ex)
 			ex->u.mergelist->debug_type);
 	}
 
+	free_filter_index(ex->u.mergelist);
 	free(ex->u.mergelist->debug_type);
 	free(ex->u.mergelist);
 
@@ -400,6 +403,7 @@ static void add_rule(filter_rule_list *listp, const char *pat, unsigned int pat_
 		listp->tail->next = rule;
 		listp->tail = rule;
 	}
+	free_filter_index(listp);
 }
 
 /* If the wildcards failed, the remote shell might give us a file matching the literal
@@ -440,6 +444,7 @@ static void maybe_add_literal_brackets_rule(filter_rule const *based_on, int arg
 
 	rule->next = implied_filter_list.head;
 	implied_filter_list.head = rule;
+	free_filter_index(&implied_filter_list);
 	if (DEBUG_GTE(FILTER, 3)) {
 		rprintf(FINFO, "[%s] add_implied_include(%s%s)\n", who_am_i(), rule->pattern,
 			rule->rflags & FILTRULE_DIRECTORY ? "/" : "");
@@ -585,6 +590,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 				rule->next = implied_filter_list.head;
 				implied_filter_list.head = rule;
 			}
+			free_filter_index(&implied_filter_list);
 			if (DEBUG_GTE(FILTER, 3))
 				rprintf(FINFO, "[%s] add_implied_include(%s)\n", who_am_i(), arg);
 			if (saw_live_open_brkt)
@@ -615,6 +621,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 					R_rule->u.slash_cnt = --sub_slash_cnt;
 					R_rule->next = implied_filter_list.head;
 					implied_filter_list.head = R_rule;
+					free_filter_index(&implied_filter_list);
 					if (DEBUG_GTE(FILTER, 3)) {
 						rprintf(FINFO, "[%s] add_implied_include(%s/)\n",
 							who_am_i(), R_rule->pattern);
@@ -660,6 +667,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 		rule->u.slash_cnt = slash_cnt + 1;
 		rule->next = implied_filter_list.head;
 		implied_filter_list.head = rule;
+		free_filter_index(&implied_filter_list);
 		if (DEBUG_GTE(FILTER, 3))
 			rprintf(FINFO, "[%s] add_implied_include(%s)\n", who_am_i(), rule->pattern);
 		if (saw_live_open_brkt)
@@ -684,6 +692,7 @@ static void pop_filter_list(filter_rule_list *listp)
 
 	listp->head = inherited;
 	listp->tail = NULL;
+	free_filter_index(listp);
 }
 
 /* This returns an expanded (absolute) filename for the merge-file name if
@@ -830,6 +839,7 @@ static BOOL setup_merge_file(int mergelist_num, filter_rule *ex,
 			 * mergelists they defined.  Otherwise pop_local_filters
 			 * may crash trying to restore nonexistent state for
 			 * those mergelists. */
+			free_filter_index(lp);
 			free_filters(lp->head);
 			lp->head = NULL;
 		}
@@ -881,6 +891,7 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 		if (!ex)
 			continue;
 		memcpy(&push->mergelists[i], ex->u.mergelist, sizeof (filter_rule_list));
+		ex->u.mergelist->index = NULL;
 	}
 
 	/* Note: parse_filter_file() might increase mergelist_cnt, so keep
@@ -945,6 +956,7 @@ void pop_local_filters(void *mem)
 		}
 
 		pop_filter_list(lp);
+		free_filter_index(lp);
 		if (i >= old_mergelist_cnt && lp->head) {
 			/* This mergelist does not exist in the state to be restored, but it
 			 * still has inherited rules.  This can sometimes happen if a per-dir
@@ -965,6 +977,7 @@ void pop_local_filters(void *mem)
 		filter_rule *ex = mergelist_parents[i];
 		if (!ex)
 			continue;
+		free_filter_index(ex->u.mergelist);
 		memcpy(ex->u.mergelist, &pop->mergelists[i], sizeof (filter_rule_list));
 	}
 
@@ -1182,12 +1195,365 @@ int is_implied_parent_dir(const char *name)
 	return parent_match;
 }
 
+/* Hash index for contiguous runs of literal filter rules so large
+ * --exclude-from / --include-from lists avoid O(files * rules) scans.
+ * Semantics match the linear scan in check_filter(): the earliest rule
+ * in list order that matches wins. */
+
+#define FIDX_MIN_RUN 16
+
+enum {
+	FK_BASE = 0,
+	FK_ANCHOR = 1,
+	FK_SUFFIX = 2
+};
+
+enum {
+	FK_HAS_BASE       = (1u << 0),
+	FK_HAS_ANCHOR     = (1u << 1),
+	FK_HAS_SUFFIX     = (1u << 2),
+	FK_HAS_ABS_ANCHOR = (1u << 3),
+	FK_HAS_ABS_SUFFIX = (1u << 4)
+};
+
+typedef struct fidx_ent {
+	const char *key;
+	filter_rule *rule;
+	size_t order;
+	uchar kind;
+	uchar abs_path;
+	struct fidx_ent *next;
+} fidx_ent;
+
+typedef struct fidx_run {
+	filter_rule *first;
+	filter_rule *after;
+	fidx_ent *entries;
+	fidx_ent **buckets;
+	size_t mask;
+	uchar present;
+} fidx_run;
+
+struct filter_list_index {
+	fidx_run *runs;
+	size_t nruns;
+};
+
+static struct filter_list_index empty_filter_index;
+
+static size_t fidx_hash(const char *s)
+{
+	uint32 h = 2166136261u;
+	for (; *s; s++) {
+		h ^= (uchar)*s;
+		h *= 16777619u;
+	}
+	return (size_t)h;
+}
+
+static size_t fidx_bucket_count(size_t n)
+{
+	size_t nb = 16;
+	size_t target = n <= (SIZE_MAX / 2) ? n * 2 : SIZE_MAX;
+	while (nb < target && nb <= (SIZE_MAX >> 1))
+		nb <<= 1;
+	return nb;
+}
+
+static int rule_indexable(const filter_rule *ex)
+{
+	if (ex->rflags & (FILTRULE_WILD | FILTRULE_WILD2 | FILTRULE_WILD2_PREFIX
+	                | FILTRULE_WILD3_SUFFIX | FILTRULE_NEGATE
+	                | FILTRULE_PERDIR_MERGE | FILTRULE_CVS_IGNORE
+	                | FILTRULE_XATTR | FILTRULE_MERGE_FILE))
+		return 0;
+	if (!ex->pattern || !*ex->pattern)
+		return 0;
+	return 1;
+}
+
+static void free_filter_index(filter_rule_list *listp)
+{
+	struct filter_list_index *li = listp->index;
+	size_t i;
+
+	if (!li)
+		return;
+	listp->index = NULL;
+	if (li == &empty_filter_index)
+		return;
+	for (i = 0; i < li->nruns; i++) {
+		free(li->runs[i].buckets);
+		free(li->runs[i].entries);
+	}
+	free(li->runs);
+	free(li);
+}
+
+static void fidx_init_ent(fidx_run *run, fidx_ent *e, filter_rule *ex, size_t order)
+{
+	const char *p = ex->pattern;
+
+	if (!ex->u.slash_cnt) {
+		e->kind = FK_BASE;
+		e->abs_path = 0;
+		run->present |= FK_HAS_BASE;
+	} else if (*p == '/') {
+		e->kind = FK_ANCHOR;
+		e->abs_path = (ex->rflags & FILTRULE_ABS_PATH) ? 1 : 0;
+		run->present |= e->abs_path ? FK_HAS_ABS_ANCHOR : FK_HAS_ANCHOR;
+		p++;
+	} else {
+		e->kind = FK_SUFFIX;
+		e->abs_path = (ex->rflags & FILTRULE_ABS_PATH) ? 1 : 0;
+		run->present |= e->abs_path ? FK_HAS_ABS_SUFFIX : FK_HAS_SUFFIX;
+	}
+	e->key = p;
+	e->rule = ex;
+	e->order = order;
+	e->next = NULL;
+}
+
+static struct filter_list_index *build_filter_index(filter_rule_list *listp)
+{
+	filter_rule *ent;
+	size_t nruns = 0, ri = 0;
+	struct filter_list_index *li;
+
+	for (ent = listp->head; ent; ) {
+		size_t cnt = 0;
+		if (!rule_indexable(ent)) {
+			ent = ent->next;
+			continue;
+		}
+		while (ent && rule_indexable(ent)) {
+			cnt++;
+			ent = ent->next;
+		}
+		if (cnt >= FIDX_MIN_RUN)
+			nruns++;
+	}
+
+	if (!nruns) {
+		listp->index = &empty_filter_index;
+		return &empty_filter_index;
+	}
+
+	li = new0(struct filter_list_index);
+	li->nruns = nruns;
+	li->runs = new_array0(fidx_run, nruns);
+
+	for (ent = listp->head; ent; ) {
+		filter_rule *start, *r;
+		size_t cnt = 0, nb, order = 0;
+		fidx_run *run;
+
+		if (!rule_indexable(ent)) {
+			ent = ent->next;
+			continue;
+		}
+		start = ent;
+		while (ent && rule_indexable(ent)) {
+			cnt++;
+			ent = ent->next;
+		}
+		if (cnt < FIDX_MIN_RUN)
+			continue;
+
+		run = &li->runs[ri++];
+		run->first = start;
+		run->after = ent;
+		nb = fidx_bucket_count(cnt);
+		run->mask = nb - 1;
+		run->buckets = new_array0(fidx_ent *, nb);
+		run->entries = new_array(fidx_ent, cnt);
+		for (r = start; r != ent; r = r->next) {
+			fidx_init_ent(run, &run->entries[order], r, order);
+			order++;
+		}
+		/* Insert in reverse order so bucket chains stay in ascending list order in O(1). */
+		while (order-- > 0) {
+			fidx_ent *e = &run->entries[order];
+			size_t b = fidx_hash(e->key) & run->mask;
+			e->next = run->buckets[b];
+			run->buckets[b] = e;
+		}
+	}
+
+	listp->index = li;
+	return li;
+}
+
+static int fidx_rule_applies(const filter_rule *ex, int name_flags)
+{
+	if (ex->elide == cur_elide_value)
+		return 0;
+	if (ignore_perishable && (ex->rflags & FILTRULE_PERISHABLE))
+		return 0;
+	if (!(name_flags & NAME_IS_DIR) && (ex->rflags & FILTRULE_DIRECTORY))
+		return 0;
+	return 1;
+}
+
+static void fidx_consider(const fidx_run *run, int kind, const char *key,
+			  int abs_path, int name_flags,
+			  filter_rule **best, size_t *best_order)
+{
+	size_t b = fidx_hash(key) & run->mask;
+	const fidx_ent *e;
+
+	for (e = run->buckets[b]; e; e = e->next) {
+		if (e->order >= *best_order)
+			break;
+		if (e->kind != kind || e->abs_path != abs_path)
+			continue;
+		if (strcmp(e->key, key) != 0)
+			continue;
+		if (!fidx_rule_applies(e->rule, name_flags))
+			continue;
+		*best = e->rule;
+		*best_order = e->order;
+		break;
+	}
+}
+
+static void fidx_suffixes(const fidx_run *run, const char *path, int abs_path,
+			  int name_flags, filter_rule **best, size_t *best_order)
+{
+	const char *p, *last_slash;
+
+	/* Suffix keys always contain a slash, so a slash-free path and the
+	 * final basename component cannot match one. */
+	last_slash = strrchr(path, '/');
+	if (!last_slash)
+		return;
+
+	fidx_consider(run, FK_SUFFIX, path, abs_path, name_flags, best, best_order);
+	for (p = path; (p = strchr(p, '/')) != last_slash; p++) {
+		if (p[1])
+			fidx_consider(run, FK_SUFFIX, p + 1, abs_path, name_flags, best, best_order);
+	}
+}
+
+static filter_rule *fidx_lookup(const fidx_run *run, const char *fname, int name_flags)
+{
+	filter_rule *best = NULL;
+	size_t best_order = SIZE_MAX;
+	const char *name = fname + (*fname == '/');
+
+	if (!*name || (name_flags & NAME_IS_XATTR))
+		return NULL;
+
+	if (run->present & FK_HAS_BASE) {
+		const char *base = strrchr(name, '/');
+		base = base ? base + 1 : name;
+		fidx_consider(run, FK_BASE, base, 0, name_flags, &best, &best_order);
+	}
+
+	if (run->present & FK_HAS_ANCHOR)
+		fidx_consider(run, FK_ANCHOR, name, 0, name_flags, &best, &best_order);
+
+	if (run->present & FK_HAS_SUFFIX)
+		fidx_suffixes(run, name, 0, name_flags, &best, &best_order);
+
+	if (run->present & (FK_HAS_ABS_ANCHOR | FK_HAS_ABS_SUFFIX)) {
+		char absbuf[MAXPATHLEN * 2 + 2];
+		char *heapbuf = NULL;
+		const char *abspath = name;
+
+		if (*fname != '/' && curr_dir_len > module_dirlen + 1) {
+			const char *pre = curr_dir + module_dirlen + 1;
+			size_t pl = curr_dir_len - module_dirlen - 1;
+			size_t nl = strlen(name);
+			char *dst;
+
+			if (pl + 1 + nl < sizeof absbuf)
+				dst = absbuf;
+			else
+				dst = heapbuf = new_array(char, pl + 1 + nl + 1);
+			memcpy(dst, pre, pl);
+			dst[pl] = '/';
+			memcpy(dst + pl + 1, name, nl + 1);
+			abspath = dst;
+		}
+
+		if (run->present & FK_HAS_ABS_ANCHOR)
+			fidx_consider(run, FK_ANCHOR, abspath, 1, name_flags, &best, &best_order);
+
+		if (run->present & FK_HAS_ABS_SUFFIX)
+			fidx_suffixes(run, abspath, 1, name_flags, &best, &best_order);
+
+		free(heapbuf);
+	}
+
+	return best;
+}
+
+static int check_filter_indexed(filter_rule_list *listp,
+				const struct filter_list_index *li,
+				enum logcode code,
+				const char *name, int name_flags)
+{
+	filter_rule *ent = listp->head;
+	size_t next_run = 0;
+
+	while (ent) {
+		fidx_run *run = NULL;
+		if (next_run < li->nruns && ent == li->runs[next_run].first)
+			run = &li->runs[next_run++];
+		if (run) {
+			filter_rule *hit = fidx_lookup(run, name, name_flags);
+			if (hit) {
+				report_filter_result(code, name, hit, name_flags, listp->debug_type);
+				return (hit->rflags & FILTRULE_INCLUDE) ? 1 : -1;
+			}
+			ent = run->after;
+			continue;
+		}
+		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE) {
+			ent = ent->next;
+			continue;
+		}
+		if (ent->rflags & FILTRULE_PERDIR_MERGE) {
+			int rc = check_filter(ent->u.mergelist, code, name, name_flags);
+			if (rc)
+				return rc;
+			ent = ent->next;
+			continue;
+		}
+		if (ent->rflags & FILTRULE_CVS_IGNORE) {
+			int rc = check_filter(&cvs_filter_list, code, name, name_flags);
+			if (rc)
+				return rc;
+			ent = ent->next;
+			continue;
+		}
+		if (rule_matches(name, ent, name_flags)) {
+			report_filter_result(code, name, ent, name_flags, listp->debug_type);
+			return (ent->rflags & FILTRULE_INCLUDE) ? 1 : -1;
+		}
+		ent = ent->next;
+	}
+
+	return 0;
+}
+
 /* Return -1 if file "name" is defined to be excluded by the specified
  * exclude list, 1 if it is included, and 0 if it was not matched. */
 int check_filter(filter_rule_list *listp, enum logcode code,
 		 const char *name, int name_flags)
 {
 	filter_rule *ent;
+	struct filter_list_index *li;
+
+	if (!listp->head)
+		return 0;
+
+	li = listp->index;
+	if (!li)
+		li = build_filter_index(listp);
+	if (li != &empty_filter_index)
+		return check_filter_indexed(listp, li, code, name, name_flags);
 
 	for (ent = listp->head; ent; ent = ent->next) {
 		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE)
@@ -1547,6 +1913,7 @@ void parse_filter_str(filter_rule_list *listp, const char *rulestr,
 			}
 			pop_filter_list(listp);
 			listp->head = NULL;
+			free_filter_index(listp);
 			goto free_continue;
 		}
 
