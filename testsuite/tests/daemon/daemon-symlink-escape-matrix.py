@@ -5,7 +5,6 @@ import subprocess
 from pathlib import Path
 
 from harness.mutation import find_attacker_uid
-from harness.profile import archived_peer_supported_here
 from harness.daemon_config import write_daemon_conf
 from harness.daemon import require_tcp, start_test_daemon
 from harness.environment import RSYNC, RSYNC_PEER, SCRATCHDIR
@@ -36,17 +35,8 @@ _repo = Path(os.environ['srcdir'])
 ORACLE_BIN = None
 if RSYNC_PEER != RSYNC:
     ORACLE_BIN = RSYNC_PEER
-elif archived_peer_supported_here(_repo / 'old_versions' / 'rsync_3.2.7'):
+elif (_repo / 'old_versions' / 'rsync_3.2.7').is_file():
     ORACLE_BIN = str(_repo / 'old_versions' / 'rsync_3.2.7')
-
-if ORACLE_BIN:
-    try:
-        _probe = subprocess.run([ORACLE_BIN, '--version'],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        if _probe.returncode != 0:
-            ORACLE_BIN = None
-    except (OSError, subprocess.TimeoutExpired):
-        ORACLE_BIN = None
 
 TYPES = ('rel-within', 'rel-outside', 'rel-transits', 'abs-outside', 'abs-inside')
 OUTSIDE = {'rel-outside', 'abs-outside'}

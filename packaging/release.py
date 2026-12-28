@@ -594,7 +594,8 @@ def step_7_tarball(args):
 
     section(f"Creating {diff_file}")
     sed_script = r's:^((---|\+\+\+) [ab]/[^\t]+)\t.*:\1:'  # no single quotes!
-    # Skip what .gitattributes keeps out of the archives so the diff applies to them
+    # Skip what the archives leave out so the diff applies to them. Releases up to
+    # 3.5.3 tracked binaries under old_versions which their archives omitted
     unreleased = "':!.github' ':!rsync-web' ':!old_versions/rsync_*' ':!old_versions/binaries.json'"
     cmd_chk(
         f"(git diff v{lastversion} {v_ver} -- {unreleased}; "

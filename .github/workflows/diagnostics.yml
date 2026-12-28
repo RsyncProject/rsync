@@ -263,13 +263,15 @@ jobs:
       - name: Install dependencies
         run: |
           sh .github/scripts/ubuntu-apt.sh update
-          sh .github/scripts/ubuntu-apt.sh install acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl
+          sh .github/scripts/ubuntu-apt.sh install autoconf acl libacl1-dev attr libattr1-dev liblz4-dev libzstd-dev libxxhash-dev libidn2-dev python3-cmarkgfm openssl
           echo "/usr/local/bin" >>"$GITHUB_PATH"
       - name: Configure
         run: ./configure --with-rrsync
       - name: Build
         id: build
         run: make check-progs
+      - name: Build archived peers
+        run: old_versions/build.sh
       - name: Version
         run: ./rsync --version
       - name: Validate profiles

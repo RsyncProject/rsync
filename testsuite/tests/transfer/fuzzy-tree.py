@@ -11,7 +11,6 @@ from functools import partial
 
 from harness import TestContext, requires, run
 from harness.environment import RSYNC, TOOLDIR
-from harness.profile import archived_peer_supported_here
 from harness.results import test_fail
 from harness.rsync import forced_protocol, rsh_cmd, rsync_argv, rsync_path_arg, run_rsync
 
@@ -375,7 +374,7 @@ def test(context: TestContext):
         check_basis(basis, original, attrs, output)
 
     old = context.repository / 'old_versions/rsync_3.5.0'
-    if protocol is None and archived_peer_supported_here(old):
+    if protocol is None and old.is_file():
         dest = context.scratch / 'archived-pull'
         put(dest / old_entry, original, stamp - 60, 0o600)
         log = transfer_data(context.source, dest, '--fuzzy-tree', '--protocol=29',

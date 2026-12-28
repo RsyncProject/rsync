@@ -9,13 +9,11 @@
 # rejects it before anything is transferred.
 
 import os
-import subprocess
 import sys
 
 from harness import metadata
 from harness.environment import FROMDIR, SCRATCHDIR, SRCDIR, TODIR
 from harness.filesystem import rmtree
-from harness.profile import archived_peer_supported_here
 from harness.results import test_fail, test_skipped
 from harness.rsync import forced_protocol, rsh_cmd, rsync_path_arg, run_rsync
 
@@ -104,14 +102,7 @@ for paths in ((f'{FROMDIR}/', f'{TODIR}/'), (f'{FROMDIR}/', f'lh:{TODIR}/')):
 # A remote rsync from before the option rejects it when it is the receiver,
 # before anything is transferred, and isn't sent it when it is the sender.
 old = SRCDIR / 'old_versions' / 'rsync_3.4.1'
-runnable = archived_peer_supported_here(old)
-if runnable:
-    try:
-        runnable = subprocess.run([str(old), '--version'], capture_output=True,
-                                  timeout=10).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        runnable = False
-if runnable:
+if old.is_file():
     old_path = rsync_path_arg(str(old))
     proc, remote = remote_run('push', '--delay-symlinks', rsync_path=old_path)
     if (proc.returncode == 0
@@ -128,4 +119,4 @@ if runnable:
     if os.readlink(TODIR / 'sub' / 'link') != 'target':
         test_fail("pull from rsync 3.4.1: the symlink wasn't transferred")
 else:
-    print("delay-symlinks-remote: archived peer subcase unavailable on this host")
+    print("delay-symlinks-remote: skipped the old peer case (old_versions/build.sh 3.4.1 builds it)")

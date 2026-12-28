@@ -67,6 +67,7 @@ aclocal.m4
 /doc/rsync.pdf
 /doc/rsync.ps
 /support/savetransfer
+/old_versions/rsync_*
 /patches
 /patches.gen
 /build

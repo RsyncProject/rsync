@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from .metadata import applies_to_peer, discover_tests, read_requirements, test_name
 from .process import file_digest
-from .profile import archive_host_supported, archived_peer_supported_here, load_binaries, load_profile, merge_profiles, parse_peer_banner
+from .profile import load_profile, merge_profiles, parse_peer_banner
 from .results import Exit
 
 _SUITE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -278,33 +278,6 @@ def validate_run_paths(tooldir, srcdir, rsync_bin, rsync_bin2):
             'or run the full test target: make check\n'
         )
         sys.exit(Exit.ERROR)
-
-    archive = (Path(srcdir) / 'old_versions').resolve()
-    for binary in {rsync_bin, rsync_bin2}:
-        path = Path(binary).absolute()
-        if path.parent != archive:
-            path = path.resolve()
-        if path.parent != archive:
-            continue
-        records = load_binaries(archive)
-        if path.name not in records:
-            raise ValueError(f'not an archived peer: {path.name}')
-        record = records[path.name]
-        version = path.name[len('rsync_'):]
-        command = ['git', '--no-optional-locks', '--git-dir=' + str(Path(srcdir).resolve() / '.git'),
-                   '--work-tree=' + str(Path(srcdir).resolve()),
-                   '-C', srcdir, 'rev-parse', '--verify', f'refs/tags/v{version}^{{commit}}']
-        try:
-            source = subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
-        except (OSError, subprocess.SubprocessError) as error:
-            raise ValueError(f'cannot verify source of archived peer {version}') from error
-        if source != record['source']:
-            raise ValueError(f'archived peer {version} differs from its release tag')
-        if not archived_peer_supported_here(path, record):
-            raise ValueError(f'archived peer {version} targets another OS or architecture')
-        actual_version, protocol = binary_identity(binary)
-        if actual_version != version or protocol != record['protocol']:
-            raise ValueError(f'archived peer {version} differs from its declared identity')
 
 def configure_profiles(args, suitedir, srcdir, all_tests, tests,
                        rsync_bin, rsync_bin2):

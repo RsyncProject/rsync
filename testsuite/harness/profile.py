@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import json
-import platform
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from .process import file_digest
 from .results import EXECUTABLE_VERSION_PATTERN, unique_object
 
 @dataclass(frozen=True)
@@ -47,42 +45,6 @@ def load_profile(path):
     not_applicable = _mapping(path, 'not_applicable', data.get('not_applicable', {}))
     unsupported = _mapping(path, 'unsupported', data.get('unsupported', {}))
     return Profile(path.stem, version, protocol, not_applicable, unsupported)
-
-def load_binaries(directory):
-    directory = Path(directory)
-    data = json.loads((directory / 'binaries.json').read_text(encoding='utf-8'), object_pairs_hook=unique_object)
-    files = {path.name for path in directory.glob('rsync_*')}
-    if not isinstance(data, dict) or not data or set(data) != files:
-        raise ValueError('archive manifest does not match the peer binaries')
-    fields = {'source', 'protocol', 'sha256', 'recipe', 'compiler', 'target', 'libc'}
-    for name, record in data.items():
-        if not re.fullmatch(r'rsync_\d+\.\d+\.\d+', name) or not isinstance(record, dict) or set(record) != fields:
-            raise ValueError(f'invalid archive record: {name}')
-        if type(record['protocol']) is not int or record['protocol'] <= 0:
-            raise ValueError(f'invalid archive protocol: {name}')
-        for field, size in (('source', 40), ('sha256', 64), ('recipe', 64)):
-            if not isinstance(record[field], str) or not re.fullmatch(f'[0-9a-f]{{{size}}}', record[field]):
-                raise ValueError(f'invalid archive {field}: {name}')
-        if any(not isinstance(record[field], str) or not record[field].strip()
-               for field in ('compiler', 'target', 'libc')):
-            raise ValueError(f'invalid archive build inputs: {name}')
-        path = directory / name
-        if path.is_symlink() or not path.is_file() or file_digest(path) != record['sha256']:
-            raise ValueError(f'archived binary differs from its manifest: {name}')
-    return data
-
-
-def archive_host_supported():
-    return platform.system() == 'Linux' and platform.machine().lower() in ('x86_64', 'amd64')
-
-
-def archived_peer_supported_here(path, record=None):
-    path = Path(path)
-    if not path.is_file() or not archive_host_supported():
-        return False
-    if record is None:
-        record = load_binaries(path.parent)[path.name]
-    return record['target'] == 'x86_64-linux-gnu'
 
 def parse_peer_banner(text):
     match = re.search(rf'^rsync\s+version\s+({EXECUTABLE_VERSION_PATTERN})(?:-\S+)?'
