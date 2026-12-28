@@ -6,7 +6,7 @@ Line | Status | Upstream support | End condition
 3.2 | LTS | Security fixes and serious bug fixes | 31 May 2029
 All other lines | Unsupported | None | Support has ended
 
-Only the latest patch release in each supported line receives upstream support. The 3.2 LTS line receives confirmed security fixes and fixes for serious bugs, plus changes required to apply or verify them. A serious bug can lose or corrupt data, stop a transfer or report success after a failure. Regressions within the line also qualify. It does not receive new features, other bug fixes, performance work, modernisation or optimisation. Its current release is [3.2.8](https://github.com/RsyncProject/rsync/releases/tag/v3.2.8). An extension beyond 31 May 2029 requires an explicit policy update.
+Only the latest patch release in each supported line receives upstream support. The 3.2 LTS line receives confirmed security fixes and fixes for serious bugs, plus changes required to apply or verify them. A serious bug can lose or corrupt data, stop a transfer or report success after a failure. Regressions within the line also qualify. It does not receive new features, other bug fixes, performance work, modernisation or optimisation. Its current release is [3.2.9](https://github.com/RsyncProject/rsync/releases/tag/v3.2.9). An extension beyond 31 May 2029 requires an explicit policy update.
 
 The 3.5 line receives compatible improvements which can be shipped without a major migration. Broad rewrites, removals and compatibility breaks belong in the next major release.
 

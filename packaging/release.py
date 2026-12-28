@@ -380,10 +380,10 @@ def step_3_tweak(args):
             txt = replace_or_die(x_re, repl, txt,
                                  f'Unable to find "| ?? ??? {year} | {finalversion} | ... |" line in {fn}')
         elif fn in ('rsync-web/index.html', 'rsync-web/security.html'):
-            heading = (f'Rsync version {version} released'
-                       if fn.endswith('index.html') else f'Security fix in {version}')
+            heading = (f'Rsync version {re.escape(version)} released' if fn.endswith('index.html')
+                       else f'Security fix(?:es)? in {re.escape(version)}')
             x_re = re.compile(
-                rf'(<h3>{re.escape(heading)}</h3>\s*'
+                rf'(<h3>{heading}</h3>\s*'
                 r'<i class=date>)(?:\?\? \?\?\? \d{4}|\d+ \w+ \d{4})(</i>)')
             txt = replace_or_die(
                 x_re, rf'\g<1>{state["web_today"]}\2', txt,
@@ -475,7 +475,7 @@ def step_5_verify(args):
             f'rsync-{lastversion}-{version}.diffs.gz',
         ]
         checks['rsync-web/security.html'] = [
-            f'Security fix in {version}',
+            f' in {version}</h3>',
             f'<i class=date>{state["web_today"]}</i>',
             'CVE-2026-119741',
         ]
@@ -496,7 +496,7 @@ def release_preflight():
     if missing:
         die("Missing release commands: " + ', '.join(missing))
     section("Checking release markdown conversion")
-    cmd_chk(['./md-convert', '--test', 'NEWS.md'])
+    cmd_chk(['./md-convert', '--test', 'README.md', 'NEWS.md', 'INSTALL.md'])
 
 
 def verify_artefact_inputs():
@@ -594,9 +594,11 @@ def step_7_tarball(args):
 
     section(f"Creating {diff_file}")
     sed_script = r's:^((---|\+\+\+) [ab]/[^\t]+)\t.*:\1:'  # no single quotes!
+    # Skip what .gitattributes keeps out of the archives so the diff applies to them
+    unreleased = "':!.github' ':!rsync-web' ':!old_versions/rsync_*' ':!old_versions/binaries.json'"
     cmd_chk(
-        f"(git diff v{lastversion} {v_ver} -- ':!.github'; "
-        f"diff -upN {a_dir} {b_dir} | sed -r '{sed_script}') | gzip -9 >{diff_file}")
+        f"(git diff v{lastversion} {v_ver} -- {unreleased}; "
+        f"cd {WORK_DIR} && diff -upN a b | sed -r '{sed_script}') | gzip -9 >{diff_file}")
 
     section(f"Creating {srctar_file}")
     # Reuse work/b/ (which already holds the fresh gen files) as the release

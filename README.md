@@ -34,7 +34,7 @@ FreeBSD builds with descriptor-based file flag support can preserve the
 
 For local transfers to an existing directory, `--compare-dest-per-dir` and
 `--copy-dest-per-dir` can use files in that tree as bases for missing regular
-files. The [option reference](rsync.1.md#options) describes their limits.
+files. The [option reference](https://download.samba.org/pub/rsync/rsync.1#OPTIONS) describes their limits.
 
 [0]: https://download.samba.org/pub/rsync/rsync.1
 
@@ -50,7 +50,7 @@ features in your build.
 TESTING
 -------
 
-Run `make check` from a configured build directory. See the [testsuite README](testsuite/README.md) for test selection, profiles and CI.
+Run `make check` from a configured build directory. See the [testsuite README](https://github.com/RsyncProject/rsync/blob/master/testsuite/README.md) for test selection, profiles and CI.
 
 SETUP
 -----
@@ -123,7 +123,7 @@ BUG REPORTS
 
 Report suspected security vulnerabilities through
 [GitHub's private reporting form](https://github.com/RsyncProject/rsync/security/advisories/new).
-See the [security policy](SECURITY.md) for details and an email contact.
+See the [security policy](https://github.com/RsyncProject/rsync/blob/master/SECURITY.md) for details and an email contact.
 
 The [bug-tracking web page][4] has full details on bug reporting.
 
@@ -156,7 +156,7 @@ source.
 
 [8]: https://rsync.samba.org/download.html
 
-Read [the contribution guide](CONTRIBUTING.md) before proposing a change.
+Read [the contribution guide](https://github.com/RsyncProject/rsync/blob/master/CONTRIBUTING.md) before proposing a change.
 
 COPYRIGHT
 ---------
