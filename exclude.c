@@ -43,6 +43,8 @@ extern int trust_sender_args;
 extern int module_id;
 extern int operator_path_resolve;
 
+static void free_filter_index(filter_rule_list *listp);
+
 /* Set while the daemon loads its own filter parameters; see parse_filter_file(). */
 int daemon_config_filter_file = 0;
 
@@ -209,8 +211,6 @@ static uchar cur_elide_value = REMOTE_RULE;
  * the list for a new local dir, we just save off the filter_list_struct
  * values (so we can pop back to them later) and set the tail to NULL.
  */
-
-static void free_filter_index(filter_rule_list *listp);
 
 static void teardown_mergelist(filter_rule *ex)
 {
@@ -929,6 +929,10 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 			    rule_text(ex, full_fname(dirbuf)));
 		}
 		dirbuf[dirbuf_len] = '\0';
+
+		/* A directory which adds no rules shares its parent's index */
+		if (i < push->mergelist_cnt && !lp->tail && lp->head == push->mergelists[i].head)
+			lp->index = push->mergelists[i].index;
 	}
 
 	return (void*)push;
@@ -956,7 +960,8 @@ void pop_local_filters(void *mem)
 		}
 
 		pop_filter_list(lp);
-		free_filter_index(lp);
+		if (i >= old_mergelist_cnt)
+			free_filter_index(lp);
 		if (i >= old_mergelist_cnt && lp->head) {
 			/* This mergelist does not exist in the state to be restored, but it
 			 * still has inherited rules.  This can sometimes happen if a per-dir
@@ -975,10 +980,16 @@ void pop_local_filters(void *mem)
 
 	for (i = 0; i < old_mergelist_cnt; i++) {
 		filter_rule *ex = mergelist_parents[i];
+		filter_rule_list *lp;
 		if (!ex)
 			continue;
-		free_filter_index(ex->u.mergelist);
-		memcpy(ex->u.mergelist, &pop->mergelists[i], sizeof (filter_rule_list));
+		lp = ex->u.mergelist;
+		/* An index of the same rules may have been built since the push */
+		if (lp->head != pop->mergelists[i].head)
+			free_filter_index(lp);
+		else if (lp->index)
+			pop->mergelists[i].index = lp->index;
+		memcpy(lp, &pop->mergelists[i], sizeof (filter_rule_list));
 	}
 
 	free(pop);
@@ -1195,347 +1206,168 @@ int is_implied_parent_dir(const char *name)
 	return parent_match;
 }
 
-/* Hash index for contiguous runs of literal filter rules so large
- * --exclude-from / --include-from lists avoid O(files * rules) scans.
- * Semantics match the linear scan in check_filter(): the earliest rule
- * in list order that matches wins. */
+/* A long run of rules without wildcards is looked up by hash instead of being
+ * tried one rule at a time. The index only picks out candidates: rule_matches()
+ * still decides and the earliest match in the run wins */
 
-#define FIDX_MIN_RUN 16
+#define FILTER_INDEX_MIN 16
 
-enum {
-	FK_BASE = 0,
-	FK_ANCHOR = 1,
-	FK_SUFFIX = 2
-};
+/* Hash a path from its end so that one pass covers every trailing part of it */
+#define PATH_HASH_START 2166136261u
+#define PATH_HASH_ADD(hash, ch) (((hash) ^ (uchar)(ch)) * 16777619u)
 
-enum {
-	FK_HAS_BASE       = (1u << 0),
-	FK_HAS_ANCHOR     = (1u << 1),
-	FK_HAS_SUFFIX     = (1u << 2),
-	FK_HAS_ABS_ANCHOR = (1u << 3),
-	FK_HAS_ABS_SUFFIX = (1u << 4)
-};
-
-typedef struct fidx_ent {
-	const char *key;
+struct indexed_rule {
+	struct indexed_rule *next;
 	filter_rule *rule;
-	size_t order;
-	uchar kind;
-	uchar abs_path;
-	struct fidx_ent *next;
-} fidx_ent;
+	uint32 hash;
+};
 
-typedef struct fidx_run {
-	filter_rule *first;
-	filter_rule *after;
-	fidx_ent *entries;
-	fidx_ent **buckets;
+struct indexed_run {
+	filter_rule *first, *last;
+	struct indexed_rule *rules; /* in list order */
+	struct indexed_rule **buckets;
 	size_t mask;
-	uchar present;
-} fidx_run;
+	BOOL has_slash, has_abs_path;
+};
 
 struct filter_list_index {
-	fidx_run *runs;
-	size_t nruns;
+	struct indexed_run *runs;
+	size_t cnt;
 };
 
 static struct filter_list_index empty_filter_index;
 
-static size_t fidx_hash(const char *s)
-{
-	uint32 h = 2166136261u;
-	for (; *s; s++) {
-		h ^= (uchar)*s;
-		h *= 16777619u;
-	}
-	return (size_t)h;
-}
-
-static size_t fidx_bucket_count(size_t n)
-{
-	size_t nb = 16;
-	size_t target = n <= (SIZE_MAX / 2) ? n * 2 : SIZE_MAX;
-	while (nb < target && nb <= (SIZE_MAX >> 1))
-		nb <<= 1;
-	return nb;
-}
-
-static int rule_indexable(const filter_rule *ex)
-{
-	if (ex->rflags & (FILTRULE_WILD | FILTRULE_WILD2 | FILTRULE_WILD2_PREFIX
-	                | FILTRULE_WILD3_SUFFIX | FILTRULE_NEGATE
-	                | FILTRULE_PERDIR_MERGE | FILTRULE_CVS_IGNORE
-	                | FILTRULE_XATTR | FILTRULE_MERGE_FILE))
-		return 0;
-	if (!ex->pattern || !*ex->pattern)
-		return 0;
-	return 1;
-}
-
 static void free_filter_index(filter_rule_list *listp)
 {
-	struct filter_list_index *li = listp->index;
-	size_t i;
+	struct filter_list_index *idx = listp->index;
 
-	if (!li)
-		return;
 	listp->index = NULL;
-	if (li == &empty_filter_index)
+	if (!idx || idx == &empty_filter_index)
 		return;
-	for (i = 0; i < li->nruns; i++) {
-		free(li->runs[i].buckets);
-		free(li->runs[i].entries);
+	while (idx->cnt--) {
+		free(idx->runs[idx->cnt].buckets);
+		free(idx->runs[idx->cnt].rules);
 	}
-	free(li->runs);
-	free(li);
+	free(idx->runs);
+	free(idx);
 }
 
-static void fidx_init_ent(fidx_run *run, fidx_ent *e, filter_rule *ex, size_t order)
+static BOOL is_indexable(const filter_rule *ex)
 {
-	const char *p = ex->pattern;
+	return !(ex->rflags & (FILTRULE_WILD | FILTRULE_WILD2 | FILTRULE_WILD2_PREFIX
+			     | FILTRULE_WILD3_SUFFIX | FILTRULE_NEGATE | FILTRULE_XATTR
+			     | FILTRULE_PERDIR_MERGE | FILTRULE_MERGE_FILE
+			     | FILTRULE_CVS_IGNORE));
+}
 
-	if (!ex->u.slash_cnt) {
-		e->kind = FK_BASE;
-		e->abs_path = 0;
-		run->present |= FK_HAS_BASE;
-	} else if (*p == '/') {
-		e->kind = FK_ANCHOR;
-		e->abs_path = (ex->rflags & FILTRULE_ABS_PATH) ? 1 : 0;
-		run->present |= e->abs_path ? FK_HAS_ABS_ANCHOR : FK_HAS_ANCHOR;
-		p++;
-	} else {
-		e->kind = FK_SUFFIX;
-		e->abs_path = (ex->rflags & FILTRULE_ABS_PATH) ? 1 : 0;
-		run->present |= e->abs_path ? FK_HAS_ABS_SUFFIX : FK_HAS_SUFFIX;
+static void index_run(struct filter_list_index *idx, filter_rule *first, size_t cnt)
+{
+	struct indexed_run *run;
+	struct indexed_rule *ir;
+	filter_rule *ex;
+	size_t buckets = FILTER_INDEX_MIN * 2;
+
+	while (buckets < cnt * 2)
+		buckets *= 2;
+
+	idx->runs = realloc_array(idx->runs, struct indexed_run, idx->cnt + 1);
+	run = &idx->runs[idx->cnt++];
+	memset(run, 0, sizeof *run);
+	run->first = first;
+	run->mask = buckets - 1;
+	run->buckets = new_array0(struct indexed_rule *, buckets);
+	run->rules = new_array(struct indexed_rule, cnt);
+
+	for (ex = first, ir = run->rules; ir < run->rules + cnt; ex = ex->next, ir++) {
+		const char *start = ex->pattern + (*ex->pattern == '/');
+		const char *s = start + strlen(start);
+
+		ir->rule = run->last = ex;
+		ir->hash = PATH_HASH_START;
+		while (s > start)
+			ir->hash = PATH_HASH_ADD(ir->hash, *--s);
+		if (ex->u.slash_cnt)
+			run->has_slash = True;
+		if (ex->rflags & FILTRULE_ABS_PATH)
+			run->has_abs_path = True;
 	}
-	e->key = p;
-	e->rule = ex;
-	e->order = order;
-	e->next = NULL;
+
+	/* Link the last rule first to leave each bucket in list order */
+	while (ir > run->rules) {
+		struct indexed_rule **bucket = &run->buckets[(--ir)->hash & run->mask];
+		ir->next = *bucket;
+		*bucket = ir;
+	}
 }
 
 static struct filter_list_index *build_filter_index(filter_rule_list *listp)
 {
-	filter_rule *ent;
-	size_t nruns = 0, ri = 0;
-	struct filter_list_index *li;
+	struct filter_list_index *idx = &empty_filter_index;
+	filter_rule *ent, *first = NULL;
+	size_t cnt = 0;
 
-	for (ent = listp->head; ent; ) {
-		size_t cnt = 0;
-		if (!rule_indexable(ent)) {
-			ent = ent->next;
+	for (ent = listp->head; ent; ent = ent->next) {
+		if (!is_indexable(ent)) {
+			cnt = 0;
 			continue;
 		}
-		while (ent && rule_indexable(ent)) {
-			cnt++;
-			ent = ent->next;
-		}
-		if (cnt >= FIDX_MIN_RUN)
-			nruns++;
-	}
-
-	if (!nruns) {
-		listp->index = &empty_filter_index;
-		return &empty_filter_index;
-	}
-
-	li = new0(struct filter_list_index);
-	li->nruns = nruns;
-	li->runs = new_array0(fidx_run, nruns);
-
-	for (ent = listp->head; ent; ) {
-		filter_rule *start, *r;
-		size_t cnt = 0, nb, order = 0;
-		fidx_run *run;
-
-		if (!rule_indexable(ent)) {
-			ent = ent->next;
-			continue;
-		}
-		start = ent;
-		while (ent && rule_indexable(ent)) {
-			cnt++;
-			ent = ent->next;
-		}
-		if (cnt < FIDX_MIN_RUN)
-			continue;
-
-		run = &li->runs[ri++];
-		run->first = start;
-		run->after = ent;
-		nb = fidx_bucket_count(cnt);
-		run->mask = nb - 1;
-		run->buckets = new_array0(fidx_ent *, nb);
-		run->entries = new_array(fidx_ent, cnt);
-		for (r = start; r != ent; r = r->next) {
-			fidx_init_ent(run, &run->entries[order], r, order);
-			order++;
-		}
-		/* Insert in reverse order so bucket chains stay in ascending list order in O(1). */
-		while (order-- > 0) {
-			fidx_ent *e = &run->entries[order];
-			size_t b = fidx_hash(e->key) & run->mask;
-			e->next = run->buckets[b];
-			run->buckets[b] = e;
+		if (!cnt++)
+			first = ent;
+		if (cnt >= FILTER_INDEX_MIN && (!ent->next || !is_indexable(ent->next))) {
+			if (idx == &empty_filter_index)
+				idx = new0(struct filter_list_index);
+			index_run(idx, first, cnt);
 		}
 	}
 
-	listp->index = li;
-	return li;
+	return listp->index = idx;
 }
 
-static int fidx_rule_applies(const filter_rule *ex, int name_flags)
+/* Return the earlier of "best" and the first matching rule with this hash */
+static struct indexed_rule *find_indexed_rule(const struct indexed_run *run, uint32 hash,
+					      const char *fname, int name_flags,
+					      struct indexed_rule *best)
 {
-	if (ex->elide == cur_elide_value)
-		return 0;
-	if (ignore_perishable && (ex->rflags & FILTRULE_PERISHABLE))
-		return 0;
-	if (!(name_flags & NAME_IS_DIR) && (ex->rflags & FILTRULE_DIRECTORY))
-		return 0;
-	return 1;
-}
+	struct indexed_rule *ir;
 
-static void fidx_consider(const fidx_run *run, int kind, const char *key,
-			  int abs_path, int name_flags,
-			  filter_rule **best, size_t *best_order)
-{
-	size_t b = fidx_hash(key) & run->mask;
-	const fidx_ent *e;
-
-	for (e = run->buckets[b]; e; e = e->next) {
-		if (e->order >= *best_order)
-			break;
-		if (e->kind != kind || e->abs_path != abs_path)
-			continue;
-		if (strcmp(e->key, key) != 0)
-			continue;
-		if (!fidx_rule_applies(e->rule, name_flags))
-			continue;
-		*best = e->rule;
-		*best_order = e->order;
-		break;
-	}
-}
-
-static void fidx_suffixes(const fidx_run *run, const char *path, int abs_path,
-			  int name_flags, filter_rule **best, size_t *best_order)
-{
-	const char *p, *last_slash;
-
-	/* Suffix keys always contain a slash, so a slash-free path and the
-	 * final basename component cannot match one. */
-	last_slash = strrchr(path, '/');
-	if (!last_slash)
-		return;
-
-	fidx_consider(run, FK_SUFFIX, path, abs_path, name_flags, best, best_order);
-	for (p = path; (p = strchr(p, '/')) != last_slash; p++) {
-		if (p[1])
-			fidx_consider(run, FK_SUFFIX, p + 1, abs_path, name_flags, best, best_order);
-	}
-}
-
-static filter_rule *fidx_lookup(const fidx_run *run, const char *fname, int name_flags)
-{
-	filter_rule *best = NULL;
-	size_t best_order = SIZE_MAX;
-	const char *name = fname + (*fname == '/');
-
-	if (!*name || (name_flags & NAME_IS_XATTR))
-		return NULL;
-
-	if (run->present & FK_HAS_BASE) {
-		const char *base = strrchr(name, '/');
-		base = base ? base + 1 : name;
-		fidx_consider(run, FK_BASE, base, 0, name_flags, &best, &best_order);
-	}
-
-	if (run->present & FK_HAS_ANCHOR)
-		fidx_consider(run, FK_ANCHOR, name, 0, name_flags, &best, &best_order);
-
-	if (run->present & FK_HAS_SUFFIX)
-		fidx_suffixes(run, name, 0, name_flags, &best, &best_order);
-
-	if (run->present & (FK_HAS_ABS_ANCHOR | FK_HAS_ABS_SUFFIX)) {
-		char absbuf[MAXPATHLEN * 2 + 2];
-		char *heapbuf = NULL;
-		const char *abspath = name;
-
-		if (*fname != '/' && curr_dir_len > module_dirlen + 1) {
-			const char *pre = curr_dir + module_dirlen + 1;
-			size_t pl = curr_dir_len - module_dirlen - 1;
-			size_t nl = strlen(name);
-			char *dst;
-
-			if (pl + 1 + nl < sizeof absbuf)
-				dst = absbuf;
-			else
-				dst = heapbuf = new_array(char, pl + 1 + nl + 1);
-			memcpy(dst, pre, pl);
-			dst[pl] = '/';
-			memcpy(dst + pl + 1, name, nl + 1);
-			abspath = dst;
-		}
-
-		if (run->present & FK_HAS_ABS_ANCHOR)
-			fidx_consider(run, FK_ANCHOR, abspath, 1, name_flags, &best, &best_order);
-
-		if (run->present & FK_HAS_ABS_SUFFIX)
-			fidx_suffixes(run, abspath, 1, name_flags, &best, &best_order);
-
-		free(heapbuf);
+	for (ir = run->buckets[hash & run->mask]; ir && (!best || ir < best); ir = ir->next) {
+		if (ir->hash == hash
+		 && !(ignore_perishable && ir->rule->rflags & FILTRULE_PERISHABLE)
+		 && rule_matches(fname, ir->rule, name_flags))
+			return ir;
 	}
 
 	return best;
 }
 
-static int check_filter_indexed(filter_rule_list *listp,
-				const struct filter_list_index *li,
-				enum logcode code,
-				const char *name, int name_flags)
+static filter_rule *match_indexed_run(const struct indexed_run *run, const char *fname, int name_flags)
 {
-	filter_rule *ent = listp->head;
-	size_t next_run = 0;
+	const char *start = fname + (*fname == '/');
+	const char *s = start + strlen(start);
+	struct indexed_rule *best = NULL;
+	uint32 hash = PATH_HASH_START;
 
-	while (ent) {
-		fidx_run *run = NULL;
-		if (next_run < li->nruns && ent == li->runs[next_run].first)
-			run = &li->runs[next_run++];
-		if (run) {
-			filter_rule *hit = fidx_lookup(run, name, name_flags);
-			if (hit) {
-				report_filter_result(code, name, hit, name_flags, listp->debug_type);
-				return (hit->rflags & FILTRULE_INCLUDE) ? 1 : -1;
-			}
-			ent = run->after;
+	for ( ; s > start; hash = PATH_HASH_ADD(hash, *--s)) {
+		if (s[-1] != '/')
 			continue;
+		best = find_indexed_rule(run, hash, fname, name_flags, best);
+		if (!run->has_slash)
+			return best ? best->rule : NULL;
+	}
+	best = find_indexed_rule(run, hash, fname, name_flags, best);
+
+	/* An absolute rule sees the path from the root of the module */
+	if (run->has_abs_path && *fname != '/' && curr_dir_len > module_dirlen + 1) {
+		start = curr_dir + module_dirlen + 1;
+		hash = PATH_HASH_ADD(hash, '/');
+		for (s = curr_dir + curr_dir_len; s > start; hash = PATH_HASH_ADD(hash, *--s)) {
+			if (s[-1] == '/')
+				best = find_indexed_rule(run, hash, fname, name_flags, best);
 		}
-		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE) {
-			ent = ent->next;
-			continue;
-		}
-		if (ent->rflags & FILTRULE_PERDIR_MERGE) {
-			int rc = check_filter(ent->u.mergelist, code, name, name_flags);
-			if (rc)
-				return rc;
-			ent = ent->next;
-			continue;
-		}
-		if (ent->rflags & FILTRULE_CVS_IGNORE) {
-			int rc = check_filter(&cvs_filter_list, code, name, name_flags);
-			if (rc)
-				return rc;
-			ent = ent->next;
-			continue;
-		}
-		if (rule_matches(name, ent, name_flags)) {
-			report_filter_result(code, name, ent, name_flags, listp->debug_type);
-			return (ent->rflags & FILTRULE_INCLUDE) ? 1 : -1;
-		}
-		ent = ent->next;
+		best = find_indexed_rule(run, hash, fname, name_flags, best);
 	}
 
-	return 0;
+	return best ? best->rule : NULL;
 }
 
 /* Return -1 if file "name" is defined to be excluded by the specified
@@ -1544,18 +1376,17 @@ int check_filter(filter_rule_list *listp, enum logcode code,
 		 const char *name, int name_flags)
 {
 	filter_rule *ent;
-	struct filter_list_index *li;
-
-	if (!listp->head)
-		return 0;
-
-	li = listp->index;
-	if (!li)
-		li = build_filter_index(listp);
-	if (li != &empty_filter_index)
-		return check_filter_indexed(listp, li, code, name, name_flags);
+	struct filter_list_index *idx = listp->index ? listp->index : build_filter_index(listp);
+	size_t next_run = 0;
 
 	for (ent = listp->head; ent; ent = ent->next) {
+		if (next_run < idx->cnt && ent == idx->runs[next_run].first) {
+			struct indexed_run *run = &idx->runs[next_run++];
+			if (!(ent = match_indexed_run(run, name, name_flags))) {
+				ent = run->last;
+				continue;
+			}
+		}
 		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE)
 			continue;
 		if (ent->rflags & FILTRULE_PERDIR_MERGE) {
