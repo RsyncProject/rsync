@@ -68,7 +68,7 @@ if [ -n "$old_tree" ]; then
 fi
 
 # Keep the old declarations and the unchecked behaviour of the time
-run make -j2 CFLAGS='-I. -I./zlib -O2 -std=gnu11 -fcommon -DHAVE_CONFIG_H -Wno-error -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Wno-incompatible-pointer-types -Wno-implicit-function-declaration -Wno-int-conversion'
+run make -j2 CFLAGS='-I. -I./popt -I./zlib -O2 -std=gnu11 -fcommon -DHAVE_CONFIG_H -Wno-error -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Wno-incompatible-pointer-types -Wno-implicit-function-declaration -Wno-int-conversion'
 
 install -m 755 rsync "$here/rsync_$version"
 echo "Built rsync $version"
