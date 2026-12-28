@@ -1,18 +1,27 @@
-# NEWS for rsync 3.2.9 (UNRELEASED)
+# NEWS for rsync 3.2.9 (29 Dec 2026)
 
-This release of the 3.2 LTS line fixes a daemon access rule, several bugs which
-could lose data or stop a transfer and four regressions in 3.2.8. It adds no
-features and retains protocol 31.
+This release of the 3.2 LTS line fixes two security issues in daemon access
+rules, several bugs which could lose data or stop a transfer and four
+regressions in 3.2.8. It adds no features and retains protocol 31.
 
 ## Changes in this version:
 
 ### SECURITY FIXES:
 
-- Refused a daemon login that resolves to a differently spelled system account
-  when evaluating an `@group` rule. This could bypass a group `deny` or `ro`
-  rule through a later rule. Group membership is evaluated for the
-  authenticated account rather than another account sharing its UID. A failed
-  group lookup for a real account refuses the login.
+- CVE-2026-155834 (MEDIUM): A daemon user could skip their own `deny` or `ro`
+  rule in `auth users` by changing the case of their username. Rsync matches
+  usernames exactly but the system's account lookup may ignore case. With
+  `alice:deny, @staff`, logging in as `ALICE` with the password for `@staff`
+  was accepted. A username which differs from the account's own spelling is now
+  refused when an `@group` rule is reached. Reported by Christopher Meng
+  (cicku).
+- CVE-2026-155835 (MEDIUM): Daemon `@group` rules could check the groups of the
+  wrong account when accounts share a UID. A user could gain access given to
+  the other account or skip a `deny` or `ro` rule for their own group. Groups
+  are now looked up by the username which logged in. Reported by Zinan Wei
+  (weizn11).
+- Refused a daemon login when the group lookup for a real account fails instead
+  of skipping the `@group` rule and continuing to a later one.
 
 ### BUG FIXES:
 
@@ -4829,6 +4838,7 @@ The fixes:
 
 | RELEASE DATE | VER.   | DATE OF COMMIT\* | PROTOCOL    |
 |--------------|--------|------------------|-------------|
+| 29 Dec 2026  | 3.2.9  |                  | 31          |
 | 15 Nov 2026  | 3.2.8  |                  | 31          |
 | 20 Oct 2022  | 3.2.7  |                  | 31          |
 | 09 Sep 2022  | 3.2.6  |                  | 31          |
