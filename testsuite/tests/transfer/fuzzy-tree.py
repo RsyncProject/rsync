@@ -229,8 +229,17 @@ def test(context: TestContext):
     confined_src = root / 'source'
     put(confined_src / entry, updated, stamp, 0o640)
     for label, options in (('plain', ()), ('reparse', ('-M--fsync',))):
-        expect_refusal(label, 'confined receiver', f'--confine-root={root}', *options,
-                       root=root, src=confined_src)
+        dest = root / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        log = transfer_data(confined_src, dest, '--fuzzy-tree', f'--confine-root={root}',
+                            *options, scan=True)
+        check_stats(dest, log, len(updated), unchanged)
+        output = dest / entry
+        if (not output.is_file() or output.read_bytes() != updated
+                or attributes(output) != attributes(confined_src / entry)):
+            test_fail(f'{label}: confined transfer output differs')
+        check_basis(basis, original, attrs, output)
 
     for direction in ('local', 'push'):
         for label, selection, options in (

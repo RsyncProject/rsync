@@ -2608,10 +2608,6 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 	if (am_server && local_server)
 		set_local_whole_file_default();
-	if (fuzzy_tree && (am_daemon || (am_server && confine_root))) {
-		strlcpy(err_buf, "--fuzzy-tree is not supported on daemon or confined receivers\n", sizeof err_buf);
-		goto cleanup;
-	}
 #ifndef SUPPORT_FUZZY_TREE
 	if (fuzzy_tree && am_server) {
 		strlcpy(err_buf, "--fuzzy-tree is not supported by this receiver\n", sizeof err_buf);

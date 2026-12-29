@@ -818,7 +818,7 @@ static char *get_local_name(struct file_list *flist, char *dest_path)
 			 * can be searched. A single output filename does not grant its parent. */
 			if (fuzzy_tree && do_xfers && !dry_run && whole_file <= 0
 			 && !stream_source && !write_devices && !read_batch && !write_batch
-			 && am_root >= 0 && !daemon_filter_list.head)
+			 && am_root >= 0)
 				fuzzy_tree_root_fd = secure_relative_dirfd(NULL, ".");
 #endif
 			if (per_dir_basis) {
@@ -1597,7 +1597,9 @@ static int start_client(int argc, char *argv[])
 	int remote_argc, env_port = rsync_port;
 	int f_in, f_out;
 	int ret;
+#ifndef SUPPORT_FUZZY_TREE
 	BOOL local_receiver_final;
+#endif
 	pid_t pid;
 
 	if (stream_source && (!argv[0][0] || !argv[1][0])) {
@@ -1685,17 +1687,11 @@ static int start_client(int argc, char *argv[])
 	}
 	if (am_sender && remote_fuzzy_tree == 0)
 		fuzzy_tree = 0;
+#ifndef SUPPORT_FUZZY_TREE
 	local_receiver_final = !am_sender || (local_server && !remote_option_cnt);
+#endif
 	if (fuzzy_tree && !am_sender && remote_option_cnt) {
 		rprintf(FERROR, "--fuzzy-tree cannot be combined with sender remote options on a pull\n");
-		exit_cleanup(RERR_SYNTAX);
-	}
-	if (fuzzy_tree && am_sender && daemon_connection && (!remote_option_cnt || remote_fuzzy_tree >= 0)) {
-		rprintf(FERROR, "--fuzzy-tree is not supported on daemon receivers\n");
-		exit_cleanup(RERR_SYNTAX);
-	}
-	if (fuzzy_tree && local_receiver_final && confine_root) {
-		rprintf(FERROR, "--fuzzy-tree is not supported on a confined receiver\n");
 		exit_cleanup(RERR_SYNTAX);
 	}
 #ifndef SUPPORT_FUZZY_TREE

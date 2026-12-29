@@ -144,7 +144,8 @@
   destination for a missing or renamed file. File placement and deletion timing
   are unchanged. Where supported, the temporary output starts as a reflink
   clone of the basis so that only changed blocks are written. Receiver filters,
-  legacy zlib compression and --inplace are supported.
+  legacy zlib compression, --inplace and daemon or confined receivers are
+  supported.
 - Added `--ignore-non-existing-directory` to skip source directories which do
   not exist at the destination while still adding files to those which do
   (#595).

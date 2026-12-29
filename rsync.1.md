@@ -3150,7 +3150,8 @@ sign) if you want the local shell to expand it.
     The receiving side scans once, on its first eligible miss. If it cannot
     reserve enough file descriptors, it transfers normally without scanning.
     The scan does not follow symlinks and respects [`--one-file-system`](#opt)
-    and receiver filters, including per-directory merge files.
+    and receiver filters, including per-directory merge files and daemon module
+    filters.
     An incomplete scan, an ambiguous choice or an unavailable donor leaves
     the ordinary transfer unchanged. The scan is limited to
     1,048,576 directory entries, 64 MiB of pathnames and 32 directory levels
@@ -3162,10 +3163,10 @@ sign) if you want the local shell to expand it.
     rsync continues without another tree donor until a slot becomes free.
 
     This option requires protocol 29 or newer and a receiver built with
-    descriptor passing and regular-file-only opens (see `rsync -VV`). Daemon
-    and confined receivers refuse live tree lookup. No lookup is made for
-    a single output filename, a dry run, explicit whole-file transfers,
-    [`--write-devices`](#opt), FIFO input, batch mode or fake-super transfers.
+    descriptor passing and regular-file-only opens (see `rsync -VV`). No lookup
+    is made for a single output filename, a dry run, explicit whole-file
+    transfers, [`--write-devices`](#opt), FIFO input, batch mode or fake-super
+    transfers.
     Recording a batch does not disable ordinary delta bases. Live tree lookup
     refuses directory markers, `--files-from` and a relative
     [`--partial-dir`](#opt). [`--delay-updates`](#opt) uses a relative partial
