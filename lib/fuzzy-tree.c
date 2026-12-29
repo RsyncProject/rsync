@@ -106,12 +106,16 @@ static int scan_directory(int fd, char *path, size_t len, int depth)
 	DIR *dir = fdopendir(fd);
 	struct dirent *di;
 	size_t base = len + (len != 0);
+	void *save_filters;
 	int ok = 0;
 
 	if (!dir) {
 		close(fd);
 		return 0;
 	}
+	/* Apply receiver and daemon filters, including per-directory merge files,
+	 * so the tree walk sees the same excluded paths as the rest of the receiver. */
+	save_filters = push_local_filters(len ? path : "", (unsigned int)len);
 	if (len)
 		path[len] = '/';
 	for (errno = 0, di = readdir(dir); di; errno = 0, di = readdir(dir)) {
@@ -135,6 +139,8 @@ static int scan_directory(int fd, char *path, size_t len, int depth)
 		n = strlcpy(path + base, name, MAXPATHLEN - base);
 		if (n >= MAXPATHLEN - base)
 			goto done;
+		if (name_is_excluded(path, S_ISDIR(st.st_mode) ? NAME_IS_DIR : 0, ALL_FILTERS))
+			continue;
 		if (S_ISDIR(st.st_mode)) {
 			STRUCT_STAT opened;
 			int child;
@@ -152,6 +158,7 @@ static int scan_directory(int fd, char *path, size_t len, int depth)
 	}
 	ok = errno == 0;
   done:
+	pop_local_filters(save_filters);
 	if (closedir(dir) < 0)
 		ok = 0;
 	return ok;

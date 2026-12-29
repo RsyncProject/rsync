@@ -299,6 +299,12 @@ def test(context: TestContext):
             test_fail('reflink-capable destination did not clone the tree basis')
         check_basis(basis, original, attrs, output)
 
+    dest = context.scratch / 'inplace-basis'
+    basis = put(dest / old_entry, original, stamp - 60, 0o600)
+    attrs = attributes(basis)
+    output = transfer(dest, unchanged, '--fuzzy-tree', '--inplace', scan=True)
+    check_basis(basis, original, attrs, output)
+
     for label, data, mtime, mode, matched in (
         ('moved', updated, stamp, 0o640, len(updated)),
         ('unrelated-same-metadata', different, stamp, 0o640, 0),
@@ -349,17 +355,35 @@ def test(context: TestContext):
     if (default_dest / entry).read_bytes() != updated:
         test_fail('--fuzzy-tree did not enable delta transfer for a local copy')
 
-    for label, option in (('excluded', '--exclude=/archive/'),
-                          ('unrelated-filter', '--exclude=/unused/')):
-        expect_refusal(label, '--fuzzy-tree cannot be combined with filters', option)
-    expect_refusal('implicit-filter', '--fuzzy-tree cannot be combined with receiver filters',
-                   '--old-dirs')
+    for label, option, matched in (('excluded', '--exclude=/archive/', 0),
+                                   ('unrelated-filter', '--exclude=/unused/', unchanged)):
+        dest = context.scratch / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        output = transfer(dest, matched, '--fuzzy-tree', option, scan=True)
+        check_basis(basis, original, attrs, output)
+    rules = context.scratch / 'merge.rules'
+    rules.write_text('- /archive/\n')
+    for label, options in (('merge-filter', (f'--filter=merge {rules}',)),
+                           ('perdir-filter', ('-F',))):
+        dest = context.scratch / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        if label == 'perdir-filter':
+            (dest / '.rsync-filter').write_text('- /archive/\n')
+        output = transfer(dest, 0, '--fuzzy-tree', *options, scan=True)
+        check_basis(basis, original, attrs, output)
+    expect_refusal('skip-dir-marker', '--fuzzy-tree cannot be combined with --files-from or directory markers',
+                   '--skip-dir-with=.skip')
     selection = context.scratch / 'selection.txt'
     selection.write_text('new/report\n')
-    expect_refusal('files-from', '--fuzzy-tree cannot be combined with filters',
+    expect_refusal('files-from', '--fuzzy-tree cannot be combined with --files-from or directory markers',
                    f'--files-from={selection}')
-    expect_refusal('backup-filter', '--fuzzy-tree cannot be combined with receiver filters',
-                   '--backup', '--delete')
+    dest = context.scratch / 'backup-filter'
+    put(dest / old_entry, original, stamp - 60, 0o600)
+    output = transfer(dest, 0, '--fuzzy-tree', '--backup', '--delete')
+    if output.read_bytes() != updated:
+        test_fail('backup-filter: incorrect output')
 
     for direction in ('local', 'push', 'pull'):
         for label, option in (('relative-partial', '--partial-dir=.part'), ('delayed', '--delay-updates')):
@@ -394,10 +418,15 @@ def test(context: TestContext):
         dest = context.scratch / 'future-disabled'
         put(dest / old_entry, original, stamp - 60, 0o600)
         transfer(dest, 0, '--no-fuzzy-tree', '-M--fsync', direction='push', peer=peer)
-        refused = expect_refusal('future-filter', '--fuzzy-tree cannot be combined with filters',
-                                 '--exclude=/unused/', '-M--fsync', direction='push', peer=peer)
-        if 'future-receiver-started' not in refused.stderr.splitlines():
-            test_fail('future-filter was refused before the receiver started')
+        dest = context.scratch / 'future-filter'
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        log = transfer_data(context.source, dest, '--fuzzy-tree', '--exclude=/unused/',
+                            '-M--fsync', direction='push', peer=peer)
+        check_stats(dest, log, len(updated), unchanged)
+        if 'future-receiver-started' not in log:
+            test_fail('future-filter did not run the future receiver')
+        check_basis(basis, original, attrs, dest / entry)
     # Protocol 29 has no -e capability string. A top-level request marks a live push there.
     live = ('--fuzzy-tree',) if protocol == 29 else ('-M--fsync',)
     defaults = [('on', live, unchanged), ('off', ('-M--no-fuzzy-tree',), 0),
@@ -474,7 +503,6 @@ def test(context: TestContext):
         ('fuzzy-only', (old_entry,), ('--fuzzy',), False),
         ('explicit-whole-file', (old_entry,), ('--fuzzy-tree', '--whole-file'), False),
         ('whole-file-remote-option', (old_entry,), ('--fuzzy-tree', '--whole-file', '-M--fsync'), False),
-        ('legacy-zlib', (old_entry,), ('--fuzzy-tree', '-z', '--compress-choice=zlib'), False),
         ('ambiguous', (old_entry, 'other/report'), ('--fuzzy-tree',), True),
         ('same-parent-rename', ('new/report.previous',), ('--fuzzy-tree',), True),
         ('wrong-name', ('old/unrelated.previous',), ('--fuzzy-tree',), True),
@@ -483,6 +511,14 @@ def test(context: TestContext):
         for name in names:
             put(dest / name, original, stamp - 60, 0o600)
         transfer(dest, 0, *options, scan=scan)
+
+    for label, options in (('legacy-zlib', ('--fuzzy-tree', '-z', '--compress-choice=zlib')),
+                           ('legacy-zlib-short', ('--fuzzy-tree', '-z'))):
+        dest = context.scratch / label
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        output = transfer(dest, unchanged, *options, scan=True)
+        check_basis(basis, original, attrs, output)
 
     old_umask = os.umask(0o027)
     try:

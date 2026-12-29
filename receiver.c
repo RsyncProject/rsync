@@ -1296,7 +1296,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			   && fnamecmp_type == FNAMECMP_PARTIAL_DIR
 			   && fd1 != -1;
 		updating_basis_or_equiv = one_inplace
-		    || (inplace && (fnamecmp == fname || fnamecmp_type == FNAMECMP_BACKUP));
+		    || (inplace && !tree_basis
+		     && (fnamecmp == fname || fnamecmp_type == FNAMECMP_BACKUP));
 
 		if (fd1 == -1) {
 			st.st_mode = 0;
@@ -1389,6 +1390,22 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 					full_fname(fnametmp));
 			} else if (updating_basis_or_equiv)
 				cleanup_set(NULL, NULL, file, fd1, fd2);
+#ifdef SUPPORT_FUZZY_TREE
+			else if (tree_basis && fd1 != -1 && S_ISREG(st.st_mode)
+			      && st.st_size > 0 && sparse_files <= 0 && !write_to_device) {
+				STRUCT_STAT st2;
+				/* A new --inplace file starts empty; a tree basis can be cloned
+				 * into it before the delta writes. */
+				if (do_fstat(fd2, &st2) == 0 && st2.st_size == 0
+				 && do_clone_fd(fd2, fd1) == 0) {
+					cloned_basis = True;
+					updating_basis_or_equiv = 1;
+					cleanup_set(NULL, NULL, file, fd1, fd2);
+					if (DEBUG_GTE(FUZZY, 2))
+						rprintf(FINFO, "cloned fuzzy-tree basis for %s\n", fname);
+				}
+			}
+#endif
 		} else {
 			fnametmp = fnametmpbuf;
 			fd2 = open_tmpfile(fnametmp, fname, file);
