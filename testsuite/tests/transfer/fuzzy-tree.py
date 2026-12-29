@@ -30,6 +30,35 @@ def attributes(path):
     return stat.S_IMODE(st.st_mode), st.st_mtime
 
 
+def can_clone(path):
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    probe = path / '.fuzzy-clone-probe'
+    probe.mkdir(parents=True, exist_ok=True)
+    src = probe / 'src'
+    dst = probe / 'dst'
+    src.write_bytes(b'x' * 4096)
+    try:
+        with open(src, 'rb') as a, open(dst, 'wb') as b:
+            try:
+                fcntl.ioctl(b.fileno(), 0x40049409, a.fileno())
+                return True
+            except OSError:
+                return False
+    finally:
+        for item in (src, dst):
+            try:
+                item.unlink()
+            except OSError:
+                pass
+        try:
+            probe.rmdir()
+        except OSError:
+            pass
+
+
 def check_stats(dest, log, size, matched):
     lines = log.splitlines()
     if (f'Matched data: {matched} bytes' not in lines
@@ -258,6 +287,17 @@ def test(context: TestContext):
     if not descriptor_case('moved-and-edited', expect_donor):
         print(f'Inherited descriptor limit {soft_limit}: verified literal fallback at the available limit')
         return
+
+    if can_clone(context.scratch):
+        dest = context.scratch / 'cloned-basis'
+        basis = put(dest / old_entry, original, stamp - 60, 0o600)
+        attrs = attributes(basis)
+        log = transfer_data(context.source, dest, '--fuzzy-tree', scan=True)
+        check_stats(dest, log, len(updated), unchanged)
+        output = check_output(dest, log, unchanged)
+        if 'cloned fuzzy-tree basis' not in log:
+            test_fail('reflink-capable destination did not clone the tree basis')
+        check_basis(basis, original, attrs, output)
 
     for label, data, mtime, mode, matched in (
         ('moved', updated, stamp, 0o640, len(updated)),

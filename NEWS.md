@@ -142,7 +142,8 @@
 ### ENHANCEMENTS:
 - Added `--fuzzy-tree` to find a read-only delta basis elsewhere in the
   destination for a missing or renamed file. File placement and deletion timing
-  are unchanged.
+  are unchanged. Where supported, the temporary output starts as a reflink
+  clone of the basis so that only changed blocks are written.
 - Added `--ignore-non-existing-directory` to skip source directories which do
   not exist at the destination while still adding files to those which do
   (#595).

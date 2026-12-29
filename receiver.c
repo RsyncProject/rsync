@@ -897,6 +897,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		int per_dir_basis_ndx = -1;
 		BOOL basis_has_stat = False;
 		BOOL tree_basis = False;
+		BOOL cloned_basis = False;
 #ifdef SUPPORT_FUZZY_TREE
 		OFF_T tree_size;
 #endif
@@ -1393,6 +1394,20 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			fd2 = open_tmpfile(fnametmp, fname, file);
 			if (fd2 != -1)
 				cleanup_set(fnametmp, partialptr, file, fd1, fd2);
+#ifdef SUPPORT_FUZZY_TREE
+			/* A tree basis is read-only, so the new temporary file can
+			 * start as a reflink clone of it.  Every matched block is
+			 * already in place; receive_data() then writes only the
+			 * literal data (and any matched blocks that moved). */
+			if (fd2 != -1 && tree_basis && fd1 != -1 && S_ISREG(st.st_mode)
+			 && st.st_size > 0 && sparse_files <= 0 && !write_to_device
+			 && do_clone_fd(fd2, fd1) == 0) {
+				cloned_basis = True;
+				updating_basis_or_equiv = 1;
+				if (DEBUG_GTE(FUZZY, 2))
+					rprintf(FINFO, "cloned fuzzy-tree basis for %s\n", fname);
+			}
+#endif
 		}
 
 		if (fd2 == -1) {
@@ -1414,7 +1429,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 
 		/* recv file data */
 		recv_ok = receive_data(f_in, fnamecmp, fd1, st.st_size, fname, fd2, file,
-				inplace || one_inplace, write_to_device);
+				inplace || one_inplace || cloned_basis, write_to_device);
 		if (stream_source && recv_ok <= 0) {
 			rprintf(FERROR, "FIFO transfer of %s failed verification and cannot be retried\n",
 				full_fname(fname));

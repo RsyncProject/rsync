@@ -3137,10 +3137,13 @@ sign) if you want the local shell to expand it.
 
     The candidate supplies bytes only. Rsync reconstructs and verifies the
     new file normally, even if the candidate has the same size and timestamp.
-    It does not link, clone or rename the candidate or use its permissions as
-    the new file's permissions. Deletions run at their usual times: a file
-    removed before selection is unavailable. As with other delta bases, the
-    sender receives block signatures from the chosen donor.
+    It does not hard-link, rename or reuse the candidate's inode or permissions.
+    Where the destination filesystem supports reflinks, the temporary output
+    may start as a copy-on-write reflink of the candidate so that only changed
+    blocks are written; the candidate itself is unchanged, and this falls back
+    to normal reconstruction when unavailable. Deletions run at their usual
+    times: a file removed before selection is unavailable. As with other delta
+    bases, the sender receives block signatures from the chosen donor.
 
     The receiving side scans once, on its first eligible miss. If it cannot
     reserve enough file descriptors, it transfers normally without scanning.

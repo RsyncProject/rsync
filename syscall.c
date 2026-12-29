@@ -2815,6 +2815,26 @@ int do_lstat_at(const char *path, STRUCT_STAT *st)
 #endif
 }
 
+/* Make dest_fd share the data of src_fd (a reflink clone).  Nothing is
+ * written: the filesystem shares the extents copy-on-write.  Returns 0 on
+ * success, or -1 (errno set) if the filesystem or platform cannot do it. */
+int do_clone_fd(int dest_fd, int src_fd)
+{
+#if defined __linux__ && defined HAVE_SYS_IOCTL_H
+#ifndef FICLONE
+#define FICLONE _IOW(0x94, 9, int)
+#endif
+	/* No dry_run shortcut: callers rely on the data being there. */
+	RETURN_ERROR_IF_RO_OR_LO;
+	return ioctl(dest_fd, FICLONE, src_fd);
+#else
+	(void)dest_fd;
+	(void)src_fd;
+	errno = EOPNOTSUPP;
+	return -1;
+#endif
+}
+
 int do_fstat(int fd, STRUCT_STAT *st)
 {
 #ifdef USE_STAT64_FUNCS
