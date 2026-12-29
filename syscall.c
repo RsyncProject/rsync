@@ -1514,6 +1514,35 @@ ssize_t do_readlink_atfd(int dfd, const char *name, char *buf, size_t bufsiz)
 }
 #endif
 
+/* Clone (reflink) the entire data contents of the open input file into the
+ * open output file, which must be empty.  Both files must reside on the same
+ * copy-on-write filesystem.  Only file data is shared; no metadata is copied,
+ * so the caller must set the destination attributes itself.  Returns 0 on
+ * success.  On failure the output file is rewound and truncated back to empty
+ * so that a plain-copy fallback starts clean. */
+int do_clone_file(int ofd, int ifd)
+{
+#ifdef FICLONE
+	int ret, save_errno;
+
+	if (dry_run) return 0;
+
+	ret = ioctl(ofd, FICLONE, ifd);
+	save_errno = errno;
+	if (ret == 0)
+		return 0;
+	lseek(ofd, 0, SEEK_SET);
+	do_ftruncate(ofd, 0);
+	errno = save_errno;
+	return -1;
+#else
+	(void)ofd;
+	(void)ifd;
+	errno = EOPNOTSUPP;
+	return -1;
+#endif
+}
+
 #if defined HAVE_LINK || defined HAVE_LINKAT
 int do_link(const char *old_path, const char *new_path)
 {

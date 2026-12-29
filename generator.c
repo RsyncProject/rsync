@@ -1014,18 +1014,21 @@ static int open_checked_basis_file(int dfd, const char *path, const STRUCT_STAT 
 
 /* A nonnegative fd_r is an owned, already checked input. */
 static int copy_basis_file(const char *src, const char *dest, struct file_struct *file,
-			   int fd_r, OFF_T len)
+			   int fd_r, OFF_T len, int try_clone)
 {
 	char buf[MAXPATHLEN];
 	const char *copy_to, *partialptr;
 	int save_preserve_xattrs = preserve_xattrs;
-	int ok, fd_w;
+	int save_inplace = inplace;
+	int ok, fd_w, cloned = 0;
 
-	if (inplace) {
+	if (inplace && !try_clone) {
 		/* Let copy_file open the destination in place. */
 		fd_w = -1;
 		copy_to = dest;
 	} else {
+		/* A clone always goes into a temporary file: it is nearly free,
+		 * so the atomic rename costs nothing against --inplace. */
 		fd_w = open_tmpfile(buf, dest, file);
 		if (fd_w < 0) {
 			int e = errno;
@@ -1037,8 +1040,46 @@ static int copy_basis_file(const char *src, const char *dest, struct file_struct
 		copy_to = buf;
 	}
 	cleanup_set(copy_to, NULL, NULL, -1, -1);
-	ok = fd_r >= 0 ? copy_file_from_fd(src, fd_r, copy_to, fd_w, file->mode, len)
-		       : copy_file(src, copy_to, fd_w, file->mode);
+	if (try_clone) {
+		/* Cloning needs the basis as an open fd, so open it through the
+		 * same confined path a plain copy would use.  The fd doubles as
+		 * the copy input when the clone turns out to be impossible. */
+		if (fd_r < 0)
+			fd_r = open_copy_source(src);
+		if (fd_r >= 0) {
+			if (do_clone_file(fd_w, fd_r) == 0) {
+				STRUCT_STAT clst;
+				if (do_fstat(fd_w, &clst) == 0 && clst.st_size == F_LENGTH(file)) {
+					cloned = 1;
+					if (INFO_GTE(COPY, 2))
+						rprintf(FINFO, "reflinked %s => %s\n",
+							full_fname(src), copy_to);
+				} else {
+					/* The basis changed during the clone; the copy
+					 * fallback applies its own length checking. */
+					lseek(fd_w, 0, SEEK_SET);
+					do_ftruncate(fd_w, 0);
+				}
+			} else if (INFO_GTE(COPY, 1)) {
+				rsyserr(FINFO, errno, "cannot reflink %s => %s, copying instead",
+					full_fname(src), copy_to);
+			}
+		}
+	}
+	if (cloned) {
+		if (fd_r >= 0)
+			close(fd_r);
+		if (fd_w >= 0 && close(fd_w) < 0) {
+			rsyserr(FERROR_XFER, errno, "close failed on %s", full_fname(copy_to));
+			do_unlink_at(copy_to);
+			cleanup_disable();
+			return -1;
+		}
+		ok = 0;
+	} else {
+		ok = fd_r >= 0 ? copy_file_from_fd(src, fd_r, copy_to, fd_w, file->mode, len)
+			       : copy_file(src, copy_to, fd_w, file->mode);
+	}
 	if (ok < 0) {
 		if (INFO_GTE(COPY, 1)) {
 			rsyserr(FINFO, errno, "copy_file %s => %s",
@@ -1052,8 +1093,12 @@ static int copy_basis_file(const char *src, const char *dest, struct file_struct
 		return -1;
 	}
 	partialptr = partial_dir ? partial_dir_fname(dest) : NULL;
-	preserve_xattrs = 0; /* xattrs were copied with file */
+	if (!cloned)
+		preserve_xattrs = 0; /* xattrs were copied with file (a clone copies none) */
+	if (try_clone)
+		inplace = 0; /* a clone lives in a temp file, so finish_transfer must rename it */
 	ok = finish_transfer(dest, copy_to, src, partialptr, file, 1, 0);
+	inplace = save_inplace;
 	preserve_xattrs = save_preserve_xattrs;
 	cleanup_disable();
 	return ok ? 0 : -1;
@@ -1074,7 +1119,7 @@ static int copy_altdest_file(const char *src, const char *dest, struct file_stru
 #else
 	(void)basis_fd; (void)basis_st;
 #endif
-	return copy_basis_file(src, dest, file, fd_r, -1);
+	return copy_basis_file(src, dest, file, fd_r, -1, alt_dest_type == REFLINK_DEST);
 }
 
 struct basis_parent {
@@ -1299,7 +1344,7 @@ static int try_per_dir_bases(struct file_struct *file, char *fname, int ndx,
 	}
 	if (dry_run)
 		close(best_fd);
-	else if (copy_basis_file(cmpbuf, fname, file, best_fd, F_LENGTH(file)) < 0)
+	else if (copy_basis_file(cmpbuf, fname, file, best_fd, F_LENGTH(file), 0) < 0)
 		return -1;
 	if (itemizing)
 		itemize(cmpbuf, file, ndx, 0, &best_sx, ITEM_LOCAL_CHANGE, 0, NULL);
@@ -1433,7 +1478,7 @@ static int try_dests_reg(struct file_struct *file, char *fname, int ndx,
 			goto got_nothing_for_ya;
 	}
 
-	if (match_level == BASIS_MATCHES && alt_dest_type != COPY_DEST) {
+	if (match_level == BASIS_MATCHES && alt_dest_type != COPY_DEST && alt_dest_type != REFLINK_DEST) {
 		if (find_exact_for_existing) {
 			if (alt_dest_type == LINK_DEST && real_st.st_dev == sxp->st.st_dev && real_st.st_ino == sxp->st.st_ino) {
 				release_basis_parent(&parent);
@@ -1467,7 +1512,7 @@ static int try_dests_reg(struct file_struct *file, char *fname, int ndx,
 		return -2;
 	}
 
-	if (find_exact_for_existing)
+	if (find_exact_for_existing && alt_dest_type != REFLINK_DEST)
 		goto got_nothing_for_ya;
 
 	if (match_level >= BASIS_ATTRS_DIFFER) {
@@ -1573,7 +1618,7 @@ static int try_dests_non(struct file_struct *file, char *fname, int ndx,
 	if (match_level == 3) {
 		int cannot_hardlink = 0;
 #ifdef SUPPORT_HARD_LINKS
-		if (alt_dest_type == LINK_DEST
+		if ((alt_dest_type == LINK_DEST || alt_dest_type == REFLINK_DEST)
 #ifndef CAN_HARDLINK_SYMLINK
 		 && !S_ISLNK(file->mode)
 #endif
@@ -2426,7 +2471,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 				code = FNONE;
 			} else if (j == -2) {
 #ifndef CAN_HARDLINK_SYMLINK
-				if (alt_dest_type == LINK_DEST) {
+				if (alt_dest_type == LINK_DEST || alt_dest_type == REFLINK_DEST) {
 					/* Resort to --copy-dest behavior. */
 				} else
 #endif
@@ -2514,7 +2559,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 				code = FNONE;
 			} else if (j == -2) {
 #ifndef CAN_HARDLINK_SPECIAL
-				if (alt_dest_type == LINK_DEST) {
+				if (alt_dest_type == LINK_DEST || alt_dest_type == REFLINK_DEST) {
 					/* Resort to --copy-dest behavior. */
 				} else
 #endif
