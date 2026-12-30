@@ -270,7 +270,9 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 					}
 					send_msg_int(MSG_ERROR_EXIT, exit_code);
 				}
-				if (!am_sender)
+				/* With diagnostics on stderr, noop_io_until_death() can
+				 * return without sending the queued error to the client. */
+				if (!am_sender || (line > 0 && exit_code == RERR_STOP_SRC))
 					io_flush(MSG_FLUSH); /* Be sure to send all messages */
 				noop_io_until_death();
 			}

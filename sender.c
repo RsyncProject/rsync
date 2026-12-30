@@ -469,7 +469,7 @@ void successful_send(int ndx)
 		failed_op = "remove";
 	  failed:
 		if (errno == ENOENT)
-			rprintf(FINFO, "sender file already removed: %s\n", fname);
+			rprintf_errno(FINFO, errno, "sender file already removed: %s\n", fname);
 		else
 			rsyserr(FERROR_XFER, errno, "sender failed to %s %s", failed_op, fname);
 	} else {
@@ -803,7 +803,7 @@ void send_files(int f_in, int f_out)
 			if (errno == ENOENT) {
 				enum logcode c = am_daemon && protocol_version < 28 ? FERROR : FWARNING;
 				io_error |= IOERR_VANISHED;
-				rprintf(c, "file has vanished: %s\n",
+				rprintf_errno(c, errno, "file has vanished: %s\n",
 					full_fname(fname));
 			} else {
 				io_error |= IOERR_GENERAL;

@@ -122,6 +122,8 @@ struct {
 	{ RERR_DEL_LIMIT  , "the --max-delete limit stopped deletions" },
 	{ RERR_TIMEOUT    , "timeout in data send/receive" },
 	{ RERR_CONTIMEOUT , "timeout waiting for daemon connection" },
+	{ RERR_STOP_SRC   , "Stopped on source error" },
+	{ RERR_STOP_DEST  , "Stopped on destination error" },
 	{ RERR_CMD_FAILED , "remote shell failed" },
 	{ RERR_CMD_KILLED , "remote shell killed" },
 	{ RERR_CMD_RUN    , "remote command could not be run" },
@@ -783,6 +785,15 @@ void rsyserr(enum logcode code, int errcode, const char *format, ...)
 		exit_cleanup(RERR_MESSAGEIO);
 
 	rwrite(code, buf, len, 0);
+
+	check_stop_error(errcode);
+}
+
+/* Only the reported system error matters, regardless of message severity. */
+void check_stop_error(int errcode)
+{
+	if (stop_error_matches(errcode))
+		exit_cleanup(am_sender ? RERR_STOP_SRC : RERR_STOP_DEST);
 }
 
 void rflush(enum logcode code)

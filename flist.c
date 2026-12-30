@@ -1085,7 +1085,7 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 
 		if (iconvbufs(ic_recv, &inbuf, &outbuf, ICB_INIT) < 0) {
 			io_error |= IOERR_GENERAL;
-			rprintf(FERROR_UTF8,
+			rprintf_errno(FERROR_UTF8, errno,
 			    "[%s] cannot convert filename: %s (%s)\n",
 			    who_am_i(), lastname, strerror(errno));
 			outbuf.len = 0;
@@ -1562,7 +1562,7 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 
 				if (iconvbufs(ic_recv, &inbuf, &outbuf, ICB_INIT) < 0) {
 					io_error |= IOERR_GENERAL;
-					rprintf(FERROR_XFER,
+					rprintf_errno(FERROR_XFER, errno,
 					    "[%s] cannot convert symlink data for: %s (%s)\n",
 					    who_am_i(), full_fname(thisname), strerror(errno));
 					bp = (char*)file->basename;
@@ -1740,7 +1740,7 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 			 && x_lstat(thisname, &st, NULL) == 0
 			 && S_ISLNK(st.st_mode)) {
 				io_error |= IOERR_GENERAL;
-				rprintf(FERROR_XFER, "symlink has no referent: %s\n",
+				rprintf_errno(FERROR_XFER, save_errno, "symlink has no referent: %s\n",
 					full_fname(thisname));
 			} else
 #endif
@@ -1748,7 +1748,7 @@ struct file_struct *make_file(const char *fname, struct file_list *flist,
 				enum logcode c = am_daemon && protocol_version < 28
 					       ? FERROR : FWARNING;
 				io_error |= IOERR_VANISHED;
-				rprintf(c, "file has vanished: %s\n",
+				rprintf_errno(c, save_errno, "file has vanished: %s\n",
 					full_fname(thisname));
 			}
 		} else {
@@ -2090,7 +2090,7 @@ static struct file_struct *send_file_name(int f, struct file_list *flist,
 			if (iconvbufs(ic_send, &inbuf, &outbuf, ICB_INIT) < 0) {
 			  convert_error:
 				io_error |= IOERR_GENERAL;
-				rprintf(FERROR_XFER,
+				rprintf_errno(FERROR_XFER, errno,
 				    "[%s] cannot convert filename: %s (%s)\n",
 				    who_am_i(), f_name(file, fbuf), strerror(errno));
 				return NULL;
@@ -2102,11 +2102,12 @@ static struct file_struct *send_file_name(int f, struct file_list *flist,
 				INIT_XBUF(inbuf, (char*)symlink_name, symlink_len, (size_t)-1);
 				INIT_CONST_XBUF(outbuf, symlink_buf);
 				if (iconvbufs(ic_send, &inbuf, &outbuf, ICB_INIT) < 0) {
+					int save_errno = errno;
 					io_error |= IOERR_GENERAL;
 					f_name(file, fbuf);
-					rprintf(FERROR_XFER,
+					rprintf_errno(FERROR_XFER, save_errno,
 					    "[%s] cannot convert symlink data for: %s (%s)\n",
-					    who_am_i(), full_fname(fbuf), strerror(errno));
+					    who_am_i(), full_fname(fbuf), strerror(save_errno));
 					return NULL;
 				}
 				symlink_buf[outbuf.len] = '\0';
@@ -2306,7 +2307,7 @@ static void interpret_stat_error(const char *fname, int is_dir)
 {
 	if (errno == ENOENT) {
 		io_error |= IOERR_VANISHED;
-		rprintf(FWARNING, "%s has vanished: %s\n",
+		rprintf_errno(FWARNING, errno, "%s has vanished: %s\n",
 			is_dir ? "directory" : "file", full_fname(fname));
 	} else {
 		io_error |= IOERR_GENERAL;

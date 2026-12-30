@@ -1488,6 +1488,13 @@ extern char *do_calloc;
      __attribute__((format (printf, 2, 3)))
 ;
 
+/* Save the error before evaluating any formatting arguments. */
+#define rprintf_errno(code, err, ...) do { \
+	int report_errno = (err); \
+	rprintf(code, __VA_ARGS__); \
+	check_stop_error(report_errno); \
+} while (0)
+
 /* This is just like rprintf, but it also tries to print some
  * representation of the error code.  Normally errcode = errno. */
 void rsyserr(enum logcode, int, const char *, ...)

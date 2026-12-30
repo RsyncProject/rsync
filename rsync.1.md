@@ -619,6 +619,8 @@ has its own detailed description later in this manpage.
 --delete-excluded        also delete excluded files from dest directories
 --ignore-missing-args    ignore missing source arguments without error
 --delete-missing-args    delete missing source arguments from destination
+--stop-on-src-error=LIST stop on any listed source error
+--stop-on-dest-error=LIST stop on any listed destination error
 --ignore-errors          delete even if there are I/O errors
 --force                  force deletion of directories even if not empty
 --max-delete=NUM         don't delete more than NUM files
@@ -2467,6 +2469,35 @@ sign) if you want the local shell to expand it.
 
     The missing source files are represented by special file-list entries which
     display as a "`*missing`" entry in the [`--list-only`](#opt) output.
+
+0.  `--stop-on-src-error=LIST`
+
+    Stop the transfer if the source reports any error in LIST.
+
+0.  `--stop-on-dest-error=LIST`
+
+    Stop the transfer if the destination reports any error in LIST.
+
+    Use either option or both.  Each list accepts one or more error names
+    or positive decimal numbers separated by commas.  Use the source
+    system's numbers for the source list and the destination system's
+    numbers for the destination list.  For example:
+
+    >     rsync -a --stop-on-src-error=EIO,13 --stop-on-dest-error=EROFS src/ host:backup/
+
+    Supported names are `EROFS`, `ENOSPC`, `ENOENT`, `EIO`, `EACCES`,
+    `EPERM` and `EDQUOT` (where available).  Repeating an option replaces
+    its previous list.
+
+    Errors reported as warnings also count.  For example,
+    selecting `ENOENT` on the source stops the transfer if a listed file
+    vanishes before rsync can open it.
+
+    On a match, rsync reports the original error and exits with status 36
+    for a source error or 37 for a destination error.
+
+    Remote transfers require protocol 31 or higher.  Only the option
+    for the remote side is sent to that host, which must support it.
 
 0.  `--ignore-errors`
 
@@ -5484,6 +5515,8 @@ file is included or excluded.
 - **25** - The --max-delete limit stopped deletions
 - **30** - Timeout in data send/receive
 - **35** - Timeout waiting for daemon connection
+- **36** - Stopped on source error
+- **37** - Stopped on destination error
 
 ## ENVIRONMENT VARIABLES
 

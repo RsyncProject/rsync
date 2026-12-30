@@ -89,4 +89,8 @@ failed, marker, _ = transfer('failed', '--fsync', fail=True)
 if failed.returncode == 0 or not marker.is_file():
     test_fail(f'fsync failure was ignored:\n{failed.stdout}{failed.stderr}')
 
+stopped, marker, _ = transfer('stopped', '--fsync', '--stop-on-dest-error=EIO', fail=True)
+if stopped.returncode != 37 or 'fsync failed' not in stopped.stderr:
+    test_fail(f'expected a failed flush and status 37: {stopped.returncode} {stopped.stderr}')
+
 print('--fsync calls fsync and reports a failed flush')

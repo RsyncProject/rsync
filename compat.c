@@ -669,6 +669,13 @@ void setup_protocol(int f_out,int f_in)
 	}
 #endif
 
+	/* Earlier remote protocols cannot propagate the sender's exit status. */
+	if (stop_errors_enabled() && !local_server && protocol_version < 31) {
+		rprintf(FERROR, "Stopping on selected errors requires protocol 31 or higher"
+			" (negotiated %d).\n", protocol_version);
+		exit_cleanup(RERR_PROTOCOL);
+	}
+
 	if (protocol_version < 30) {
 		/* Older senders omit implied parents instead of marking them. */
 		if (ignore_non_existing_dirs && relative_paths && !implied_dirs) {

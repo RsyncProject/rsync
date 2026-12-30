@@ -1103,7 +1103,7 @@ static int do_recv(int f_in, int f_out, char *local_name)
 				exit_cleanup(RERR_SYNTAX);
 			}
 			if (errno != ENOENT) {
-				rprintf(FERROR, "Failed to stat %s: %s\n", backup_dir_buf, strerror(errno));
+				rprintf_errno(FERROR, errno, "Failed to stat %s: %s\n", backup_dir_buf, strerror(errno));
 				exit_cleanup(RERR_FILEIO);
 			}
 			if (INFO_GTE(BACKUP, 1))
@@ -1124,10 +1124,10 @@ static int do_recv(int f_in, int f_out, char *local_name)
 				exit_cleanup(RERR_SYNTAX);
 			}
 			if (errno == ENOENT) {
-				rprintf(FERROR, "The temp-dir does not exist: %s\n", tmpdir);
+				rprintf_errno(FERROR, errno, "The temp-dir does not exist: %s\n", tmpdir);
 				exit_cleanup(RERR_SYNTAX);
 			}
-			rprintf(FERROR, "Failed to stat temp-dir %s: %s\n", tmpdir, strerror(errno));
+			rprintf_errno(FERROR, errno, "Failed to stat temp-dir %s: %s\n", tmpdir, strerror(errno));
 			exit_cleanup(RERR_FILEIO);
 		}
 	}

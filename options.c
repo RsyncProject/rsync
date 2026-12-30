@@ -165,6 +165,8 @@ OFF_T max_size = -1;
 OFF_T file_transfer_budget = -1;
 OFF_T min_size = -1;
 int ignore_errors = 0;
+static item_list src_errors = EMPTY_ITEM_LIST, dest_errors = EMPTY_ITEM_LIST;
+static char *src_errors_arg, *dest_errors_arg;
 int modify_window = 0;
 int blocking_io = -1;
 int checksum_seed = 0;
@@ -633,6 +635,7 @@ enum {OPT_SERVER = 1000, OPT_DAEMON, OPT_SENDER, OPT_EXCLUDE, OPT_EXCLUDE_FROM,
       OPT_NO_D, OPT_APPEND, OPT_NO_ICONV, OPT_INFO, OPT_DEBUG, OPT_BLOCK_SIZE,
       OPT_USERMAP, OPT_GROUPMAP, OPT_CHOWN, OPT_BWLIMIT, OPT_STDERR,
       OPT_OLD_COMPRESS, OPT_NEW_COMPRESS, OPT_NO_COMPRESS, OPT_OLD_ARGS,
+      OPT_STOP_SRC_ERROR, OPT_STOP_DEST_ERROR,
       OPT_STOP_AFTER, OPT_STOP_AT, OPT_NICE, OPT_NO_NICE, OPT_CHMOD_DEST,
       OPT_PLACEMENT_LOG, OPT_STREAM_TIMEOUT, OPT_FILE_TRANSFER_BUDGET,
       OPT_REFUSED_BASE = 9000};
@@ -786,6 +789,8 @@ static struct poptOption long_options[] = {
   {"remove-source-files",0,POPT_ARG_VAL,    &remove_source_files, 1, 0, 0 },
   {"force",            0,  POPT_ARG_VAL,    &force_delete, 1, 0, 0 },
   {"no-force",         0,  POPT_ARG_VAL,    &force_delete, 0, 0, 0 },
+  {"stop-on-src-error", 0, POPT_ARG_STRING, &src_errors_arg, OPT_STOP_SRC_ERROR, 0, 0 },
+  {"stop-on-dest-error",0, POPT_ARG_STRING, &dest_errors_arg, OPT_STOP_DEST_ERROR, 0, 0 },
   {"ignore-errors",    0,  POPT_ARG_VAL,    &ignore_errors, 1, 0, 0 },
   {"no-ignore-errors", 0,  POPT_ARG_VAL,    &ignore_errors, 0, 0, 0 },
   {"max-delete",       0,  POPT_ARG_INT,    &max_delete, 0, 0, 0 },
@@ -1710,6 +1715,76 @@ static void read_tree_client_info(poptContext pc, int argc, const char **argv)
 		requested_fuzzy_tree = 0; /* Later receiver arguments still take precedence. */
 }
 
+/* System error numbers can differ across the two hosts. */
+static const struct {
+	const char *name;
+	int number;
+} stop_error_names[] = {
+	{"EROFS", EROFS}, {"ENOSPC", ENOSPC}, {"ENOENT", ENOENT},
+	{"EIO", EIO}, {"EACCES", EACCES}, {"EPERM", EPERM},
+#ifdef EDQUOT
+	{"EDQUOT", EDQUOT},
+#endif
+	{NULL, 0}
+};
+
+static int parse_stop_errno(const char *s)
+{
+	char *end;
+	long n;
+	int i;
+
+	for (i = 0; stop_error_names[i].name; i++) {
+		if (strcmp(s, stop_error_names[i].name) == 0)
+			return stop_error_names[i].number;
+	}
+	if (!isDigit(s))
+		return 0;
+	errno = 0;
+	n = strtol(s, &end, 10);
+	return errno || *end || n <= 0 || n > INT_MAX ? 0 : (int)n;
+}
+
+static int parse_stop_errors(char *arg, item_list *errors)
+{
+	char *comma;
+
+	errors->count = 0;
+	do {
+		int err;
+		comma = strchr(arg, ',');
+		if (comma)
+			*comma = '\0';
+		err = parse_stop_errno(arg);
+		if (comma) {
+			*comma = ',';
+			arg = comma + 1;
+		}
+		if (!err)
+			return 0;
+		*EXPAND_ITEM_LIST(errors, int, 0) = err;
+	} while (comma);
+	return 1;
+}
+
+int stop_errors_enabled(void)
+{
+	return src_errors.count || dest_errors.count;
+}
+
+int stop_error_matches(int err)
+{
+	const item_list *errors = am_sender ? &src_errors : &dest_errors;
+	const int *values = errors->items;
+	size_t i;
+
+	for (i = 0; i < errors->count; i++) {
+		if (values[i] == err)
+			return 1;
+	}
+	return 0;
+}
+
 /**
  * Process command line arguments.  Called on both local and remote.
  *
@@ -2316,6 +2391,20 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 				 am_server ? "server" : "client");
 			goto cleanup;
 #endif
+
+		case OPT_STOP_SRC_ERROR:
+			if (!parse_stop_errors(src_errors_arg, &src_errors)) {
+				snprintf(err_buf, sizeof err_buf, "invalid --stop-on-src-error value: %s\n", src_errors_arg);
+				goto cleanup;
+			}
+			break;
+
+		case OPT_STOP_DEST_ERROR:
+			if (!parse_stop_errors(dest_errors_arg, &dest_errors)) {
+				snprintf(err_buf, sizeof err_buf, "invalid --stop-on-dest-error value: %s\n", dest_errors_arg);
+				goto cleanup;
+			}
+			break;
 
 		case OPT_STOP_AFTER: {
 			char *end;
@@ -3631,6 +3720,12 @@ void server_options(char **args, int *argc_p)
 
 	if (delay_symlinks && am_sender)
 		ADD_SERVER_ARG("--delay-symlinks");
+
+	/* The peer interprets its own list, including numeric error codes. */
+	if (am_sender && dest_errors_arg)
+		ADD_SERVER_ARG(safe_arg("--stop-on-dest-error", dest_errors_arg));
+	if (!am_sender && src_errors_arg)
+		ADD_SERVER_ARG(safe_arg("--stop-on-src-error", src_errors_arg));
 
 	if (ignore_errors)
 		ADD_SERVER_ARG("--ignore-errors");

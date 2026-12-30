@@ -134,13 +134,13 @@ void setup_iconv(void)
 		charset = iconv_opt;
 
 	if ((ic_send = iconv_open(UTF8_CHARSET, charset)) == (iconv_t)-1) {
-		rprintf(FERROR, "iconv_open(\"%s\", \"%s\") failed\n",
+		rprintf_errno(FERROR, errno, "iconv_open(\"%s\", \"%s\") failed\n",
 			UTF8_CHARSET, charset);
 		exit_cleanup(RERR_UNSUPPORTED);
 	}
 
 	if ((ic_recv = iconv_open(charset, UTF8_CHARSET)) == (iconv_t)-1) {
-		rprintf(FERROR, "iconv_open(\"%s\", \"%s\") failed\n",
+		rprintf_errno(FERROR, errno, "iconv_open(\"%s\", \"%s\") failed\n",
 			charset, UTF8_CHARSET);
 		exit_cleanup(RERR_UNSUPPORTED);
 	}

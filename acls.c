@@ -1485,7 +1485,7 @@ int default_perms_for_dir(const char *dir)
 				 * wasn't actually created.  Don't worry about it. */
 				break;
 			}
-			rprintf(FWARNING,
+			rprintf_errno(FWARNING, errno,
 				"default_perms_for_dir: sys_acl_get_file(%s, %s): %s, falling back on umask\n",
 				dir, str_acl_type(SMB_ACL_TYPE_DEFAULT), strerror(errno));
 		}
