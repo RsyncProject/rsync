@@ -5,7 +5,7 @@ import os
 from harness.environment import FROMDIR, TODIR
 from harness.filesystem import assert_same, make_tree, makepath, rmtree
 from harness.results import test_fail
-from harness.rsync import run_rsync
+from harness.rsync import forced_protocol, run_rsync
 from harness import metadata
 
 metadata(transports={'pipe'})
@@ -31,6 +31,25 @@ if (TODIR / deep).read_text() != keep:
 os.utime(TODIR / deep, (st.st_atime, st.st_mtime - 100))
 run_rsync('-a', '-u', f'{src}/', f'{TODIR}/')
 assert_same(TODIR / deep, src / deep, label='-u updated an older dest file')
+
+# A negative window compares the exact times
+STAMP = 1_600_000_000_000_000_000
+SECOND = 1_000_000_000
+for src_time, dest_time in ((STAMP, STAMP + SECOND),
+                            (STAMP + SECOND // 10, STAMP + SECOND // 2),
+                            (STAMP + SECOND // 2, STAMP + SECOND // 10)):
+    os.utime(src / deep, ns=(src_time, src_time))
+    (TODIR / deep).write_text(keep)
+    os.utime(TODIR / deep, ns=(dest_time, dest_time))
+    times = [os.stat(tree / deep).st_mtime_ns for tree in (src, TODIR)]
+    # Some filesystems round to a second and protocols below 31 only send seconds
+    if times[0] // SECOND == times[1] // SECOND and (forced_protocol() or 31) < 31:
+        times = [0, 0]
+    run_rsync('-a', '-u', '--modify-window=-1', f'{src}/', f'{TODIR}/')
+    kept = (TODIR / deep).read_text() == keep
+    if kept != (times[1] > times[0]):
+        test_fail(f"-u with a window of -1 {'kept' if kept else 'overwrote'} a destination file "
+                  f"{(dest_time - src_time) / SECOND:+}s from the source")
 
 rmtree(src)
 rmtree(TODIR)

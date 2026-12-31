@@ -471,8 +471,7 @@ static inline int mtime_differs(STRUCT_STAT *stp, struct file_struct *file)
 #endif
 }
 
-#ifdef SUPPORT_LINKS
-static BOOL destination_link_is_newer(const STRUCT_STAT *dest, const struct file_struct *source)
+static BOOL destination_is_newer(const STRUCT_STAT *dest, const struct file_struct *source)
 {
 	if (dest->st_mtime > source->modtime) {
 		uint64_t difference = (uint64_t)dest->st_mtime - (uint64_t)source->modtime;
@@ -484,7 +483,6 @@ static BOOL destination_link_is_newer(const STRUCT_STAT *dest, const struct file
 #endif
 	return False;
 }
-#endif
 
 static inline int any_time_differs(stat_x *sxp, struct file_struct *file, UNUSED(const char *fname))
 {
@@ -2220,7 +2218,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 
 #ifdef SUPPORT_LINKS
 	if (update_links && preserve_links && statret == 0
-	 && ftype == FT_SYMLINK && stype == FT_SYMLINK && destination_link_is_newer(&sx.st, file)) {
+	 && ftype == FT_SYMLINK && stype == FT_SYMLINK && destination_is_newer(&sx.st, file)) {
 		if (INFO_GTE(SKIP, 1))
 			rprintf(FINFO, "%s is newer\n", fname);
 #ifdef SUPPORT_HARD_LINKS
@@ -2577,7 +2575,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	}
 
 	if (update_only > 0 && statret == 0 && stype == ftype
-	 && file->modtime - sx.st.st_mtime < modify_window) {
+	 && (modify_window < 0 ? destination_is_newer(&sx.st, file)
+			       : file->modtime - sx.st.st_mtime < modify_window)) {
 		if (INFO_GTE(SKIP, 1))
 			rprintf(FINFO, "%s is newer\n", fname);
 #ifdef SUPPORT_HARD_LINKS
