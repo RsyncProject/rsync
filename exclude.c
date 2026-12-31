@@ -44,6 +44,8 @@ extern int module_id;
 extern int module_dirfd;
 extern int operator_path_resolve;
 
+static void free_filter_index(filter_rule_list *listp);
+
 /* Set while the daemon loads its own filter parameters; see parse_filter_file(). */
 int daemon_config_filter_file = 0;
 
@@ -224,6 +226,7 @@ static void teardown_mergelist(filter_rule *ex)
 			ex->u.mergelist->debug_type);
 	}
 
+	free_filter_index(ex->u.mergelist);
 	free(ex->u.mergelist->debug_type);
 	free(ex->u.mergelist);
 
@@ -401,6 +404,7 @@ static void add_rule(filter_rule_list *listp, const char *pat, unsigned int pat_
 		listp->tail->next = rule;
 		listp->tail = rule;
 	}
+	free_filter_index(listp);
 }
 
 /* If the wildcards failed, the remote shell might give us a file matching the literal
@@ -441,6 +445,7 @@ static void maybe_add_literal_brackets_rule(filter_rule const *based_on, int arg
 
 	rule->next = implied_filter_list.head;
 	implied_filter_list.head = rule;
+	free_filter_index(&implied_filter_list);
 	if (DEBUG_GTE(FILTER, 3)) {
 		rprintf(FINFO, "[%s] add_implied_include(%s%s)\n", who_am_i(), rule->pattern,
 			rule->rflags & FILTRULE_DIRECTORY ? "/" : "");
@@ -586,6 +591,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 				rule->next = implied_filter_list.head;
 				implied_filter_list.head = rule;
 			}
+			free_filter_index(&implied_filter_list);
 			if (DEBUG_GTE(FILTER, 3))
 				rprintf(FINFO, "[%s] add_implied_include(%s)\n", who_am_i(), arg);
 			if (saw_live_open_brkt)
@@ -616,6 +622,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 					R_rule->u.slash_cnt = --sub_slash_cnt;
 					R_rule->next = implied_filter_list.head;
 					implied_filter_list.head = R_rule;
+					free_filter_index(&implied_filter_list);
 					if (DEBUG_GTE(FILTER, 3)) {
 						rprintf(FINFO, "[%s] add_implied_include(%s/)\n",
 							who_am_i(), R_rule->pattern);
@@ -661,6 +668,7 @@ void add_implied_include(const char *arg, int skip_daemon_module)
 		rule->u.slash_cnt = slash_cnt + 1;
 		rule->next = implied_filter_list.head;
 		implied_filter_list.head = rule;
+		free_filter_index(&implied_filter_list);
 		if (DEBUG_GTE(FILTER, 3))
 			rprintf(FINFO, "[%s] add_implied_include(%s)\n", who_am_i(), rule->pattern);
 		if (saw_live_open_brkt)
@@ -685,6 +693,7 @@ static void pop_filter_list(filter_rule_list *listp)
 
 	listp->head = inherited;
 	listp->tail = NULL;
+	free_filter_index(listp);
 }
 
 /* This returns an expanded (absolute) filename for the merge-file name if
@@ -831,6 +840,7 @@ static BOOL setup_merge_file(int mergelist_num, filter_rule *ex,
 			 * mergelists they defined.  Otherwise pop_local_filters
 			 * may crash trying to restore nonexistent state for
 			 * those mergelists. */
+			free_filter_index(lp);
 			free_filters(lp->head);
 			lp->head = NULL;
 		}
@@ -882,6 +892,7 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 		if (!ex)
 			continue;
 		memcpy(&push->mergelists[i], ex->u.mergelist, sizeof (filter_rule_list));
+		ex->u.mergelist->index = NULL;
 	}
 
 	/* Note: parse_filter_file() might increase mergelist_cnt, so keep
@@ -919,6 +930,10 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 			    rule_text(ex, full_fname(dirbuf)));
 		}
 		dirbuf[dirbuf_len] = '\0';
+
+		/* A directory which adds no rules shares its parent's index */
+		if (i < push->mergelist_cnt && !lp->tail && lp->head == push->mergelists[i].head)
+			lp->index = push->mergelists[i].index;
 	}
 
 	return (void*)push;
@@ -946,6 +961,8 @@ void pop_local_filters(void *mem)
 		}
 
 		pop_filter_list(lp);
+		if (i >= old_mergelist_cnt)
+			free_filter_index(lp);
 		if (i >= old_mergelist_cnt && lp->head) {
 			/* This mergelist does not exist in the state to be restored, but it
 			 * still has inherited rules.  This can sometimes happen if a per-dir
@@ -964,9 +981,16 @@ void pop_local_filters(void *mem)
 
 	for (i = 0; i < old_mergelist_cnt; i++) {
 		filter_rule *ex = mergelist_parents[i];
+		filter_rule_list *lp;
 		if (!ex)
 			continue;
-		memcpy(ex->u.mergelist, &pop->mergelists[i], sizeof (filter_rule_list));
+		lp = ex->u.mergelist;
+		/* An index of the same rules may have been built since the push */
+		if (lp->head != pop->mergelists[i].head)
+			free_filter_index(lp);
+		else if (lp->index)
+			pop->mergelists[i].index = lp->index;
+		memcpy(lp, &pop->mergelists[i], sizeof (filter_rule_list));
 	}
 
 	free(pop);
@@ -1183,14 +1207,187 @@ int is_implied_parent_dir(const char *name)
 	return parent_match;
 }
 
+/* A long run of rules without wildcards is looked up by hash instead of being
+ * tried one rule at a time. The index only picks out candidates: rule_matches()
+ * still decides and the earliest match in the run wins */
+
+#define FILTER_INDEX_MIN 16
+
+/* Hash a path from its end so that one pass covers every trailing part of it */
+#define PATH_HASH_START 2166136261u
+#define PATH_HASH_ADD(hash, ch) (((hash) ^ (uchar)(ch)) * 16777619u)
+
+struct indexed_rule {
+	struct indexed_rule *next;
+	filter_rule *rule;
+	uint32 hash;
+};
+
+struct indexed_run {
+	filter_rule *first, *last;
+	struct indexed_rule *rules; /* in list order */
+	struct indexed_rule **buckets;
+	size_t mask;
+	BOOL has_slash, has_abs_path;
+};
+
+struct filter_list_index {
+	struct indexed_run *runs;
+	size_t cnt;
+};
+
+static struct filter_list_index empty_filter_index;
+
+static void free_filter_index(filter_rule_list *listp)
+{
+	struct filter_list_index *idx = listp->index;
+
+	listp->index = NULL;
+	if (!idx || idx == &empty_filter_index)
+		return;
+	while (idx->cnt--) {
+		free(idx->runs[idx->cnt].buckets);
+		free(idx->runs[idx->cnt].rules);
+	}
+	free(idx->runs);
+	free(idx);
+}
+
+static BOOL is_indexable(const filter_rule *ex)
+{
+	return !(ex->rflags & (FILTRULE_WILD | FILTRULE_WILD2 | FILTRULE_WILD2_PREFIX
+			     | FILTRULE_WILD3_SUFFIX | FILTRULE_NEGATE | FILTRULE_XATTR
+			     | FILTRULE_PERDIR_MERGE | FILTRULE_MERGE_FILE
+			     | FILTRULE_CVS_IGNORE));
+}
+
+static void index_run(struct filter_list_index *idx, filter_rule *first, size_t cnt)
+{
+	struct indexed_run *run;
+	struct indexed_rule *ir;
+	filter_rule *ex;
+	size_t buckets = FILTER_INDEX_MIN * 2;
+
+	while (buckets < cnt * 2)
+		buckets *= 2;
+
+	idx->runs = realloc_array(idx->runs, struct indexed_run, idx->cnt + 1);
+	run = &idx->runs[idx->cnt++];
+	memset(run, 0, sizeof *run);
+	run->first = first;
+	run->mask = buckets - 1;
+	run->buckets = new_array0(struct indexed_rule *, buckets);
+	run->rules = new_array(struct indexed_rule, cnt);
+
+	for (ex = first, ir = run->rules; ir < run->rules + cnt; ex = ex->next, ir++) {
+		const char *start = ex->pattern + (*ex->pattern == '/');
+		const char *s = start + strlen(start);
+
+		ir->rule = run->last = ex;
+		ir->hash = PATH_HASH_START;
+		while (s > start)
+			ir->hash = PATH_HASH_ADD(ir->hash, *--s);
+		if (ex->u.slash_cnt)
+			run->has_slash = True;
+		if (ex->rflags & FILTRULE_ABS_PATH)
+			run->has_abs_path = True;
+	}
+
+	/* Link the last rule first to leave each bucket in list order */
+	while (ir > run->rules) {
+		struct indexed_rule **bucket = &run->buckets[(--ir)->hash & run->mask];
+		ir->next = *bucket;
+		*bucket = ir;
+	}
+}
+
+static struct filter_list_index *build_filter_index(filter_rule_list *listp)
+{
+	struct filter_list_index *idx = &empty_filter_index;
+	filter_rule *ent, *first = NULL;
+	size_t cnt = 0;
+
+	for (ent = listp->head; ent; ent = ent->next) {
+		if (!is_indexable(ent)) {
+			cnt = 0;
+			continue;
+		}
+		if (!cnt++)
+			first = ent;
+		if (cnt >= FILTER_INDEX_MIN && (!ent->next || !is_indexable(ent->next))) {
+			if (idx == &empty_filter_index)
+				idx = new0(struct filter_list_index);
+			index_run(idx, first, cnt);
+		}
+	}
+
+	return listp->index = idx;
+}
+
+/* Return the earlier of "best" and the first matching rule with this hash */
+static struct indexed_rule *find_indexed_rule(const struct indexed_run *run, uint32 hash,
+					      const char *fname, int name_flags,
+					      struct indexed_rule *best)
+{
+	struct indexed_rule *ir;
+
+	for (ir = run->buckets[hash & run->mask]; ir && (!best || ir < best); ir = ir->next) {
+		if (ir->hash == hash
+		 && !(ignore_perishable && ir->rule->rflags & FILTRULE_PERISHABLE)
+		 && rule_matches(fname, ir->rule, name_flags))
+			return ir;
+	}
+
+	return best;
+}
+
+static filter_rule *match_indexed_run(const struct indexed_run *run, const char *fname, int name_flags)
+{
+	const char *start = fname + (*fname == '/');
+	const char *s = start + strlen(start);
+	struct indexed_rule *best = NULL;
+	uint32 hash = PATH_HASH_START;
+
+	for ( ; s > start; hash = PATH_HASH_ADD(hash, *--s)) {
+		if (s[-1] != '/')
+			continue;
+		best = find_indexed_rule(run, hash, fname, name_flags, best);
+		if (!run->has_slash)
+			return best ? best->rule : NULL;
+	}
+	best = find_indexed_rule(run, hash, fname, name_flags, best);
+
+	/* An absolute rule sees the path from the root of the module */
+	if (run->has_abs_path && *fname != '/' && curr_dir_len > module_dirlen + 1) {
+		start = curr_dir + module_dirlen + 1;
+		hash = PATH_HASH_ADD(hash, '/');
+		for (s = curr_dir + curr_dir_len; s > start; hash = PATH_HASH_ADD(hash, *--s)) {
+			if (s[-1] == '/')
+				best = find_indexed_rule(run, hash, fname, name_flags, best);
+		}
+		best = find_indexed_rule(run, hash, fname, name_flags, best);
+	}
+
+	return best ? best->rule : NULL;
+}
+
 /* Return -1 if file "name" is defined to be excluded by the specified
  * exclude list, 1 if it is included, and 0 if it was not matched. */
 static int check_rules(filter_rule_list *listp, enum logcode code,
 		       const char *name, int name_flags)
 {
 	filter_rule *ent;
+	struct filter_list_index *idx = listp->index ? listp->index : build_filter_index(listp);
+	size_t next_run = 0;
 
 	for (ent = listp->head; ent; ent = ent->next) {
+		if (next_run < idx->cnt && ent == idx->runs[next_run].first) {
+			struct indexed_run *run = &idx->runs[next_run++];
+			if (!(ent = match_indexed_run(run, name, name_flags))) {
+				ent = run->last;
+				continue;
+			}
+		}
 		if (ignore_perishable && ent->rflags & FILTRULE_PERISHABLE)
 			continue;
 		if (ent->rflags & FILTRULE_PERDIR_MERGE) {
@@ -1598,6 +1795,7 @@ void parse_filter_str(filter_rule_list *listp, const char *rulestr,
 			}
 			pop_filter_list(listp);
 			listp->head = NULL;
+			free_filter_index(listp);
 			goto free_continue;
 		}
 
