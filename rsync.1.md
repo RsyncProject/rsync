@@ -647,6 +647,7 @@ has its own detailed description later in this manpage.
 --compare-dest=DIR       also compare destination files relative to DIR
 --copy-dest=DIR          ... and include copies of unchanged files
 --link-dest=DIR          hardlink to files in DIR when unchanged
+--reflink-dest=DIR       reflink (clone) files in DIR when unchanged
 --compare-dest-per-dir=DIR  compare missing files against a per-directory basis
 --copy-dest-per-dir=DIR  ... and include independent copies of unchanged files
 --compress, -z           compress file data during the transfer
@@ -3325,6 +3326,38 @@ sign) if you want the local shell to expand it.
     [`--owner`](#opt) (`-o`) was specified (or implied).  You can work-around
     this bug by avoiding the `-o` option (or using `--no-o`) when sending to a
     really old remote rsync.
+
+0.  `--reflink-dest=DIR`
+
+    This option behaves like [`--link-dest`](#opt), but unchanged files are
+    reflinked (cloned) from _DIR_ to the destination directory instead of
+    hard linked, using a copy-on-write clone such as the `FICLONE` ioctl on
+    Linux (xfs, btrfs, and other filesystems that support it).  The clone
+    shares the file's data blocks with the file in _DIR_ while remaining an
+    independent file: later changes to either file do not affect the other,
+    and the new file gets all the source file's metadata (permissions,
+    ownership, times, ACLs, xattrs) even when those attributes differ from
+    the file in _DIR_.  Because of this, a basis file whose contents match
+    is cloned even when its attributes do not, so more files can be cloned
+    than could be hard linked with [`--link-dest`](#opt).
+
+    If the clone cannot be made -- the destination and _DIR_ are not on the
+    same filesystem, or the filesystem does not support cloning -- rsync
+    falls back to making an ordinary local copy of the file, just like
+    [`--copy-dest`](#opt) would.  The transfer never fails merely because a
+    clone is impossible; a copy is slower and uses full disk space, but the
+    resulting file is identical either way.  Note that rsync does not fall
+    back to a hard link, since linking would silently change the semantics
+    the option was chosen for.  Use `-v` to see a note for each file that
+    had to be copied instead of cloned.
+
+    Non-regular files (symlinks, devices, etc.) are handled exactly as with
+    [`--link-dest`](#opt): they are hard linked where possible, since there
+    is no file data to clone.
+
+    Like [`--link-dest`](#opt), this option is incompatible with the other
+    alternate-destination options, multiple directories may be given (up to
+    20), and a relative _DIR_ is relative to the destination directory.
 
 0.  `--compress`, `-z`
 

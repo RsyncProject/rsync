@@ -627,7 +627,7 @@ void negate_output_levels(void)
 
 enum {OPT_SERVER = 1000, OPT_DAEMON, OPT_SENDER, OPT_EXCLUDE, OPT_EXCLUDE_FROM,
       OPT_FILTER, OPT_COMPARE_DEST, OPT_COPY_DEST, OPT_LINK_DEST, OPT_HELP,
-      OPT_COMPARE_DEST_PER_DIR, OPT_COPY_DEST_PER_DIR,
+      OPT_COMPARE_DEST_PER_DIR, OPT_COPY_DEST_PER_DIR, OPT_REFLINK_DEST,
       OPT_INCLUDE, OPT_INCLUDE_FROM, OPT_MODIFY_WINDOW, OPT_MIN_SIZE, OPT_CHMOD,
       OPT_READ_BATCH, OPT_WRITE_BATCH, OPT_ONLY_WRITE_BATCH, OPT_MAX_SIZE,
       OPT_NO_D, OPT_APPEND, OPT_NO_ICONV, OPT_INFO, OPT_DEBUG, OPT_BLOCK_SIZE,
@@ -808,6 +808,7 @@ static struct poptOption long_options[] = {
   {"compare-dest",     0,  POPT_ARG_STRING, 0, OPT_COMPARE_DEST, 0, 0 },
   {"copy-dest",        0,  POPT_ARG_STRING, 0, OPT_COPY_DEST, 0, 0 },
   {"link-dest",        0,  POPT_ARG_STRING, 0, OPT_LINK_DEST, 0, 0 },
+  {"reflink-dest",     0,  POPT_ARG_STRING, 0, OPT_REFLINK_DEST, 0, 0 },
   {"compare-dest-per-dir",0,POPT_ARG_STRING,0, OPT_COMPARE_DEST_PER_DIR, 0, 0 },
   {"copy-dest-per-dir",0,  POPT_ARG_STRING, 0, OPT_COPY_DEST_PER_DIR, 0, 0 },
   {"fuzzy",           'y', POPT_ARG_NONE,   0, 'y', 0, 0 },
@@ -1566,6 +1567,8 @@ char *alt_dest_opt(int type)
 		return per_dir_basis ? "--copy-dest-per-dir" : "--copy-dest";
 	case LINK_DEST:
 		return "--link-dest";
+	case REFLINK_DEST:
+		return "--reflink-dest";
 	default:
 		NOISY_DEATH("Unknown alt_dest_opt type");
 	}
@@ -2132,6 +2135,10 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 
 		case OPT_LINK_DEST:
 			want_dest_type = LINK_DEST;
+			goto set_dest_dir;
+
+		case OPT_REFLINK_DEST:
+			want_dest_type = REFLINK_DEST;
 			goto set_dest_dir;
 
 		case OPT_COPY_DEST:
