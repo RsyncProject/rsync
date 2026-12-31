@@ -2951,6 +2951,25 @@ int do_SetFileTime(const char *path, time_t crtime)
 #endif
 #endif /* SUPPORT_CRTIMES */
 
+#ifdef HAVE_GETATTRLISTAT
+int get_stored_name(int dfd, const char *path, char *buf, size_t bufsize)
+{
+	struct {
+		uint32 length;
+		attrreference_t ref;
+		char name[MAXPATHLEN];
+	} attrBuf;
+	struct attrlist attrList;
+
+	memset(&attrList, 0, sizeof attrList);
+	attrList.bitmapcount = ATTR_BIT_MAP_COUNT;
+	attrList.commonattr = ATTR_CMN_NAME;
+	if (getattrlistat(dfd, path, &attrList, &attrBuf, sizeof attrBuf, FSOPT_NOFOLLOW) < 0)
+		return -1;
+	return strlcpy(buf, (char *)&attrBuf.ref + attrBuf.ref.attr_dataoffset, bufsize);
+}
+#endif
+
 #ifdef HAVE_UTIMENSAT
 int do_utimensat(const char *path, STRUCT_STAT *stp)
 {

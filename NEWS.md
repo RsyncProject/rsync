@@ -6,6 +6,10 @@
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
+- Applied daemon filter rules on macOS to the name stored on disk as well as the
+  requested name. On a filesystem which ignores case or Unicode form, another
+  spelling of an excluded name could bypass the rule. Other platforms still
+  check only the requested name.
 
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 

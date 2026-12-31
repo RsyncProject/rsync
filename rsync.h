@@ -1121,10 +1121,13 @@ typedef struct filter_struct {
 	uchar elide;
 } filter_rule;
 
+struct filter_list_index;
+
 typedef struct filter_list_struct {
 	filter_rule *head;
 	filter_rule *tail;
 	char *debug_type;
+	struct filter_list_index *index;
 } filter_rule_list;
 
 struct stats {
