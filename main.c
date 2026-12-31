@@ -58,6 +58,7 @@ extern int kluge_around_eof;
 extern int got_xfer_error;
 extern int legacy_daemon_xfer_error;
 extern volatile sig_atomic_t got_sigusr2;
+extern int sigusr2_fds[2];
 extern int old_style_args;
 extern int msgs2stderr;
 extern int module_id;
@@ -1184,6 +1185,11 @@ static int do_recv(int f_in, int f_out, char *local_name)
 			basis_ticket_liveness_fd = f_out;
 #endif
 		recv_files(f_in, f_out, local_name, placement_fd);
+		/* The generator sends SIGUSR2 only after the NDX_DONE below, so
+		 * the files didn't have to share the descriptor limit with this
+		 * pair.  Without it a late signal just costs one poll() timeout. */
+		if (fd_pair(sigusr2_fds) < 0)
+			sigusr2_fds[0] = sigusr2_fds[1] = -1;
 		if (per_dir_basis_root_fd >= 0) {
 			close(per_dir_basis_root_fd);
 			per_dir_basis_root_fd = -1;
@@ -1885,10 +1891,17 @@ static void sigusr1_handler(UNUSED(int val))
  * async-signal-safe, so it only sets a flag here; receive_sigusr2() does the
  * actual summary + shutdown (which use stdio/malloc/close) at a safe point in
  * the receiver's post-transfer wait loops (read_final_goodbye via perform_io,
- * and the trailing sleep). */
+ * and the trailing sleep).  The byte in sigusr2_fds ends a poll() that starts
+ * just after the flag was checked. */
 static void sigusr2_handler(UNUSED(int val))
 {
+	int save_errno = errno;
+
 	got_sigusr2 = 1;
+	if (sigusr2_fds[1] >= 0 && write(sigusr2_fds[1], "", 1) < 0) {
+		/* A full buffer is fine: poll() has something to see already. */
+	}
+	errno = save_errno;
 }
 
 void receive_sigusr2(void)

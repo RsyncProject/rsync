@@ -2,6 +2,11 @@
 
 ## Changes in this version:
 
+### BUG FIXES:
+- Fixed a 60-second wait at the end of some transfers. The receiver missed the
+  generator's SIGUSR2 when it arrived just before `poll()`. Regression in
+  3.5.0.
+
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 
 ## Changes in this version:
