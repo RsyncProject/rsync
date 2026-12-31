@@ -92,6 +92,7 @@ BOOL flist_receiving_enabled = False;
 int kluge_around_eof = 0;
 int got_kill_signal = -1; /* is set to 0 only after multiplexed I/O starts */
 volatile sig_atomic_t got_sigusr2 = 0; /* set by the async-signal-safe SIGUSR2 handler */
+int sigusr2_fds[2] = { -1, -1 }; /* receiver only: the handler writes to [1], poll() watches [0] */
 
 int sock_f_in = -1;
 int sock_f_out = -1;
@@ -309,6 +310,36 @@ static NORETURN void whine_about_eof(BOOL allow_kluge)
 	exit_cleanup(RERR_STREAMIO);
 }
 
+#define MAX_POLLFDS 4
+
+/* A poll() that SIGUSR2 ends, once sigusr2_fds is open.  Checking got_sigusr2
+ * before poll() isn't enough: a signal that arrives between the check and the
+ * call would leave the receiver asleep for the whole timeout.  Like the callers'
+ * own checks, this is a safe point for receive_sigusr2(), which doesn't return. */
+static int poll_or_sigusr2(struct pollfd *pfds, int npfds, int timeout)
+{
+	struct pollfd all[MAX_POLLFDS + 1];
+	int cnt, save_errno;
+
+	if (sigusr2_fds[0] < 0)
+		return poll(pfds, npfds, timeout);
+
+	assert(npfds <= MAX_POLLFDS);
+	memcpy(all, pfds, npfds * sizeof all[0]);
+	all[npfds].fd = sigusr2_fds[0];
+	all[npfds].events = POLLIN;
+	all[npfds].revents = 0;
+
+	cnt = poll(all, npfds + 1, timeout);
+	save_errno = errno;
+	if (got_sigusr2)
+		receive_sigusr2();
+	memcpy(pfds, all, npfds * sizeof all[0]);
+	errno = save_errno;
+
+	return cnt;
+}
+
 /* Do a safe read, handling any needed looping and error handling.
  * Returns the count of the bytes read, which will only be different
  * from "len" if we encountered an EOF.  This routine is not used on
@@ -332,7 +363,7 @@ static size_t safe_read(int fd, char *buf, size_t len)
 		pfd.events = POLLIN | POLLPRI;
 		pfd.revents = 0;
 
-		cnt = poll(&pfd, 1, handshake_poll_timeout_ms());
+		cnt = poll_or_sigusr2(&pfd, 1, handshake_poll_timeout_ms());
 		if (cnt <= 0) {
 			if (cnt < 0 && errno != EINTR && errno != EAGAIN) {
 				rsyserr(FERROR, errno, "safe_read poll failed");
@@ -427,7 +458,7 @@ static void safe_write(int fd, const char *buf, size_t len)
 		pfd.events = POLLOUT;
 		pfd.revents = 0;
 
-		cnt = poll(&pfd, 1, poll_timeout_ms());
+		cnt = poll_or_sigusr2(&pfd, 1, poll_timeout_ms());
 		if (cnt <= 0) {
 			if (cnt < 0 && errno != EINTR && errno != EAGAIN) {
 				rsyserr(FERROR, errno, "safe_write poll failed on %s", what_fd_is(fd));
@@ -685,7 +716,7 @@ struct io_wakeup {
  * unused raw data in the buf would prevent the reading of socket data. */
 static char *perform_io_loop(size_t needed, int flags, struct io_wakeup *wake)
 {
-	struct pollfd pfds[4];
+	struct pollfd pfds[MAX_POLLFDS];
 	int cnt, max_fd, npfds, poll_timeout, timeout, in_pollpos, out_pollpos, ff_pollpos;
 	size_t empty_buf_len = 0;
 	xbuf *out;
@@ -917,7 +948,7 @@ static char *perform_io_loop(size_t needed, int flags, struct io_wakeup *wake)
 			 && (!iobuf.raw_input_ends_before || flist_receiving_enabled))
 				timeout = 0; /* The normal message pass below already has input. */
 		}
-		cnt = poll(pfds, npfds, timeout);
+		cnt = poll_or_sigusr2(pfds, npfds, timeout);
 
 		if (cnt <= 0) {
 			if (wake && cnt < 0 && errno != EINTR)
