@@ -210,6 +210,10 @@
 #define COPY_DEST 2
 #define LINK_DEST 3
 
+#if !defined FICLONE && defined __linux__
+#define FICLONE _IOW(0x94, 9, int)
+#endif
+
 #define MPLEX_BASE 7
 
 #define NO_FILTERS	0
