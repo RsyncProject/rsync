@@ -136,7 +136,8 @@
 ### ENHANCEMENTS:
 - Added `--fuzzy-tree` to find a read-only delta basis elsewhere in the
   destination for a missing or renamed file. File placement and deletion timing
-  are unchanged.
+  are unchanged. Receiver filters, including per-directory merge files, legacy
+  zlib compression, daemon modules and confined receivers are supported.
 - Added `--ignore-non-existing-directory` to skip source directories which do
   not exist at the destination while still adding files to those which do
   (#595).
