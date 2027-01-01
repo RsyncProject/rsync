@@ -31,10 +31,14 @@ a prefix like one of the following (followed by a space) in front of each
 ssh-key line that should be restricted:
 
 > ```
-> command="rrsync DIR"
-> command="rrsync -ro DIR"
-> command="rrsync -munge -no-del DIR"
+> restrict,command="rrsync DIR"
+> restrict,command="rrsync -ro DIR"
+> restrict,command="rrsync -munge -no-del DIR"
 > ```
+
+The `restrict` option stops the key from being used for port, agent and X11
+forwarding or to get a terminal.  Without it, the user can still forward ports
+through your server.
 
 Then, ensure that the rrsync script has your desired option restrictions. You
 may want to copy the script to a local bin dir with a unique name if you want
@@ -46,8 +50,8 @@ add a prefix like one of the following (followed by a space) in front of each
 ssh-key line that should be restricted:
 
 > ```
-> command="rsync --server --daemon ."
-> command="rsync --server --daemon --config=/PATH/TO/rsyncd.conf ."
+> restrict,command="rsync --server --daemon ."
+> restrict,command="rsync --server --daemon --config=/PATH/TO/rsyncd.conf ."
 > ```
 
 Then, ensure that the rsyncd.conf file is created with one or more module names
@@ -198,8 +202,8 @@ commands that allows it to avoid using the user's home shell.
 The `~/.ssh/authorized_keys` file might have lines in it like this:
 
 > ```
-> command="rrsync client/logs" ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAIEAzG...
-> command="rrsync -ro results" ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAIEAmk...
+> restrict,command="rrsync client/logs" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+> restrict,command="rrsync -ro results" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 > ```
 
 ## FILES
