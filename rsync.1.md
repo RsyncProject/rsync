@@ -2421,6 +2421,13 @@ sign) if you want the local shell to expand it.
     causing a massive deletion of files on the destination.  You can override
     this with the [`--ignore-errors`](#opt) option.
 
+    Files that vanish from the source while rsync is running do not disable
+    deletions.  You do not need [`--ignore-errors`](#opt) just because the
+    source is in use.  A file or directory that cannot be read does disable
+    them, as does a source argument that does not exist.  Rsync might
+    already have deleted some files by the time it finds such an error.  Use
+    [`--delete-after`](#opt) to avoid that.
+
     The `--delete` option may be combined with one of the --delete-WHEN options
     without conflict, as well as [`--delete-excluded`](#opt).  However, if none
     of the `--delete-WHEN` options are specified, rsync will choose the
