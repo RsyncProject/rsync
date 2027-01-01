@@ -52,25 +52,21 @@ function rsync_ssl_helper {
 	    if [[ -z "$RSYNC_SSL_OPENSSL" ]]; then
 		RSYNC_SSL_OPENSSL=$(path_search openssl) || exit 1
 	    fi
-	    optsep=' '
 	    ;;
 	gnutls)
 	    if [[ -z "$RSYNC_SSL_GNUTLS" ]]; then
 		RSYNC_SSL_GNUTLS=$(path_search gnutls-cli) || exit 1
 	    fi
-	    optsep=' '
 	    ;;
 	socat)
 	    if [[ -z "$RSYNC_SSL_SOCAT" ]]; then
 		RSYNC_SSL_SOCAT=$(path_search socat) || exit 1
 	    fi
-	    optsep=' '
 	    ;;
 	stunnel)
 	    if [[ -z "$RSYNC_SSL_STUNNEL" ]]; then
 		RSYNC_SSL_STUNNEL=$(path_search stunnel4 stunnel) || exit 1
 	    fi
-	    optsep=' = '
 	    ;;
 	*)
 	    echo "The RSYNC_SSL_TYPE specifies an unknown type: $RSYNC_SSL_TYPE" 1>&2
@@ -80,19 +76,21 @@ function rsync_ssl_helper {
 
     local -a gnutls_opts=(--logfile=/dev/null)
     if [[ -z "$RSYNC_SSL_CERT" ]]; then
-	certopt=""
 	socat_cert_opt=""
+	stunnel_cert_opt=""
     else
-	certopt="-cert$optsep$RSYNC_SSL_CERT"
 	gnutls_opts+=("--x509certfile=$RSYNC_SSL_CERT")
 	socat_cert_opt=",cert=$RSYNC_SSL_CERT"
+	stunnel_cert_opt="cert = $RSYNC_SSL_CERT"
     fi
 
     if [[ -z "$RSYNC_SSL_KEY" ]]; then
 	socat_key_opt=""
+	stunnel_key_opt=""
     else
 	gnutls_opts+=("--x509keyfile=$RSYNC_SSL_KEY")
 	socat_key_opt=",key=$RSYNC_SSL_KEY"
+	stunnel_key_opt="key = $RSYNC_SSL_KEY"
     fi
 
     local -a openssl_ca_opts
@@ -193,7 +191,8 @@ client = yes
 TIMEOUTclose = 0
 $verify
 $stunnel_host_opt
-$certopt
+$stunnel_cert_opt
+$stunnel_key_opt
 $cafile
 EOF
     fi
