@@ -1004,7 +1004,8 @@ in the values of parameters.  See that section for details.
     skips the [`--delete`](rsync.1#opt) step if any I/O errors have occurred in
     order to prevent disastrous deletion due to a temporary resource shortage or
     other I/O error. In some cases this test is counter productive so you can use
-    this parameter to turn off this behavior. The default is false.
+    this parameter to turn off this behavior. The default is false.  Clients can
+    do the same with [`--ignore-errors`](rsync.1#opt).
 
 0.  `ignore nonreadable`
 
@@ -1079,9 +1080,9 @@ in the values of parameters.  See that section for details.
 0.  `timeout`
 
     This parameter allows you to limit the client's choice for I/O timeout
-    for this module. It applies if the client sets no timeout or a longer one.
-    A client can still choose a shorter timeout. Using this parameter you can
-    ensure that rsync won't wait on a dead client forever. The timeout is
+    (see [`--timeout`](rsync.1#opt)) for this module. It applies if the client
+    sets no timeout or a longer one. A client can still choose a shorter timeout.
+    Using this parameter you can ensure that rsync won't wait on a dead client forever. The timeout is
     specified in seconds. A value of zero means no limit and is the default. A
     good choice for anonymous rsync daemons may be 600 (giving a 10 minute
     timeout).
