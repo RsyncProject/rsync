@@ -104,10 +104,10 @@ transferred is the server.
 
 ## SETUP
 
-Most Linux distributions include rsync as a package that can be
-installed using the package manager.
+Most Linux distributions and other Unix-like systems provide rsync as a
+package that can be installed using the package manager.
 If for any reason you need to build and install rsync from source,
-see the file README.md for installation instructions.
+see the file INSTALL.md for installation instructions.
 
 Once installed, you can use rsync to any machine that you can access via a
 remote shell, or that has an rsync daemon available.
@@ -140,8 +140,9 @@ other Posix-style programs).
 
 This would recursively transfer all files from the directory src/bar on the
 machine foo into the /data/tmp/bar directory on the local machine.  The files
-are transferred in archive mode, which ensures that symbolic links, devices,
-attributes, permissions, ownerships, etc. are preserved in the transfer.
+are transferred in archive mode.  This preserves symbolic links, devices,
+permissions, ownership and modification times.  Hard links, ACLs and extended
+attributes need their own options (see [`--archive`](#opt)).
 Additionally, compression will be used to reduce the size of data portions of
 the transfer.
 
@@ -165,9 +166,9 @@ the remote directory's contents into "/dest":
 >     rsync -av host: /dest
 >     rsync -av host::module /dest
 
-You can also use rsync in local-only mode, where both the source and
-destination don't have a ':' in the name.  In this case it behaves like an
-improved copy command.
+You can also use rsync in local-only mode, where neither the source nor the
+destination names a remote host.  In this case it behaves like an improved copy
+command.
 
 Finally, you can list all the (listable) modules available from a particular
 rsync daemon by leaving off the module name:
@@ -1024,9 +1025,10 @@ sign) if you want the local shell to expand it.
     with "no-".  Not all positive options have a negated opposite, but a lot
     do, including those that can be used to disable an implied option (e.g.
     `--no-D`, `--no-perms`) or have different defaults in various circumstances
-    (e.g. [`--no-whole-file`](#opt), `--no-blocking-io`, `--no-dirs`).  Every
-    valid negated option accepts both the short and the long option name after
-    the "no-" prefix (e.g. `--no-R` is the same as `--no-relative`).
+    (e.g. [`--no-whole-file`](#opt), `--no-blocking-io`, `--no-dirs`).  If the
+    option has a short name, most negated options accept that after the "no-"
+    prefix too (e.g. `--no-R` is the same as `--no-relative`).  A few accept
+    only the long name, such as `--no-backup` and `--no-from0`.
 
     As an example, if you want to use [`--archive`](#opt) (`-a`) but don't want
     [`--owner`](#opt) (`-o`), instead of converting `-a` into `-rlptgD`, you
@@ -1115,7 +1117,7 @@ sign) if you want the local shell to expand it.
     real directories in the file list, even if a path element is really a
     symlink on the sending side.  This prevents some really unexpected behaviors
     when copying the full path of a file that has a symlink
-    in its path.  If you want to duplicate a server-side symlink, include both
+    in its path.  If you want to duplicate a sender-side symlink, include both
     the symlink via its path, and the referent directory via its real path.  If
     you're dealing with an older rsync on the sending side, you may need to use
     the [`--no-implied-dirs`](#opt) option.
@@ -1329,9 +1331,10 @@ sign) if you want the local shell to expand it.
     sending side gets shorter during the send negotiations (rsync warns about a
     "diminished" file when this happens).
 
-    This does not interfere with the updating of a file's non-content
-    attributes (e.g.  permissions, ownership, etc.) when the file does not need
-    to be transferred, nor does it affect the updating of any directories or
+    A file that is already up to date still has its non-content attributes
+    (e.g. permissions, ownership, etc.) updated.  A file that differs but is
+    skipped because it is not shorter than the sender's copy keeps its old
+    attributes.  This option does not affect the updating of any directories or
     non-regular files.
 
 0.  `--append-verify`
@@ -2480,14 +2483,14 @@ sign) if you want the local shell to expand it.
 
 0.  `--delete-excluded`
 
-    This option turns any unqualified exclude/include rules into server-side
+    This option turns any unqualified exclude/include rules into sender-side
     rules that do not affect the receiver's deletions.
 
-    By default, an exclude or include has both a server-side effect (to "hide"
-    and "show" files when building the server's file list) and a receiver-side
+    By default, an exclude or include has both a sender-side effect (to "hide"
+    and "show" files when building the sender's file list) and a receiver-side
     effect (to "protect" and "risk" files when deletions are occurring).  Any
     rule that has no modifier to specify what sides it is executed on will be
-    instead treated as if it were a server-side rule only, avoiding any
+    instead treated as if it were a sender-side rule only, avoiding any
     "protect" effects of the rules.
 
     A rule can still apply to both sides even with this option specified if the
@@ -2630,8 +2633,7 @@ sign) if you want the local shell to expand it.
     sizes: a literal value large enough to be useful on a 64-bit client is
     rejected as too large by a 32-bit daemon.
 
-    A value of 0 was accepted beginning in 3.2.3 and rejected in 3.5.0; the
-    release after 3.5.0 accepts it again.
+    A value of 0 has been accepted since 3.2.3 except in 3.5.0.
 
     A daemon administrator who does not want clients to change the configured
     allocation ceiling can set `refuse options = max-alloc` in the module's
@@ -3141,12 +3143,11 @@ sign) if you want the local shell to expand it.
     In this case (i.e. when the scratch directory is on a different disk
     partition), rsync will not be able to rename each received temporary file
     over the top of the associated destination file, but instead must copy it
-    into place.  Rsync does this by copying the file over the top of the
-    destination file, which means that the destination file will contain
-    truncated data during this copy.  If this were not done this way,
-    it would be possible for the old file to continue taking up disk space (if
-    someone had it open), and thus there might not be enough room to fit the
-    new version on the disk at the same time.
+    into place.  Rsync does this by removing the destination file and copying
+    the data into a new one.  The destination file will contain truncated data
+    during this copy.  If another program has the old file open, its disk space
+    is not freed until that program closes it and there might not be enough room
+    for the new version.
 
     If you are using this option for reasons other than a shortage of disk
     space, you may wish to combine it with the [`--delay-updates`](#opt)
@@ -3452,9 +3453,9 @@ sign) if you want the local shell to expand it.
     compression algorithm that is in effect (e.g. zlib compression treats level
     0 as "off").
 
-    The level values vary depending on the checksum in effect.  Because rsync
-    will negotiate a checksum choice by default (when the remote rsync is new
-    enough), it can be good to combine this option with a
+    The level values vary depending on the compression algorithm in effect.
+    Because rsync will negotiate a compression choice by default (when the
+    remote rsync is new enough), it can be good to combine this option with a
     [`--compress-choice`](#opt) (`--zc`) option unless you're sure of the
     choice in effect.  For example:
 
@@ -3492,8 +3493,8 @@ sign) if you want the local shell to expand it.
 
     - `zstd` (only when libzstd is compiled with threading support)
 
-    This option is ignored if one of the above alogithms is not selected as the
-     `--compression-choice` or if compression not enabled.
+    This option is ignored unless compression is enabled and uses one of the
+    above algorithms (see [`--compress-choice`](#opt)).
 
 0.  `--skip-compress=LIST`
 
@@ -4375,8 +4376,8 @@ sign) if you want the local shell to expand it.
     This option allows you to provide a password for accessing an rsync daemon
     via a file or via standard input if **FILE** is `-`.  The file should
     contain just the password on the first line (all other lines are ignored).
-    Rsync will exit with an error if **FILE** is world readable or if a
-    root-run rsync command finds a non-root-owned file.
+    Rsync will exit with an error if **FILE** is world readable or world
+    writable or if a root-run rsync command finds a non-root-owned file.
 
     This option does not supply a password to a remote shell transport such as
     ssh; to learn how to do that, consult the remote shell's documentation.
@@ -4682,6 +4683,9 @@ The options allowed when starting an rsync daemon are as follows:
     the daemon sends over the socket.  The client can still specify a smaller
     `--bwlimit` value, but no larger value will be allowed.
 
+    The RATE must be a whole number in units of 1024 bytes per second.  Unlike
+    the client option, it cannot have a suffix or a fraction.
+
     See the [client version of the `--bwlimit` option](#opt--bwlimit) for some
     extra details.
 
@@ -4954,8 +4958,8 @@ Here are the available rule prefixes:
 0.  `clear, '!'` clears the current include/exclude list (takes no argument)
 
 When rules are being read from a file (using merge or dir-merge), empty lines
-are ignored, as are whole-line comments that start with a '`#`' (filename rules
-that contain a hash character are unaffected).
+are ignored, as are whole-line comments that start with a '`#`' or a '`;`'
+(filename rules that contain one of these characters are unaffected).
 
 Note also that the [`--filter`](#opt), [`--include`](#opt), and
 [`--exclude`](#opt) options take one rule/pattern each.  To add multiple ones,
@@ -5311,7 +5315,9 @@ In addition to the [FILTER RULES](#) that affect the recursive file scans that
 generate the file list on the sending and (when deleting) receiving sides,
 there are transfer rules. These rules affect which files the generator decides
 need to be transferred without the side effects of an exclude filter rule.
-Transfer rules affect only files and never directories.
+Most transfer rules affect only files and never directories.  The exceptions are
+[`--ignore-non-existing`](#opt) and [`--ignore-non-existing-directory`](#opt).
+They also skip directories that do not exist on the receiving side.
 
 Because a transfer rule does not affect what goes into the sender's (and
 receiver's) file list, it cannot have any effect on which files get deleted on
@@ -5319,8 +5325,8 @@ the receiving side.  For example, if the file "foo" is present in the sender's
 list but its size is such that it is omitted due to a transfer rule, the
 receiving side does not request the file.  However, its presence in the file
 list means that a delete pass will not remove a matching file named "foo" on
-the receiving side.  On the other hand, a server-side exclude (hide) of the
-file "foo" leaves the file out of the server's file list, and absent a
+the receiving side.  On the other hand, a sender-side exclude (hide) of the
+file "foo" leaves the file out of the sender's file list, and absent a
 receiver-side exclude (protect) the receiver will remove a matching file named
 "foo" if deletions are requested.
 
@@ -5441,8 +5447,8 @@ operator-supplied paths are handled separately; see [`--insecure-links`](#opt).
 Three basic behaviors are possible when rsync encounters a symbolic
 link in the source directory.
 
-By default, symbolic links are not transferred at all.  A message "skipping
-non-regular" file is emitted for any symlinks that exist.
+By default, symbolic links are not transferred at all.  The message
+`skipping non-regular file "NAME"` is emitted for any symlinks that exist.
 
 If [`--links`](#opt) is specified, then symlinks are added to the transfer
 (instead of being noisily ignored), and the default handling is to recreate
@@ -5456,14 +5462,14 @@ Rsync can also distinguish "safe" and "unsafe" symbolic links.  An example
 where this might be used is a web site mirror that wishes to ensure that the
 rsync module that is copied does not include symbolic links to `/etc/passwd` in
 the public section of the site.  Using [`--copy-unsafe-links`](#opt) will cause
-any links to be copied as the file they point to on the destination.  Using
+unsafe links to be copied as the file they point to on the destination.  Using
 [`--safe-links`](#opt) will cause unsafe links to be omitted by the receiver.
 (Note that you must specify or imply [`--links`](#opt) for
 [`--safe-links`](#opt) to have any effect.)
 
 Symbolic links are considered unsafe if they are absolute symlinks (start with
-`/`), empty, or if they contain enough ".." components to ascend from the top
-of the transfer.
+`/`) or empty, if they contain enough ".." components to ascend from the top of
+the transfer or if they contain a ".." anywhere other than at the start.
 
 Here's a summary of how the symlink options are interpreted.  The list is in
 order of precedence, so if your combination of options isn't mentioned, use the
@@ -5599,7 +5605,8 @@ For example, **ssh** exits with 255 if it cannot connect.
 
     This environment variable allows you to redirect your rsync
     client to use a web proxy when connecting to an rsync daemon.  You should
-    set `RSYNC_PROXY` to a hostname:port pair.
+    set `RSYNC_PROXY` to a hostname:port pair.  If the proxy needs a login, use
+    the form `USER:PASS@HOST:PORT`.
 
 0.  `RSYNC_PASSWORD`
 
@@ -5701,8 +5708,8 @@ Rsync is distributed under the GNU General Public License.  See the file
 [COPYING](COPYING) for details.
 
 An rsync web site is available at <https://rsync.samba.org/>.  The site
-includes an FAQ-O-Matic which may cover questions unanswered by this manual
-page.
+includes an [FAQ](https://rsync.samba.org/FAQ.html) which may cover questions
+unanswered by this manual page.
 
 The rsync github project is <https://github.com/RsyncProject/rsync>.
 
