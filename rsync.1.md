@@ -535,14 +535,43 @@ no need to manually start an rsync daemon.
 
 Here are some examples of how rsync can be used.
 
-To backup a home directory, which consists of large MS Word files and mail
-folders, a per-user cron job can be used that runs this each day:
+Copy the contents of a directory to another host and show progress.  Run the
+same command again to send only what changed:
 
->     rsync -aiz . bkhost:backup/joe/
+>     rsync -av --progress photos/ host:photos/
 
-To move some files from a remote host to the local host, you could run:
+Back up a whole system disk to another disk, with hard links, ACLs and extended
+attributes.  Run this as root:
 
->     rsync -aiv --remove-source-files rhost:/tmp/{file1,file2}.c ~/src/
+>     rsync -aHAXx / /mnt/backup/
+
+Make the destination an exact copy.  This deletes files that are not in the
+source.  Use [`--dry-run`](#opt) first to see what would happen:
+
+>     rsync -av --delete --dry-run site/ host:/var/www/site/
+>     rsync -av --delete site/ host:/var/www/site/
+
+Leave out some files:
+
+>     rsync -av --exclude='*.o' --exclude=/build/ project/ host:project/
+
+Keep a snapshot for each day.  Files that did not change are hard links to the
+snapshot of the day before and take no extra space:
+
+>     rsync -a --link-dest=../2027-01-01 home/ /backup/2027-01-02/
+
+Copy a large file over an unreliable connection.  If it stops, run the same
+command again to continue:
+
+>     rsync -av --progress --partial-dir=.rsync-partial host:big.iso .
+
+Move files instead of copying them.  This leaves empty directories behind:
+
+>     rsync -av --remove-source-files host:outgoing/ incoming/
+
+Download from a public rsync daemon:
+
+>     rsync -av rsync://host.example.com/module/dir/ dir/
 
 ## OPTION SUMMARY
 
