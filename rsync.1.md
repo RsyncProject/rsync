@@ -574,7 +574,7 @@ has its own detailed description later in this manpage.
 --chmod=CHMOD            affect file and/or directory permissions
 --chmod-dest=CHMOD       set backup permissions with --fake-super
 --acls, -A               preserve ACLs (implies --perms)
---xattrs, -X             preserve extended attributes
+--xattrs, -X             preserve extended attributes (only user.* if not root)
 --preserve-nodump        preserve the FreeBSD nodump flag in local transfers
 --owner, -o              preserve owner (super-user only)
 --group, -g              preserve group
@@ -1750,16 +1750,24 @@ sign) if you want the local shell to expand it.
     This option causes rsync to update the destination extended attributes to
     be the same as the source ones.
 
-    On NetBSD rsync refuses to grow an existing extended attribute because
-    growing a value on NetBSD FFS can damage other attributes on the same
-    file. This also applies to attributes used by [`--fake-super`](#opt).
+    On Linux an attribute's name starts with its namespace. This decides whether
+    it is copied:
 
-    For systems that support extended-attribute namespaces, a copy being done
-    by a super-user copies all namespaces except system.\*.  A normal user only
-    copies the user.\* namespace.  To be able to backup and restore non-user
-    namespaces as a normal user, see the [`--fake-super`](#opt) option.
+    - `user.*` is always copied.
+    - `security.*` needs the receiving rsync to run as the super-user.
+    - `trusted.*` needs both sides to run as the super-user because other users
+      cannot see these attributes.
+    - `system.*` is not copied. It mostly holds ACLs and [`--acls`](#opt) copies
+      those.
 
-    The above name filtering can be overridden by using one or more filter
+    Rsync gives no message for the attributes it leaves out. To keep them
+    without a super-user, use [`--fake-super`](#opt) on the receiving side. It
+    stores them as `user.*` attributes and can restore them later.
+
+    On other systems such as macOS and FreeBSD, rsync treats every attribute it
+    copies as `user.*`.
+
+    These namespace rules can be overridden by using one or more filter
     options with the **x** modifier.  When you specify an xattr-affecting
     filter rule, rsync requires that you do your own system/user filtering, as
     well as any additional filtering for what xattr names are copied and what
@@ -1781,6 +1789,10 @@ sign) if you want the local shell to expand it.
     Note that the `-X` option does not copy rsync's special xattr values (e.g.
     those used by [`--fake-super`](#opt)) unless you repeat the option (e.g. `-XX`).
     This "copy all xattrs" mode cannot be used with [`--fake-super`](#opt).
+
+    On NetBSD rsync refuses to grow an existing extended attribute because
+    growing a value on NetBSD FFS can damage other attributes on the same
+    file. This also applies to attributes used by [`--fake-super`](#opt).
 
 0.  `--preserve-nodump`
 
