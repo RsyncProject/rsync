@@ -817,9 +817,8 @@ static char *get_local_name(struct file_list *flist, char *dest_path)
 			/* Only an explicitly selected, existing destination directory
 			 * can be searched. A single output filename does not grant its parent. */
 			if (fuzzy_tree && do_xfers && !dry_run && whole_file <= 0 && !inplace
-			 && do_compression != CPRES_ZLIB
 			 && !stream_source && !write_devices && !read_batch && !write_batch
-			 && am_root >= 0 && !filter_list.head && !daemon_filter_list.head)
+			 && am_root >= 0 && !daemon_filter_list.head)
 				fuzzy_tree_root_fd = secure_relative_dirfd(NULL, ".");
 #endif
 			if (per_dir_basis) {
@@ -1338,10 +1337,6 @@ static void do_server_recv(int f_in, int f_out, int argc, char *argv[])
 	else
 		io_start_buffering_in(f_in);
 	recv_filter_list(f_in);
-	if (fuzzy_tree && filter_list.head) {
-		rprintf(FERROR, "--fuzzy-tree cannot be combined with receiver filters\n");
-		exit_cleanup(RERR_SYNTAX);
-	}
 
 	if (filesfrom_fd >= 0) {
 		/* We need to send the files-from names to the sender at the
