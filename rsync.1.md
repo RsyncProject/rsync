@@ -2670,7 +2670,8 @@ sign) if you want the local shell to expand it.
 
     This forces the block size used in rsync's delta-transfer algorithm to a
     fixed value.  It is normally selected based on the size of each file being
-    updated.  See the technical report for details.
+    updated: 700 bytes for a file of up to about 480 KiB and roughly the square
+    root of the file's size for a larger one, up to 128 KiB.
 
     The SIZE can be specified with a suffix as detailed in
     the [`--max-size`](#opt) option.
