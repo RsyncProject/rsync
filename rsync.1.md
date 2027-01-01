@@ -311,9 +311,10 @@ root and is not subject to this ownership check. The `-x` option does not change
 these rules.
 
 The same ownership check applies to auxiliary files and directories; see
-[`--insecure-links`](#opt). That option disables the check and should only be
-used when every directory along those paths is trusted. Root confinement is a
-separate restriction described under [`--confine-root`](#opt) and in
+[`--insecure-links`](#opt). That option disables the check and lets the receiver
+follow symlinks that lead outside the destination. It should only be used when
+the sender and every directory along those paths are trusted. The limits set by
+[`--confine-root`](#opt) and by a daemon's module are separate; see also
 [**rsyncd.conf**(5)](rsyncd.conf.5).
 
 ### Use strong checksums
@@ -569,7 +570,7 @@ has its own detailed description later in this manpage.
 --copy-links, -L         copy the referents of symlinks
 --copy-unsafe-links      copy the referents of unsafe symlinks
 --safe-links             ignore symlinks that point outside the tree
---insecure-links         follow attacker-owned symlinks in operator paths
+--insecure-links         follow symlinks without ownership or location checks
 --confine-root=DIR       refuse operator paths resolving outside DIR
 --munge-links            munge symlinks to make them safe & unusable
 --copy-dirlinks, -k      copy symlinks to directories as directories
@@ -1485,6 +1486,11 @@ sign) if you want the local shell to expand it.
     owned by root or by the effective user running that rsync process. The rule
     applies to absolute and relative paths.
 
+    On the receiving side this option also lets rsync follow symlinks that lead
+    outside the destination, such as with [`--keep-dirlinks`](#opt). An
+    untrusted sender could then create a symlink and write through it in a later
+    transfer.
+
     The checked directories are the destination and those named by
     `--backup-dir`, `--temp-dir` (`-T`), `--partial-dir`, `--link-dest`,
     `--compare-dest` and `--copy-dest`.
@@ -1499,13 +1505,14 @@ sign) if you want the local shell to expand it.
 
     This option is not needed to preserve symlink entries with [`--links`](#opt)
     or [`--archive`](#opt): those entries are recreated without following their
-    targets. Use `--insecure-links` only when every directory along the paths
-    rsync will follow is trusted.
+    targets. Use `--insecure-links` only when the sender and every directory
+    along the paths rsync will follow are trusted.
 
     The option is **local only**: it is not sent to the remote side of the
-    transfer. A remote-shell peer that needs the opt-out must set it there using
-    [`--rsync-path`](#opt). A daemon refuses `--insecure-links` from a client.
-    Its administrator can enable `insecure links = yes` for a trusted module in
+    transfer. Use `-M--insecure-links` to set it on the remote side of a
+    remote-shell transfer; see [`--remote-option`](#opt). A daemon refuses
+    `--insecure-links` from a client. Its administrator can enable
+    `insecure links = yes` for a trusted module in
     [**rsyncd.conf**(5)](rsyncd.conf.5); a client cannot enable it.
 
     See the [SYMBOLIC LINKS](#) section for multi-option info.
@@ -1615,7 +1622,8 @@ sign) if you want the local shell to expand it.
     remote-shell transfers), `-K` does not extend the receiving root. A
     relative link target can contain `..` as long as resolving it stays within
     that root. Rsync will not follow a link beyond the root even when you own
-    both directories. This refusal can be reported as "Too many levels of
+    both directories. It also refuses a link with an absolute target, even one
+    inside the root. Either refusal can be reported as "Too many levels of
     symbolic links" even when there is no loop.
 
     For example, suppose you transfer a directory "foo" that contains a file
@@ -1623,6 +1631,11 @@ sign) if you want the local shell to expand it.
     receiving root. Without `--keep-dirlinks`, the receiver replaces the symlink
     with a real directory and receives the file there. With `--keep-dirlinks`,
     the receiver keeps the symlink and "file" ends up in "bar".
+
+    If "foo" leads outside the receiving root, leave out `-K` and use the symlink
+    itself as the destination. Rsync follows it if you or root own it:
+
+    >     rsync -a foo/ host:dest/foo/
 
     One note of caution: if you use `--keep-dirlinks`, you must either trust all the
     symlinks in the copy, or enable the [`--munge-links`](#opt) option on the
