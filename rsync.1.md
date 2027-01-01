@@ -510,7 +510,7 @@ However, when accessing a daemon directly, it needs to be started beforehand.
 In order to connect to an rsync daemon, the remote system needs to have a
 daemon already running (or it needs to have configured something like inetd to
 spawn an rsync daemon for incoming connections on a particular port).  For full
-information on how to start a daemon that will handling incoming socket
+information on how to start a daemon that will handle incoming socket
 connections, see the manpage for [**rsyncd.conf**(5)](rsyncd.conf.5),
 the config file for the daemon.  The manpage contains the full details for how to run
 the daemon, including stand-alone and inetd configurations.
@@ -919,7 +919,7 @@ sign) if you want the local shell to expand it.
     behavior, causing all files to be updated.
 
     This option can be confusing compared to [`--ignore-existing`](#opt) and
-    [`--ignore-non-existing`](#opt) in that that they cause rsync to transfer
+    [`--ignore-non-existing`](#opt) in that they cause rsync to transfer
     fewer files, while this option causes rsync to transfer more files.
 
 0.  `--size-only`
@@ -1257,7 +1257,7 @@ sign) if you want the local shell to expand it.
     `--update`: an interrupted transfer will leave behind a partial file on the
     receiving side that has a very recent modified time, so re-running the
     transfer will probably **not** continue the interrupted file.  As such, it
-    is usually best to avoid combining this with[ `--inplace`](#opt) unless you
+    is usually best to avoid combining this with [`--inplace`](#opt) unless you
     have implemented manual steps to handle any interrupted in-progress files.
 
 0.  `--update-links`
@@ -1321,9 +1321,9 @@ sign) if you want the local shell to expand it.
     is also known to be the same as the content on the sender.  The use of
     `--append` **can be dangerous** if you aren't 100% sure that all the files
     in the transfer are shared, growing files.  You should thus use filter
-    rules to ensure that you weed out any files that do not fit this criteria.
+    rules to ensure that you weed out any files that do not fit these criteria.
 
-    Rsync updates these growing file in-place without verifying any of the
+    Rsync updates these growing files in-place without verifying any of the
     existing content in the file (it only verifies the content that it is
     appending).  Rsync skips any files that exist on the receiving side that
     are not shorter than the associated file on the sending side.
@@ -2094,7 +2094,7 @@ sign) if you want the local shell to expand it.
     mounted to avoid updating the atime on read access even without the
     O_NOATIME flag being set.
 
-0.  `--crtimes`, `-N,`
+0.  `--crtimes`, `-N`
 
     This tells rsync to set the create times (newness) of the destination
     files to the same value as the source files. Your OS & filesystem must
@@ -2347,7 +2347,7 @@ sign) if you want the local shell to expand it.
     This option can be useful for those doing backups using the
     [`--link-dest`](#opt) option when they need to continue a backup run that
     got interrupted.  Since a [`--link-dest`](#opt) run is copied into a new
-    directory hierarchy (when it is used properly), using [`--ignore-existing`
+    directory hierarchy (when it is used properly), using [`--ignore-existing`](#opt)
     will ensure that the already-handled files don't get tweaked (which avoids
     a change in permissions on the hard-linked files).  This does mean that
     this option is only looking at the existing files in the destination
@@ -3236,7 +3236,7 @@ sign) if you want the local shell to expand it.
 0.  `--compare-dest=DIR`
 
     This option instructs rsync to use _DIR_ on the destination machine as an
-    additional hierarchy to compare destination files against doing transfers
+    additional hierarchy to compare destination files against when doing transfers
     (if the files are missing in the destination directory).  If a file is
     found in _DIR_ that is identical to the sender's file, the file will NOT be
     transferred to the destination directory.  This is useful for creating a
@@ -3332,7 +3332,7 @@ sign) if you want the local shell to expand it.
     >     rsync -av --link-dest=$PWD/prior_dir host:src_dir/ new_dir/
 
     If files aren't linking, double-check their attributes.  Also check if
-    some attributes are getting forced outside of rsync's control, such a mount
+    some attributes are getting forced outside of rsync's control, such as a mount
     option that squishes root to a single user, or mounts a removable drive
     with generic ownership (such as OS X's "Ignore ownership on this volume"
     option).
@@ -3506,7 +3506,7 @@ sign) if you want the local shell to expand it.
     the file's suffix.  If the compression algorithm has an "off" level, then
     no compression occurs for those files.  Other algorithms that support
     changing the streaming level on-the-fly will have the level minimized to
-    reduces the CPU usage as much as possible for a matching file.
+    reduce the CPU usage as much as possible for a matching file.
 
     The **LIST** should be one or more file suffixes (without the dot) separated
     by slashes (`/`).  You may specify an empty string to indicate that no files
@@ -4109,7 +4109,7 @@ sign) if you want the local shell to expand it.
     IMPORTANT: the partial-dir directory should not be writable by other users or it
     is a security risk!  E.g. AVOID "/tmp"!
 
-    You can also set the partial-dir value the [`RSYNC_PARTIAL_DIR`](#)
+    You can also set the partial-dir value with the [`RSYNC_PARTIAL_DIR`](#)
     environment variable.  Setting this in the environment does not force
     [`--partial`](#opt) to be enabled, but rather it affects where partial
     files go when [`--partial`](#opt) is specified.  For instance, instead of
@@ -4391,7 +4391,7 @@ sign) if you want the local shell to expand it.
     This option allows rsync to send up to 5K of data to the "early exec"
     script on its stdin.  One possible use of this data is to give the script a
     secret that can be used to mount an encrypted filesystem (which you should
-    unmount in the the "post-xfer exec" script).
+    unmount in the "post-xfer exec" script).
 
     The daemon must be at least version 3.2.1 (June 2020).
 
@@ -4599,7 +4599,7 @@ sign) if you want the local shell to expand it.
 
     If rsync was compiled without support for IPv6, the `--ipv6` option will
     have no effect.  The `rsync --version` output will contain "`no IPv6`" if
-    is the case.
+    that is the case.
 
 0.  `--checksum-seed=NUM`
 
@@ -4745,7 +4745,7 @@ The options allowed when starting an rsync daemon are as follows:
     See also [the client version of the `--log-file-format`
     option](#opt--log-file-format).
 
-0.  `--sockopts`
+0.  `--sockopts=OPTIONS`
 
     This overrides the [`socket options`](rsyncd.conf.5#socket_options)
     setting in the rsyncd.conf file and has the same syntax.
@@ -4774,7 +4774,7 @@ The options allowed when starting an rsync daemon are as follows:
 
     If rsync was compiled without support for IPv6, the `--ipv6` option will
     have no effect.  The `rsync --version` output will contain "`no IPv6`" if
-    is the case.
+    that is the case.
 
 0.  `--help`, `-h`
 
@@ -4802,7 +4802,7 @@ different ways.
 We will first cover the basics of how include & exclude rules affect what files
 are transferred, ignoring any deletion side-effects.  Filter rules mainly
 affect the contents of directories that rsync is "recursing" into, but they can
-also affect a top-level item in the transfer that was specified as a argument.
+also affect a top-level item in the transfer that was specified as an argument.
 
 The default for any unmatched file/directory is for it to be included in the
 transfer, which puts the file/directory into the sender's file list.  The use of an
@@ -4827,7 +4827,7 @@ excluded or else the file will never be discovered to be included. As an
 example, if the directory "`a/path`" was given as a transfer argument and you
 want to ensure that the file "`a/path/down/deep/wanted.txt`" is a part of the
 transfer, then the sender must not exclude the directories "`a/path`",
-"`a/path/down`", or "`a/path/down/deep`" as it makes it way scanning through
+"`a/path/down`", or "`a/path/down/deep`" as it makes its way scanning through
 the file tree.
 
 When you are working on the rules, it can be helpful to ask rsync to tell you
@@ -5134,7 +5134,7 @@ merge-file are relative to the merge-file's directory, so a pattern "/foo"
 would only match the file "foo" in the directory where the dir-merge filter
 file was found.
 
-Here's an example filter file which you'd specify via `--filter=". file":`
+Here's an example filter file which you'd specify via `--filter=". file"`:
 
 >     merge /home/user/.global-filter
 >     - *.gz
@@ -5288,7 +5288,7 @@ or you'll need to maintain your own per-directory merge files on the receiving
 side.  An example of the first is this (assume that the remote .rules files
 exclude themselves):
 
->     rsync -av --filter=': .rules' --filter='. /my/extra.rules'
+>     rsync -av --filter=': .rules' --filter='. /my/extra.rules' \
 >        --delete host:src/dir /dest
 
 In the above example the extra.rules file can affect both sides of the

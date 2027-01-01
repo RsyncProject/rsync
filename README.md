@@ -60,7 +60,7 @@ It does not need to be setuid and requires no special privileges for
 installation.  You must, however, have a working ssh or rsh system.
 Using ssh is recommended for its security features.
 
-Alternatively, rsync can run in `daemon' mode, listening on a socket.
+Alternatively, rsync can run in "daemon" mode, listening on a socket.
 This is generally used for public file distribution, although
 authentication and access control are available.
 

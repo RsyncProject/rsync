@@ -312,7 +312,7 @@ in the values of parameters.  See that section for details.
     inside the chroot (typically for uid & gid lookups) but don't want to put
     the lib dir into the top of the served path (even though they can be hidden
     with an [`exclude`](#) directive).  However, a better choice for a modern
-    rsync setup is to use a [`name converter`](#)" and try to avoid inner lib
+    rsync setup is to use a [`name converter`](#) and try to avoid inner lib
     dirs altogether.  See also the [`daemon chroot`](#) parameter, which causes
     rsync to chroot into its own chroot area before doing any path-related
     chrooting.
@@ -575,7 +575,7 @@ in the values of parameters.  See that section for details.
     filesystems are mounted to avoid updating the atime on read access even
     without the O_NOATIME flag being set.
 
-    When set to False, this parameters ensures that files on the server are not
+    When set to False, this parameter ensures that files on the server are not
     opened with O_NOATIME.
 
     When set to Unset (the default) the user controls the setting via
@@ -613,7 +613,7 @@ in the values of parameters.  See that section for details.
 
     This parameter specifies one or more group names/IDs that will be used when
     accessing the module.  The first one will be the default group, and any
-    extra ones be set as supplemental groups.  You may also specify a "`*`" as
+    extra ones will be set as supplemental groups.  You may also specify a "`*`" as
     the first gid in the list, which will be replaced by all the normal groups
     for the transfer's user (see "[uid](#)").  The default when run by a super-user
     is to switch to your OS's "nobody" (or perhaps "nogroup") group with no
@@ -784,7 +784,7 @@ in the values of parameters.  See that section for details.
     password, depending on what rule is being authenticated.
 
     See also the section entitled "USING RSYNC-DAEMON FEATURES VIA A REMOTE
-    SHELL CONNECTION" in **rsync**(1) for information on how handle an
+    SHELL CONNECTION" in **rsync**(1) for information on how to handle an
     rsyncd.conf-level username that differs from the remote-shell-level
     username when using a remote shell to connect to an rsync daemon.
 
@@ -794,7 +794,7 @@ in the values of parameters.  See that section for details.
     username:password and/or @groupname:password pairs used for authenticating
     this module. This file is only consulted if the "[auth users](#)" parameter is
     specified.  The file is line-based and contains one name:password pair per
-    line.  Any line has a hash (#) as the very first character on the line is
+    line.  Any line that has a hash (#) as the very first character on the line is
     considered a comment and is skipped.  The passwords can contain any
     characters.  Some operating systems shorten a long password that is typed at
     the client's prompt.  Use the client's `--password-file` option there.
@@ -978,7 +978,7 @@ in the values of parameters.  See that section for details.
 0.  `forward lookup`
 
     Controls whether the daemon performs a forward lookup on any hostname
-    specified in an hosts allow/deny setting.  By default this is enabled,
+    specified in a hosts allow/deny setting.  By default this is enabled,
     allowing the use of an explicit hostname that would not be returned by
     reverse DNS of the connecting IP.
 
@@ -1155,7 +1155,7 @@ in the values of parameters.  See that section for details.
     - `--rsh`, `-e`: Required to convey compatibility flags to the server.
     - `--out-format`: This is required to convey output behavior to a remote
       receiver.  While rsync passes the older alias `--log-format` for
-      compatibility reasons, this options should not be confused with
+      compatibility reasons, this option should not be confused with
       `--log-file-format`.
     - `--sender`: Use "[write only](#)" parameter instead of refusing this.
     - `--dry-run`, `-n`: Who would want to disable this?
@@ -1184,7 +1184,7 @@ in the values of parameters.  See that section for details.
     case-insensitive wildcard patterns. Any source filename matching one of the
     patterns will be compressed as little as possible during the transfer.  If
     the compression algorithm has an "off" level, then no compression occurs
-    for those files.  If an algorithms has the ability to change the level in
+    for those files.  If an algorithm has the ability to change the level in
     mid-stream, it will be minimized to reduce the CPU usage as much as
     possible.
 
@@ -1292,11 +1292,11 @@ in the values of parameters.  See that section for details.
 
     Specifies a directory that rsync should use for temporary files created
     during the transfer of updated files. If that directory is on a different
-    partition, after transfer file is being copied instead of unlinked.
+    partition, each file is copied into place after its transfer instead of
+    renamed.
 
-    This parameter equals with `--temp-dir` option, so please consult rsync
-    manpage for further information.
-
+    This parameter works like the `--temp-dir` option. See the **rsync**(1)
+    manpage for more information.
 
 ## CONFIG DIRECTIVES
 
