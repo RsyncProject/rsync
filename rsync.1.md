@@ -5766,7 +5766,23 @@ For example, **ssh** exits with 255 if it cannot connect.
 
 ## FILES
 
-/etc/rsyncd.conf or rsyncd.conf
+0.  `/etc/rsyncd.conf` or `rsyncd.conf`
+
+    The configuration of an rsync daemon.  See
+    [**rsyncd.conf**(5)](rsyncd.conf.5).
+
+0.  `/etc/popt` and `~/.popt`
+
+    Option aliases.  See [`--modify-window`](#opt) for an example.
+
+0.  `~/.cvsignore` and `.cvsignore`
+
+    Extra names to ignore when [`--cvs-exclude`](#opt) is used.
+
+0.  `.rsync-filter`
+
+    Filter rules for a directory and those below it.  Rsync reads these files
+    when [`-F`](#opt) is used.
 
 ## SEE ALSO
 
