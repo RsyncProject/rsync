@@ -3180,6 +3180,14 @@ sign) if you want the local shell to expand it.
     size and modified-time, or a similarly-named file.  If found, rsync uses
     the fuzzy basis file to try to speed up the transfer.
 
+    A file with the same size and modified time is always used first.
+    Otherwise rsync takes the name that needs the fewest changed characters to
+    turn it into the new name.  A change in the suffix counts ten times as much
+    and a name that is too different is not used.  All the other characters
+    count the same and a prefix gets no preference.  For example, rsync prefers
+    `B-20240202` over `A-20240101` as the basis for `A-20240202`.  If names
+    differ like that, put each group of files in its own directory.
+
     If the option is repeated, the fuzzy scan will also be done in any matching
     alternate destination directories that are specified via
     [`--compare-dest`](#opt), [`--copy-dest`](#opt), or [`--link-dest`](#opt).
