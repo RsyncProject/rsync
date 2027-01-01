@@ -147,6 +147,72 @@ parameters:
     You can override the default backlog value when the daemon listens for
     connections.  It defaults to 5.
 
+0.  `daemon chroot`
+
+    This parameter specifies a path to which the daemon will chroot before
+    beginning communication with clients. Module paths (and any "[use chroot](#)"
+    settings) will then be related to this one. This lets you choose if you
+    want the whole daemon to be chrooted (with this setting), just the
+    transfers to be chrooted (with "[use chroot](#)"), or both.  Keep in mind that
+    the "daemon chroot" area may need various OS/lib/etc files installed to
+    allow the daemon to function.  By default the daemon runs without any
+    chrooting.
+
+0.  `daemon uid`
+
+    This parameter specifies a uid under which the daemon will run. The daemon
+    usually runs as user root, and when this is left unset the user is left
+    unchanged. See also the "[uid](#)" parameter.
+
+0.  `daemon gid`
+
+    This parameter specifies a gid under which the daemon will run. The daemon
+    usually runs as group root, and when this is left unset, the group is left
+    unchanged. See also the "[gid](#)" parameter.
+
+0.  `proxy protocol`
+
+    When this parameter is enabled, all incoming connections must start with a
+    V1 or V2 proxy protocol header.  If the header is not found, the connection
+    is closed.  You must also set "[proxy protocol hosts](#)" or every
+    connection is refused.
+
+    Setting this to `true` requires a proxy server to forward source IP
+    information to rsync, allowing you to log proper IP/host info and make use
+    of client-oriented IP restrictions.  The default of `false` means that the
+    IP information comes directly from the socket's metadata.  If rsync is not
+    behind a proxy, this should be disabled.
+
+    _CAUTION_: using this option can be dangerous if you do not ensure that
+    only the proxy is allowed to connect to the rsync port.  If any non-proxied
+    connections are allowed through, the client will be able to use a modified
+    rsync to spoof any remote IP address that they desire.  You can lock this
+    down using something like iptables `-uid-owner root` rules (for strict
+    localhost access), various firewall rules, or you can require password
+    authorization so that any spoofing by users will not grant extra access.
+
+    If you need some modules to require this and not others, then you will need
+    to setup multiple rsync daemon processes on different ports.
+
+0.  `proxy protocol hosts`
+
+    This parameter lists the socket peer addresses that are allowed
+    to supply a `proxy protocol` header.  The syntax is the same token format
+    used by `hosts allow`.  When `proxy protocol = true`, this list must match
+    the direct peer before rsync trusts the forwarded client address.  The
+    default is an empty list that matches no peer.
+
+    PROXY headers require a connected IP stream or a filesystem-named Unix
+    stream socket. For a filesystem-named Unix socket, only `unix:` and `*`
+    match. Restrict access to its containing directory to trusted proxy
+    processes. Any process that can connect can supply a forwarded address.
+    Abstract and unnamed Unix sockets are refused even with `*` configured.
+    This does not change how `unix:` matches in module access rules when the
+    proxy protocol is disabled.
+
+The parameters above can only be set globally.  If one is set in a module, rsync
+logs a message and ignores it.
+
 You may also include any [MODULE PARAMETERS](#) in the global part of the
 config file, in which case the supplied value will override the default for
 that parameter.
@@ -281,55 +347,6 @@ in the values of parameters.  See that section for details.
     prevent the rsync module's user from being able to change them), and then
     hide them from the user's view via "[exclude](#)" (see how in the discussion of
     that parameter).  However, it's easier and safer to setup a name converter.
-
-0.  `daemon chroot`
-
-    This parameter specifies a path to which the daemon will chroot before
-    beginning communication with clients. Module paths (and any "[use chroot](#)"
-    settings) will then be related to this one. This lets you choose if you
-    want the whole daemon to be chrooted (with this setting), just the
-    transfers to be chrooted (with "[use chroot](#)"), or both.  Keep in mind that
-    the "daemon chroot" area may need various OS/lib/etc files installed to
-    allow the daemon to function.  By default the daemon runs without any
-    chrooting.
-
-0.  `proxy protocol`
-
-    When this parameter is enabled, all incoming connections must start with a
-    V1 or V2 proxy protocol header.  If the header is not found, the connection
-    is closed.
-
-    Setting this to `true` requires a proxy server to forward source IP
-    information to rsync, allowing you to log proper IP/host info and make use
-    of client-oriented IP restrictions.  The default of `false` means that the
-    IP information comes directly from the socket's metadata.  If rsync is not
-    behind a proxy, this should be disabled.
-
-    _CAUTION_: using this option can be dangerous if you do not ensure that
-    only the proxy is allowed to connect to the rsync port.  If any non-proxied
-    connections are allowed through, the client will be able to use a modified
-    rsync to spoof any remote IP address that they desire.  You can lock this
-    down using something like iptables `-uid-owner root` rules (for strict
-    localhost access), various firewall rules, or you can require password
-    authorization so that any spoofing by users will not grant extra access.
-
-    This setting is global.  If you need some modules to require this and not
-    others, then you will need to setup multiple rsync daemon processes on
-    different ports.
-
-0.  `proxy protocol hosts`
-
-    This global parameter lists the socket peer addresses that are allowed
-    to supply a `proxy protocol` header.  The syntax is the same token format
-    used by `hosts allow`.  When `proxy protocol = true`, this list must match
-    the direct peer before rsync trusts the forwarded client address.
-    PROXY headers require a connected IP stream or a filesystem-named Unix
-    stream socket. For a filesystem-named Unix socket, only `unix:` and `*`
-    match. Restrict access to its containing directory to trusted proxy
-    processes. Any process that can connect can supply a forwarded address.
-    Abstract and unnamed Unix sockets are refused even with `*` configured.
-    This does not change how `unix:` matches in module access rules when the
-    proxy protocol is disabled.
 
 0.  `name converter`
 
@@ -610,18 +627,6 @@ in the values of parameters.  See that section for details.
     case any leading and/or trailing whitespace is removed from the tokens and
     empty tokens are ignored.
 
-0.  `daemon uid`
-
-    This parameter specifies a uid under which the daemon will run. The daemon
-    usually runs as user root, and when this is left unset the user is left
-    unchanged. See also the "[uid](#)" parameter.
-
-0.  `daemon gid`
-
-    This parameter specifies a gid under which the daemon will run. The daemon
-    usually runs as group root, and when this is left unset, the group is left
-    unchanged. See also the "[gid](#)" parameter.
-
 0.  `fake super`
 
     Setting "fake super = yes" for a module causes the daemon side to behave as
@@ -791,9 +796,8 @@ in the values of parameters.  See that section for details.
     specified.  The file is line-based and contains one name:password pair per
     line.  Any line has a hash (#) as the very first character on the line is
     considered a comment and is skipped.  The passwords can contain any
-    characters but be warned that many operating systems limit the length of
-    passwords that can be typed at the client end, so you may find that
-    passwords longer than 8 characters don't work.
+    characters.  Some operating systems shorten a long password that is typed at
+    the client's prompt.  Use the client's `--password-file` option there.
 
     The use of group-specific lines are only relevant when the module is being
     authorized using a matching "@groupname" rule.  When that happens, the user
@@ -850,7 +854,7 @@ in the values of parameters.  See that section for details.
     which requires `sha256` or `sha512` and refuses an `md5` or `md4` exchange.
 
     This guards against an *auth-digest downgrade*.  A peer that sends no digest
-    list (any rsync before 3.2.0, including the openrsync that ships with macOS)
+    list (any rsync before 3.2.7 or the openrsync that ships with macOS)
     makes the daemon fall back to `md5` (or `md4` below protocol 30), and an
     on-path attacker can rewrite the unauthenticated negotiation to force the same
     weak choice.  A captured challenge-response is far cheaper to brute-force
@@ -861,7 +865,7 @@ in the values of parameters.  See that section for details.
     There is **no default** -- the floor is off and the daemon accepts whatever
     digest is negotiated, preserving compatibility with older clients.  Enabling a
     floor refuses every client that cannot offer at least that digest, notably any
-    rsync older than 3.2.0 (when the SHA digests were added) and the
+    rsync older than 3.2.7 (when the SHA digests were added) and the
     macOS-bundled openrsync, which authenticate only with `md4`/`md5`.  The SHA
     digests require an rsync built with openssl at both ends; naming a digest this
     build does not provide refuses all logins to the module (fail-closed).
@@ -1062,11 +1066,13 @@ in the values of parameters.  See that section for details.
 
 0.  `timeout`
 
-    This parameter allows you to override the clients choice for I/O timeout
-    for this module. Using this parameter you can ensure that rsync won't wait
-    on a dead client forever. The timeout is specified in seconds. A value of
-    zero means no timeout and is the default. A good choice for anonymous rsync
-    daemons may be 600 (giving a 10 minute timeout).
+    This parameter allows you to limit the client's choice for I/O timeout
+    for this module. It applies if the client sets no timeout or a longer one.
+    A client can still choose a shorter timeout. Using this parameter you can
+    ensure that rsync won't wait on a dead client forever. The timeout is
+    specified in seconds. A value of zero means no limit and is the default. A
+    good choice for anonymous rsync daemons may be 600 (giving a 10 minute
+    timeout).
 
 0.  `refuse options`
 
@@ -1099,7 +1105,7 @@ in the values of parameters.  See that section for details.
     >     refuse options = * !a !v !compress*
 
     Don't worry that the "`*`" will refuse certain vital options such as
-    `--dry-run`, `--server`, `--no-iconv`, `--seclude-args`, etc. These
+    `--dry-run`, `--server`, `--no-iconv`, `--secluded-args`, etc. These
     important options are not matched by wild-card, so they must be overridden
     by their exact name.  For instance, if you're forcing iconv transfers you
     could use something like this:
@@ -1140,8 +1146,8 @@ in the values of parameters.  See that section for details.
 
     Note that the "copy-devices" & "write-devices" options are refused by
     default, but they can be explicitly accepted with "`!copy-devices`" and/or
-    "`!write-devices`".  The options "log-file" and "log-file-format" are
-    forcibly refused and cannot be accepted.
+    "`!write-devices`".  The options "log-file", "log-file-format" and
+    "insecure-links" are forcibly refused and cannot be accepted.
 
     Here are all the options that are not matched by wild-cards:
 
@@ -1153,13 +1159,13 @@ in the values of parameters.  See that section for details.
       `--log-file-format`.
     - `--sender`: Use "[write only](#)" parameter instead of refusing this.
     - `--dry-run`, `-n`: Who would want to disable this?
-    - `--seclude-args`, `-s`: Is the oldest arg-protection method.
+    - `--secluded-args`, `-s`: Is the oldest arg-protection method.
     - `--from0`, `-0`: Makes it easier to accept/refuse `--files-from` without
       affecting this helpful modifier.
     - `--iconv`: This is auto-disabled based on "[charset](#)" parameter.
     - `--no-iconv`: Most transfers use this option.
     - `--checksum-seed`: Is a fairly rare, safe option.
-    - `--write-devices`: Is non-wild but also auto-disabled.
+    - `--copy-devices`, `--write-devices`: Are non-wild but also auto-disabled.
 
 0.  `dont compress`
 
@@ -1280,7 +1286,7 @@ in the values of parameters.  See that section for details.
     These settings honor 2 environment variables: use RSYNC_SHELL to set a
     shell to use when running the command (which otherwise uses your
     **system()** call's default shell), and use RSYNC_NO_XFER_EXEC to disable
-    both options completely.
+    all three commands and the "[name converter](#)" completely.
 
 0.  `temp dir`
 
@@ -1432,6 +1438,14 @@ the encryption.
   your proxy supports sending that information.  The examples below assume that
   this is enabled.
 
+The rsyncd.conf settings for a proxy on the same host are as follows:
+
+> ```
+> address = localhost
+> proxy protocol = true
+> proxy protocol hosts = 127.0.0.1 ::1
+> ```
+
 An example haproxy setup is as follows:
 
 > ```
@@ -1534,7 +1548,7 @@ default.
 ## BUGS
 
 Please report bugs! The rsync bug tracking system is online at
-<https://rsync.samba.org/>.
+<https://github.com/RsyncProject/rsync/issues>.
 
 ## VERSION
 
