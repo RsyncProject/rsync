@@ -1062,10 +1062,6 @@ in the values of parameters.  See that section for details.
     For a list of what the characters mean that are output by "%i", see the
     `--itemize-changes` option in the rsync manpage.
 
-    Note that some of the logged output changes when talking with older rsync
-    versions.  For instance, deleted files were only output as verbose messages
-    prior to rsync 2.6.4.
-
 0.  `timeout`
 
     This parameter allows you to limit the client's choice for I/O timeout

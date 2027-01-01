@@ -368,16 +368,10 @@ command, so if the start of a follow-up path doesn't begin with the
 modname of the first path, it is assumed to be a path in the module (such as
 the extra-file1 & extra-file2 that are grabbed above).
 
-Because really old versions of rsync (prior to 3.0.0, released
-March 2008) only allowed specifying one
-remote-source argument, some people have come to rely on the remote shell
-performing space splitting to break a single argument into multiple paths. Such
-unintuitive behavior is no longer supported by default, though you can request
-it, as described in the next paragraph.
-Rsync now (since 3.2.4) passes filenames to a remote
-shell in such a way as to
-preserve the characters you give it. Thus, if you ask for a file with spaces
-in the name, that's what the remote rsync looks for:
+Since 3.2.4, rsync passes filenames to a remote shell in a way that preserves
+the characters you give it.  Before that, the remote shell could split one
+argument into several paths.  Thus, if you ask for a file with spaces in the
+name, that's what the remote rsync looks for:
 
 >     rsync -aiv host:'a simple file.pdf' /dest/
 
@@ -1096,8 +1090,7 @@ sign) if you want the local shell to expand it.
 
     This option explicitly enables incremental recursion when scanning for
     files, which is enabled by default when using the [`--recursive`](#opt)
-    option and both sides of the transfer are running rsync 3.0.0
-    (released March 2008) or newer.
+    option and both sides of the transfer are running rsync 3.0.0 or newer.
 
     Incremental recursion uses much less memory than non-incremental, while
     also beginning the transfer more quickly (since it doesn't need to scan the
@@ -1160,32 +1153,16 @@ sign) if you want the local shell to expand it.
     symlink on the sending side.  This prevents some really unexpected behaviors
     when copying the full path of a file that has a symlink
     in its path.  If you want to duplicate a sender-side symlink, include both
-    the symlink via its path, and the referent directory via its real path.  If
-    you're dealing with an older rsync on the sending side, you may need to use
-    the [`--no-implied-dirs`](#opt) option.
+    the symlink via its path, and the referent directory via its real path.
 
     It is also possible to limit the amount of path information that is sent as
-    implied directories for each path you specify.  With a modern rsync on the
-    sending side (beginning with 2.6.7, released March 2006),
-    you can insert a dot and a slash into
-    the source path, like this:
+    implied directories for each path you specify.  To do that, insert a dot and
+    a slash into the source path, like this:
 
     >     rsync -avR /foo/./bar/baz.c remote:/tmp/
 
     That would create /tmp/bar/baz.c on the receiving machine. (Note that the dot
-    must be followed by a slash, so "/foo/." would not be abbreviated.) For
-    older rsync versions, you would need to change directory to limit the source
-    path.  For example, when pushing files:
-
-    >     (cd /foo; rsync -avR bar/baz.c remote:/tmp/)
-
-    (Note that the parentheses put the two commands into a sub-shell, so that the
-    "cd" command doesn't remain in effect for future commands.) If you're
-    pulling files from an older rsync, use this idiom (but only for a
-    non-daemon transfer):
-
-    >     rsync -avR --rsync-path="cd /foo; rsync" \
-    >          remote:bar/baz.c /tmp/
+    must be followed by a slash, so "/foo/." would not be abbreviated.)
 
 0.  `--no-implied-dirs`
 
@@ -1214,8 +1191,7 @@ sign) if you want the local shell to expand it.
     option (which will also affect symlinks to directories in the rest of the
     transfer).
 
-    When pulling files from an rsync older than 3.0.0 (March 2008),
-    you may need to use this
+    When pulling files from an rsync older than 3.0.0, you may need to use this
     option if the sending side has a symlink in the path you request and you
     wish the implied directories to be transferred as normal directories.
 
@@ -1387,10 +1363,8 @@ sign) if you want the local shell to expand it.
     you aren't 100% sure that all the files in the transfer are shared, growing
     files.  See the [`--append`](#opt) option for more details.
 
-    Note: prior to rsync 3.0.0 (March 2008), the [`--append`](#opt) option worked like
-    `--append-verify`, so if you are interacting with an older rsync (or the
-    transfer is using a protocol prior to 30), specifying either append option
-    will initiate an `--append-verify` transfer.
+    Note: if the other side is older than 3.0.0 or the transfer uses a protocol
+    older than 30, [`--append`](#opt) also works like `--append-verify`.
 
 0.  `--dirs`, `-d`
 
@@ -1781,10 +1755,6 @@ sign) if you want the local shell to expand it.
     (Caveat: make sure that `-a` does not follow `-Z`, or it will re-enable the
     two `--no-*` options mentioned above.)
 
-    Note that if the remote rsync is older than 2.6.7 (March 2006) and it is
-    the receiver, the behavior when `--perms` is off may differ from that
-    described above.
-
 0.  `--executability`, `-E`
 
     This option causes rsync to preserve the executability or
@@ -2141,12 +2111,9 @@ sign) if you want the local shell to expand it.
     only the fraction differs. Use [`--modify-window=-1`](#opt) to compare the
     fraction too.
 
-    If the negotiated protocol is older than 30 -- usually because the remote
-    rsync is older than 3.0.0 (March 2008), but also if [`--protocol`](#opt)
-    forces it -- the range of modification times that can be conveyed is
-    restricted.  If you
-    have files dated older than 1970, make sure your rsync executables are
-    upgraded so that the full range of dates can be conveyed.
+    A protocol older than 30 cannot convey a modification time before 1970.
+    Rsync uses such a protocol if the other side is older than 3.0.0 or if
+    [`--protocol`](#opt) forces it.
 
 0.  `--atimes`, `-U`
 
@@ -2245,8 +2212,8 @@ sign) if you want the local shell to expand it.
     If combined with [`--inplace`](#opt) the file created may not end up with
     sparse blocks (depending on the filesystem type and kernel version),
     unless the [`--whole-file`](#opt) option is also in effect.  Note that versions
-    of rsync older than 3.1.3 (January 2018) will reject the combination of
-    `--sparse` and [`--inplace`](#opt).
+    of rsync older than 3.1.3 will reject the combination of `--sparse` and
+    [`--inplace`](#opt).
 
 0.  `--preallocate`
 
@@ -2502,8 +2469,7 @@ sign) if you want the local shell to expand it.
     The `--delete` option may be combined with one of the --delete-WHEN options
     without conflict, as well as [`--delete-excluded`](#opt).  However, if none
     of the `--delete-WHEN` options are specified, rsync will choose the
-    [`--delete-during`](#opt) algorithm when talking to rsync 3.0.0 (March
-    2008) or newer,
+    [`--delete-during`](#opt) algorithm when talking to rsync 3.0.0 or newer,
     or the [`--delete-before`](#opt) algorithm when talking to an older rsync.
     See also [`--delete-delay`](#opt) and [`--delete-after`](#opt).
 
@@ -2626,7 +2592,7 @@ sign) if you want the local shell to expand it.
 
     You may specify `--max-delete=0` to be warned
     about any extraneous files in the destination without removing any of them.
-    CAUTION: a client rsync older than 3.0.0 (March 2008) treats
+    CAUTION: a client rsync older than 3.0.0 treats
     `--max-delete=0` as unlimited, so use `--max-delete=-1` if the command
     might be run by such an old rsync.  (A 3.0.0 or newer client protects an
     older remote by forwarding the option as `--max-delete=-1`.)
@@ -3110,9 +3076,9 @@ sign) if you want the local shell to expand it.
     other reason that you want the majority of the options and arguments to
     bypass the command-line of the remote shell.
 
-    This option is incompatible with remote rsync versions prior to 3.0.0
-    (March 2008).  It also has the drawback of being refused by restricted
-    shells that want to be able to inspect all the option values for safety.
+    This option is incompatible with remote rsync versions prior to 3.0.0.  It
+    also has the drawback of being refused by restricted shells that want to be
+    able to inspect all the option values for safety.
 
     If you combine this option with [`--iconv`](#opt), the arguments related to the
     remote side will be translated from the local to the remote character-set.
@@ -3129,10 +3095,9 @@ sign) if you want the local shell to expand it.
 
     This option conflicts with the [`--old-args`](#opt) option.
 
-    This option used to be called `--protect-args` (before 3.2.6, September
-    2022) and that
-    older name can still be used (though specifying it as `-s` is always the
-    easiest and most compatible choice).
+    This option used to be called `--protect-args` (before 3.2.6) and that older
+    name can still be used (though specifying it as `-s` is always the easiest
+    and most compatible choice).
 
 0.  `--trust-sender`
 
@@ -3488,12 +3453,6 @@ sign) if you want the local shell to expand it.
 
     If _DIR_ is a relative path, it is relative to the destination directory.
     See also [`--compare-dest`](#opt) and [`--copy-dest`](#opt).
-
-    Note that rsync versions prior to 2.6.1 (April 2004) had a bug that could prevent
-    `--link-dest` from working properly for a non-super-user when
-    [`--owner`](#opt) (`-o`) was specified (or implied).  You can work-around
-    this bug by avoiding the `-o` option (or using `--no-o`) when sending to a
-    really old remote rsync.
 
 0.  `--compress`, `-z`
 
@@ -3928,9 +3887,7 @@ sign) if you want the local shell to expand it.
     Requests a simple itemized list of the changes that are being made to each
     file, including attribute changes.  This is exactly the same as specifying
     [`--out-format='%i %n%L'`](#opt).  If you repeat the option, unchanged
-    files will also be output, but only if the receiving rsync is at least
-    version 2.6.7 (March 2006). You can use `-vv` with older versions of rsync,
-    but that also turns on the output of other verbose messages.
+    files will also be output.
 
     The "%i" escape has a cryptic output that is 11 letters long.  The general
     format is like the string `YXcstpoguax`, where **Y** is replaced by the type
@@ -3968,11 +3925,8 @@ sign) if you want the local shell to expand it.
 
     - A `c` means either that a regular file has a different checksum (requires
       [`--checksum`](#opt)) or that a symlink, device, or special file has a
-      changed value.  Note that if you are sending files to an rsync prior to
-      3.0.1 (April 2008), this change flag will be present only for checksum-differing
-      regular files.
-      In a local [`--preserve-nodump`](#opt) transfer, `c` also reports a `nodump`
-      difference on a regular file or directory.
+      changed value.  In a local [`--preserve-nodump`](#opt) transfer, `c` also
+      reports a `nodump` difference on a regular file or directory.
     - A `s` means the size of a regular file is different and will be updated
       by the file transfer.
     - A `t` means the modification time is different and is being updated to
@@ -4017,7 +3971,7 @@ sign) if you want the local shell to expand it.
     touched directory).  In addition, if the itemize-changes escape (%i) is
     included in the string (e.g. if the [`--itemize-changes`](#opt) option was
     used), the logging of names increases to mention any item that is changed
-    in any way (as long as the receiving side is at least 2.6.4).  See the
+    in any way.  See the
     [`--itemize-changes`](#opt) option for a description of the output of "%i".
 
     Rsync will output the out-format string prior to a file's transfer unless
@@ -4141,7 +4095,7 @@ sign) if you want the local shell to expand it.
     locale and escaping the invalid ones.  All control characters (but never
     tabs) are always escaped, regardless of this option's setting.
 
-    The escape idiom that started in 2.6.7 (March 2006) is to output a literal backslash
+    The escape idiom is to output a literal backslash
     (`\`) and a hash (`#`), followed by exactly 3 octal digits.  For example, a
     newline would output as "`\#012`".  A literal backslash that is in a
     filename is not escaped unless it is followed by a hash and 3 digits (0-9).
@@ -4175,12 +4129,8 @@ sign) if you want the local shell to expand it.
     and 3 they are shown as in level 1 (for example: 523,297,101 files to
     consider).
 
-    Backward compatibility note: versions of rsync prior to 3.1.0 (September 2013) do not
-    support human-readable level 1, and they default to level 0.  Thus,
-    specifying one or two `-h` options will behave in a comparable manner in
-    old and new versions as long as you didn't specify a `--no-h` option prior
-    to one or more `-h` options.  See the [`--list-only`](#opt) option for one
-    difference.
+    The [`--list-only`](#opt) option uses these levels in a slightly different
+    way.
 
 0.  `--partial`
 
@@ -4341,9 +4291,8 @@ sign) if you want the local shell to expand it.
 
     Conflicts with [`--remove-source-files`](#opt), [`--hard-links`](#opt),
     [`--compare-dest`](#opt), [`--copy-dest`](#opt), and [`--link-dest`](#opt).
-    This option is incompatible with rsync versions prior to 2.6.4 (March
-    2005), and when the receiving side is remote, the remote rsync must also
-    support this option.
+    When the receiving side is remote, the remote rsync must also support this
+    option.
 
 0.  `--prune-empty-dirs`, `-m`
 
@@ -4574,15 +4523,6 @@ sign) if you want the local shell to expand it.
     suffixes.  If you want old-style bytecount sizes without digit separators
     (and an 11-character-width column) use `--no-h`.
 
-    Compatibility note: when requesting a remote listing of files from an rsync
-    that is version 2.6.3 or older (i.e., pre-2005),
-    you may encounter an error if you ask for a
-    non-recursive listing.  This is because a file listing implies the
-    [`--dirs`](#opt) option without [`--recursive`](#opt), and older rsyncs don't
-    have that option.  To avoid this problem, either specify the `--no-dirs`
-    option (if you don't need to expand a directory's content), or turn on
-    recursion and exclude the content of subdirectories: `-r --exclude='/*/*'`.
-
 0.  `--bwlimit=RATE`
 
     This option allows you to specify the maximum transfer rate for the data
@@ -4697,9 +4637,9 @@ sign) if you want the local shell to expand it.
 
     Force an older protocol version to be used.  This is useful for creating a
     batch file that is compatible with an older version of rsync.  For
-    instance, if rsync 2.6.4 is being used with the [`--write-batch`](#opt)
-    option, but rsync 2.6.3 is what will be used to run the
-    [`--read-batch`](#opt) option, you should use "--protocol=28" when creating
+    instance, if rsync 3.4.1 is being used with the [`--write-batch`](#opt)
+    option, but rsync 3.2.7 is what will be used to run the
+    [`--read-batch`](#opt) option, you should use "--protocol=31" when creating
     the batch file to force the older protocol version to be used in the batch
     file (assuming you can't upgrade the rsync on the reading system).
 
@@ -5581,9 +5521,7 @@ The rsync version used on all destinations must be at least as new as the one
 used to generate the batch file.  Rsync will die with an error if the protocol
 version in the batch file is too new for the batch-reading rsync to handle.
 See also the [`--protocol`](#opt) option for a way to have the creating rsync
-generate a batch file that an older rsync can understand.  (Note that batch
-files changed format in version 2.6.3 (September 2004), so mixing versions
-older than that with newer versions will not work.)
+generate a batch file that an older rsync can understand.
 
 When reading a batch file, rsync will force the value of certain options to
 match the data in the batch file if you didn't set them to the same as the
