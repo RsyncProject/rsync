@@ -322,9 +322,9 @@ where to find them:
 > CFLAGS="-I/opt/homebrew/include" LDFLAGS="-L/opt/homebrew/lib" ./configure
 > ```
 
-[1]: https://cyan4973.github.io/xxHash/
-[2]: http://facebook.github.io/zstd/
-[3]: https://lz4.github.io/lz4/
+[1]: https://xxhash.com/
+[2]: https://facebook.github.io/zstd/
+[3]: https://lz4.org/
 [4]: https://docs.openssl.org/master/man7/ossl-guide-libcrypto-introduction/
 [6]: https://download.samba.org/pub/rsync/generated-files/
 [ppa]: https://launchpad.net/~rsyncproject/+archive/ubuntu/rsync
