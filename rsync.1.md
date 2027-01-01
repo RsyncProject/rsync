@@ -4885,6 +4885,17 @@ transfer, then the sender must not exclude the directories "`a/path`",
 "`a/path/down`", or "`a/path/down/deep`" as it makes its way scanning through
 the file tree.
 
+To copy just one deep directory, it is simplest to name it with
+[`--relative`](#opt).  The "`/./`" marks where the copied path starts:
+
+>     rsync -aR src/./a/path/down/deep dest/
+
+To do the same with filter rules, include every directory, include the contents
+of the one that you want and exclude the rest.  The [`-m`](#opt) option leaves
+out the directories that end up empty:
+
+>     rsync -am --include='*/' --include='/a/path/down/deep/**' --exclude='*' src/ dest/
+
 When you are working on the rules, it can be helpful to ask rsync to tell you
 what is being excluded/included and why.  Specifying `--debug=FILTER` or (when
 pulling files) `-M--debug=FILTER` turns on level 1 of the FILTER debug
