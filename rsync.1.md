@@ -233,7 +233,7 @@ specified on the command-line.
 
 If two source arguments would put a file at the same place in the destination,
 such as `b/file` and `c/file`, rsync uses the one from the first argument.  It
-does not warn about the other one unless you specify `--debug=DUP`.
+does not warn about the other one unless you specify [`--debug=DUP`](#opt).
 
 If you need a particular file to be transferred prior to another, the
 only way to be guaranteed of that is to separate the files into
@@ -297,9 +297,9 @@ distinctions are removed, which can cause potentially dangerous
 results such as files being written outside the destination directory
 hierarchy.
 If you must perform
-such a copy, either disable symlinks via `--no-links` or enable the munging of
-symlinks via [`--munge-links`](#opt) (and make sure you use the right local or
-remote option).
+such a copy, either disable symlinks via [`--no-links`](#opt--links) or enable
+the munging of symlinks via [`--munge-links`](#opt) (and make sure you use the
+right local or remote option).
 
 This does not, however, ensure that you get a full copy of all the files.  Two
 names that differ only in case, such as `FILE` and `file`, end up as one file
@@ -483,7 +483,7 @@ From the user's perspective, a daemon transfer via a remote-shell connection
 uses nearly the same command-line syntax as a normal rsync-daemon transfer,
 with the only difference being that you must explicitly set the remote shell
 program on the command-line with the [`--rsh=COMMAND`](#opt) option. (Setting the
-RSYNC_RSH in the environment will not turn on this functionality.) For example:
+[`RSYNC_RSH`](#) in the environment will not turn on this functionality.) For example:
 
 >     rsync -av --rsh=ssh host::module /dest
 
@@ -956,10 +956,10 @@ sign) if you want the local shell to expand it.
     For an existing regular destination file, compare only the modification
     time when deciding whether to transfer its data. A matching time skips the
     data even when the sizes differ. Files absent from the destination and
-    alternate `--link-dest`, `--copy-dest` or `--compare-dest` candidates are
-    not subject to this option; they keep their existing selection rules. This
-    can preserve a compressed local copy or a zero-byte marker that retains
-    the source's modification time.
+    alternate [`--link-dest`](#opt), [`--copy-dest`](#opt) or
+    [`--compare-dest`](#opt) candidates are not subject to this option; they
+    keep their existing selection rules. This can preserve a compressed local
+    copy or a zero-byte marker that retains the source's modification time.
 
     Use this only when source modification times reliably identify changes:
     different content with the same time will be skipped. The option applies
@@ -1495,14 +1495,16 @@ sign) if you want the local shell to expand it.
     transfer.
 
     The checked directories are the destination and those named by
-    `--backup-dir`, `--temp-dir` (`-T`), `--partial-dir`, `--link-dest`,
-    `--compare-dest` and `--copy-dest`.
+    [`--backup-dir`](#opt), [`--temp-dir`](#opt) (`-T`),
+    [`--partial-dir`](#opt), [`--link-dest`](#opt), [`--compare-dest`](#opt) and
+    [`--copy-dest`](#opt).
 
-    The check also covers files named by `--log-file`, `--password-file`,
-    `--files-from`, `--include-from`, `--exclude-from`, `--write-batch`,
-    `--read-batch` and merge files read by `--filter`. Files supplied locally
-    before the transfer can live outside the transfer tree. A list or merge file
-    selected by a daemon client must stay inside the module. Paths selected from a
+    The check also covers files named by [`--log-file`](#opt),
+    [`--password-file`](#opt), [`--files-from`](#opt), [`--include-from`](#opt),
+    [`--exclude-from`](#opt), [`--write-batch`](#opt), [`--read-batch`](#opt)
+    and merge files read by [`--filter`](#opt). Files supplied locally before the
+    transfer can live outside the transfer tree. A list or merge file selected by
+    a daemon client must stay inside the module. Paths selected from a
     `--files-from` list and merge files read during the transfer can also be
     confined by [`--confine-root`](#opt).
 
@@ -1889,7 +1891,7 @@ sign) if you want the local shell to expand it.
     Setuid, setgid and sticky bits are not applied to the backup. Symlinks
     and special files are not affected by this option.
 
-    Enable this option with `--fake-super` and [`--perms`](#opt) on the
+    Enable this option with [`--fake-super`](#opt) and [`--perms`](#opt) on the
     receiver. For a remote-shell push, pass both receiver options with
     [`--remote-option`](#opt), for example:
 
@@ -1898,8 +1900,9 @@ sign) if you want the local shell to expand it.
     Applying this option to an existing regular file with multiple hard
     links is refused. This option is not available to an rsync daemon. It requires
     ordinary temporary-file transfers and cannot be combined with alternate
-    destinations, `--hard-links`, `--backup`, `--inplace`, `--partial`,
-    `--temp-dir`, `--remove-source-files` or batch mode.
+    destinations, [`--hard-links`](#opt), [`--backup`](#opt),
+    [`--inplace`](#opt), [`--partial`](#opt), [`--temp-dir`](#opt),
+    [`--remove-source-files`](#opt) or [batch mode](#BATCH_MODE).
 
 0.  `--owner`, `-o`
 
@@ -1993,7 +1996,7 @@ sign) if you want the local shell to expand it.
 
     This tells rsync to treat a device on the sending side as a regular file,
     allowing it to be copied to a normal destination file (or another device
-    if `--write-devices` was also specified).
+    if [`--write-devices`](#opt) was also specified).
 
     This option is refused by default by an rsync daemon.
 
@@ -2626,10 +2629,14 @@ sign) if you want the local shell to expand it.
     A dry run applies the same budget to its proposed file transfers.
     Admission is accounted for even if a file later fails to transfer.
 
-    Use ordinary temporary-file transfers. This option does not combine
-    with deletion, backups, in-place writes, partial retention, alternate
-    temporary directories or basis directories, fuzzy matching, copying
-    devices, preserving hard links, FIFO streaming, batch mode or remote options.
+    Use ordinary temporary-file transfers. This option does not combine with
+    deletion, [`--remove-source-files`](#opt), [`--list-only`](#opt),
+    [`--backup`](#opt), [`--inplace`](#opt), [`--partial`](#opt),
+    [`--temp-dir`](#opt),
+    [`--compare-dest`](#opt) and its variants, [`--fuzzy`](#opt),
+    [`--fuzzy-tree`](#opt), [`--copy-devices`](#opt), [`--hard-links`](#opt),
+    [`--stream-source`](#opt), [batch mode](#BATCH_MODE) or
+    [`--remote-option`](#opt).
 
 0.  `--min-size=SIZE`
 
@@ -3280,10 +3287,10 @@ sign) if you want the local shell to expand it.
       does not turn off the other kinds of basis.
 
     A local copy with this option uses the delta-transfer algorithm unless you
-    specify `--whole-file`.  If you set the option only through `-M`, add
-    `--no-whole-file`.  On a push that forces protocol 29, set the option on the
-    command itself rather than through `-M` or a default on the receiver.  Use
-    `--no-fuzzy-tree` to turn off such a default.
+    specify `--whole-file`.  If you set the option only through
+    [`-M`](#opt), add [`--no-whole-file`](#opt).  On a push that forces protocol
+    29, set the option on the command itself rather than through `-M` or a
+    default on the receiver.  Use `--no-fuzzy-tree` to turn off such a default.
 
 0.  `--compare-dest=DIR`
 
@@ -3696,9 +3703,10 @@ sign) if you want the local shell to expand it.
     An error checking the marker is reported rather than treated as absence.
 
     The marker name cannot contain a slash, backslash or colon. This is a
-    filename test, not a test of the marker's contents. The option cannot
-    be used with `--delete`, `--delete-missing-args`, `--force`, `--relative`,
-    `--files-from`, `--remote-option` or batch mode.
+    filename test, not a test of the marker's contents. The option cannot be
+    used with [`--delete`](#opt), [`--delete-missing-args`](#opt),
+    [`--force`](#opt), [`--relative`](#opt), [`--files-from`](#opt),
+    [`--remote-option`](#opt) or [batch mode](#BATCH_MODE).
 
 0.  `--numeric-ids`
 
@@ -4043,7 +4051,7 @@ sign) if you want the local shell to expand it.
       decouples network payload from the scope of local file modifications.
       For example, a small amount of *Literal data* can result in a massive
       number of touched blocks if the modifications are highly scattered
-      across a file, especially when using `--inplace`.
+      across a file, especially when using [`--inplace`](#opt).
     - `Number of regular files transferred` is the count of normal files that
       were updated via rsync's delta-transfer algorithm, which does not include
       directories, symlinks, etc.
@@ -4145,7 +4153,7 @@ sign) if you want the local shell to expand it.
     fast network this can take longer than sending the file again.  If the
     source has not changed since the first run, [`--append-verify`](#opt) sends
     only the missing part and then verifies the whole file.  A local copy
-    always starts the file again unless you use `--no-whole-file`.
+    always starts the file again unless you use [`--no-whole-file`](#opt).
 
 0.  `--partial-dir=DIR`
 
@@ -4289,14 +4297,14 @@ sign) if you want the local shell to expand it.
     files using include/exclude/filter rules.
 
     This option can still leave empty directories on the receiving side if you
-    make use of [TRANSFER_RULES](#).
+    make use of [TRANSFER RULES](#).
 
     Because the file-list is actually being pruned, this option also affects
     what directories get deleted when a delete is active.  However, keep in
     mind that excluded files and directories can prevent existing items from
     being deleted due to an exclude both hiding source files and protecting
-    destination files.  See the perishable filter-rule option for how to avoid
-    this.
+    destination files.  See the perishable option under [FILTER RULE
+    MODIFIERS](#) for how to avoid this.
 
     You can prevent the pruning of certain empty directories from the file-list
     by using a global "protect" filter.  For instance, this option would ensure
@@ -4441,9 +4449,9 @@ sign) if you want the local shell to expand it.
 
     Each record is the file's final pathname relative to that directory
     followed by one NUL byte. A record is written only after verified
-    regular-file transfer data reaches that name. With `--delay-updates`,
-    this is after the final rename. Unchanged files, metadata-only updates,
-    links and local copies from an alternate destination produce no record.
+    regular-file transfer data reaches that name. With
+    [`--delay-updates`](#opt), this is after the final rename. Unchanged files,
+    metadata-only updates, links and local copies from an alternate destination produce no record.
     Ordinary logs are unchanged.
 
     A record does not promise durability or successful application of
@@ -4451,10 +4459,11 @@ sign) if you want the local shell to expand it.
     without rolling back files already installed. Consumers must ignore
     an unterminated final record.
 
-    This option requires confined temporary-file output. It does not work
-    with in-place or device writes, alternate temporary or backup
-    directories, an explicit partial directory, directory-link following
-    on the receiver, disabled confinement or batch mode.
+    This option requires confined temporary-file output. It does not work with
+    [`--inplace`](#opt), [`--write-devices`](#opt), [`--temp-dir`](#opt),
+    [`--backup-dir`](#opt), [`--partial-dir`](#opt), [`--keep-dirlinks`](#opt),
+    [`--insecure-links`](#opt), [`--confine-root`](#opt), [`--list-only`](#opt)
+    or [batch mode](#BATCH_MODE).
 
 0.  `--password-file=FILE`
 
@@ -4587,7 +4596,7 @@ sign) if you want the local shell to expand it.
 0.  `--write-batch=FILE`
 
     Record a file that can later be applied to another identical destination
-    with [`--read-batch`](#opt).  See the "BATCH MODE" section for details, and
+    with [`--read-batch`](#opt).  See the [BATCH MODE](#) section for details, and
     also the [`--only-write-batch`](#opt) option.
 
     This option overrides the negotiated checksum & compress lists and always
@@ -4618,7 +4627,7 @@ sign) if you want the local shell to expand it.
 
     Apply all of the changes stored in FILE, a file previously generated by
     [`--write-batch`](#opt).  If _FILE_ is `-`, the batch data will be read
-    from standard input. See the "BATCH MODE" section for details.
+    from standard input. See the [BATCH MODE](#) section for details.
 
 0.  `--protocol=NUM`
 
@@ -4943,9 +4952,9 @@ out the directories that end up empty:
 >     rsync -am --include='*/' --include='/a/path/down/deep/**' --exclude='*' src/ dest/
 
 When you are working on the rules, it can be helpful to ask rsync to tell you
-what is being excluded/included and why.  Specifying `--debug=FILTER` or (when
-pulling files) `-M--debug=FILTER` turns on level 1 of the FILTER debug
-information that will output a message any time that a file or directory is
+what is being excluded/included and why.  Specifying [`--debug=FILTER`](#opt) or
+(when pulling files) [`-M--debug=FILTER`](#opt--remote-option) turns on level 1
+of the FILTER debug information that will output a message any time that a file or directory is
 included or excluded and which rule it matched.  Beginning in 3.2.4 it will
 also warn if a filter rule has trailing whitespace, since an exclude of "foo "
 (with a trailing space) will not exclude a file named "foo".
@@ -5373,7 +5382,7 @@ Here is how the various command choices differ for a 2-source transfer:
 
 The easiest way to see what name you should filter is to just look at the
 output when using [`--verbose`](#opt) and put a / in front of the name (use the
-`--dry-run` option if you're not yet ready to copy any files).
+[`--dry-run`](#opt) option if you're not yet ready to copy any files).
 
 ### PER-DIRECTORY RULES AND DELETE
 
@@ -5461,8 +5470,8 @@ Batch mode can be used to apply the same set of updates to many identical
 systems.  Suppose one has a tree which is replicated on a number of hosts.  Now
 suppose some changes have been made to this source tree and those changes need
 to be propagated to the other hosts.  In order to do this using batch mode,
-rsync is run with the write-batch option to apply the changes made to the
-source tree to one of the destination trees.  The write-batch option causes the
+rsync is run with the [`--write-batch`](#opt) option to apply the changes made
+to the source tree to one of the destination trees.  The write-batch option causes the
 rsync client to store in a "batch file" all the information needed to repeat
 this operation against other, identical destination trees.
 
@@ -5473,7 +5482,7 @@ batch update files in parallel to many hosts at once, instead of sending the
 same data to every host individually.
 
 To apply the recorded changes to another destination tree, run rsync with the
-read-batch option, specifying the name of the same batch file, and the
+[`--read-batch`](#opt) option, specifying the name of the same batch file, and the
 destination tree.  Rsync updates the destination tree using the information
 stored in the batch file.
 
@@ -5666,7 +5675,7 @@ file is included or excluded.
 - **22** - Error allocating core memory buffers
 - **23** - Partial transfer due to error
 - **24** - Partial transfer due to vanished source files
-- **25** - The --max-delete limit stopped deletions
+- **25** - The [`--max-delete`](#opt) limit stopped deletions
 - **30** - Timeout in data send/receive or the limit set by
   [`--stop-after`](#opt) or [`--stop-at`](#opt) was reached
 - **35** - Timeout waiting for daemon connection
