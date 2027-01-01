@@ -4077,6 +4077,28 @@ sign) if you want the local shell to expand it.
     to keep the partial file which should make a subsequent transfer of the
     rest of the file much faster.
 
+    The partial file takes the place of any older file with that name and gets a
+    modified time of 1970 so that it stands out.  Use
+    [`--partial-dir`](#opt) to keep the older file until the new one is
+    complete.
+
+    Rsync keeps the partial file when it stops because of an error, a timeout
+    or a signal such as Ctrl-C.  If the receiving rsync is killed with SIGKILL
+    or its host stops, the data stays in a temporary file with a name like
+    `.file.Ab12Cd`.  The next run does not use that file or remove it.
+
+    When a connection fails, the receiving rsync on a remote host can keep
+    running after the local rsync has exited.  Until it stops, a new run has to
+    start the file again.  When it does stop, its partial file can replace the
+    complete file from the new run.  Check that the old rsync is gone before you
+    try again or use [`--partial-dir`](#opt) to keep the complete file safe.
+
+    To resume a file, rsync compares all of it with the partial file.  Over a
+    fast network this can take longer than sending the file again.  If the
+    source has not changed since the first run, [`--append-verify`](#opt) sends
+    only the missing part and then verifies the whole file.  A local copy
+    always starts the file again unless you use `--no-whole-file`.
+
 0.  `--partial-dir=DIR`
 
     This option modifies the behavior of the [`--partial`](#opt) option while
