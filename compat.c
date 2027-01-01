@@ -356,7 +356,9 @@ static int parse_negotiate_str(struct name_num_obj *nno, char *tmpbuf)
 			continue;
 		ret = nni;
 		best = nno->saw[nni->num];
-		if (best == 1) /* Can't improve on our own #1 preference */
+		/* The server takes the first acceptable client choice so that both sides
+		 * agree. In daemon auth it keeps its own preference. */
+		if (best == 1 || (am_server && nno != &valid_auth_checksums))
 			break;
 	}
 	if (ret) {
@@ -532,11 +534,8 @@ static void send_negotiate_str(int f_out, struct name_num_obj *nno, int ntype)
 			rprintf(FINFO, "Client %s list (on client): %s\n", nno->type, tmpbuf);
 	}
 
-	/* Each side sends their list of valid names to the other side and then each
-	 * side picks its own most-preferred name that also appears in the peer's
-	 * list.  Honest peers emit their list in table (strongest-first) order via
-	 * get_default_nno_list(), so both sides converge on the strongest mutual
-	 * choice; a peer that front-loads a weaker name only desyncs itself. */
+	/* Each side sends their list of valid names to the other side and then both sides
+	 * pick the first name in the client's list that is also in the server's list. */
 	if (do_negotiated_strings)
 		write_vstring(f_out, tmpbuf, len);
 }
