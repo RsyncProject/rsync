@@ -150,6 +150,11 @@ int daemon_bwlimit = 0;
 int bwlimit = 0;
 int fuzzy_basis = 0;
 int fuzzy_tree = 0;
+/* The downstream fuzzy-tree enhancements are always part of plain
+ * --fuzzy-tree; these names remain internal selectors for the shared code. */
+int fuzzy_tree_extended = 1;
+int fuzzy_tree_link = 1;
+int whole_file_implied = 0;
 int remote_fuzzy_tree = -1; /* Only known when every -M is a tree switch. */
 enum { TREE_LIVE = 1, TREE_FILTERED };
 static int live_fuzzy_tree;
@@ -1673,8 +1678,11 @@ static BOOL fuzzy_tree_sender_filtered(void)
 
 void set_local_whole_file_default(void)
 {
-	if (whole_file < 0 && !write_batch && !fuzzy_tree)
+	if (whole_file < 0 && !write_batch) {
 		whole_file = 1;
+		if (fuzzy_tree)
+			whole_file_implied = 1;
+	}
 }
 
 /* Only the compact option group immediately after --server carries client
@@ -2688,6 +2696,15 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 			"--write-batch and --read-batch can not be used together\n");
 		goto cleanup;
 	}
+	if ((fuzzy_tree || requested_fuzzy_tree > 0)
+	 && (write_batch || read_batch)) {
+		/* A batch records basis choices that depend on the receiving
+		 * tree at the time it was written. */
+		snprintf(err_buf, sizeof err_buf,
+			"--fuzzy-tree cannot be used with --%s-batch\n",
+			read_batch ? "read" : "write");
+		goto cleanup;
+	}
 	if (write_batch > 0 || read_batch) {
 		if (am_server) {
 			rprintf(FINFO,
@@ -3028,6 +3045,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 
 	if (append_mode) {
+		if (fuzzy_tree) {
+			snprintf(err_buf, sizeof err_buf,
+				 "--append cannot be used with --fuzzy-tree\n");
+			goto cleanup;
+		}
 		if (whole_file > 0) {
 			snprintf(err_buf, sizeof err_buf,
 				 "--append cannot be used with --whole-file\n");
@@ -3210,7 +3232,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 	/* Other options can add receiver rules after the initial parse guard. */
 	if (check_fuzzy_tree && partial_dir && *partial_dir != '/') {
-		strlcpy(err_buf, "--fuzzy-tree cannot be combined with a relative --partial-dir\n", sizeof err_buf);
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with a relative --partial-dir\n",
+			sizeof err_buf);
 		goto cleanup;
 	}
 

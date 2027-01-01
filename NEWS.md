@@ -140,12 +140,14 @@
   incremental recursion the estimate leaves out files which needed no transfer.
 
 ### ENHANCEMENTS:
-- Added `--fuzzy-tree` to find a read-only delta basis elsewhere in the
-  destination for a missing or renamed file. File placement and deletion timing
-  are unchanged. Where supported, the temporary output starts as a reflink
-  clone of the basis so that only changed blocks are written. Receiver filters,
-  legacy zlib compression, --inplace and daemon or confined receivers are
-  supported.
+- Added `--fuzzy-tree` to find a basis elsewhere in the destination for a
+  missing or renamed file. Where supported, the temporary output starts as a
+  reflink clone of the basis so that only changed blocks are written. Receiver
+  filters, legacy zlib compression, `--inplace` and daemon or confined receivers
+  are supported. Exact matches are copied locally, or hard-linked when
+  `--delete` removes an extraneous matching donor; same-size/same-second delta
+  bases can be verified block by block and linked, and deletion of used bases
+  is deferred until the transfer finishes.
 - Added `--ignore-non-existing-directory` to skip source directories which do
   not exist at the destination while still adding files to those which do
   (#595).

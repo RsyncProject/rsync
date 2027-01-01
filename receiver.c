@@ -21,6 +21,7 @@
 
 #include "rsync.h"
 #include "inums.h"
+#include "ifuncs.h"
 
 extern int dry_run;
 extern int do_xfers;
@@ -74,6 +75,9 @@ extern filter_rule_list daemon_filter_list;
 extern OFF_T preallocated_len;
 extern int fuzzy_basis;
 extern int fuzzy_tree;
+extern int fuzzy_tree_extended;
+extern int fuzzy_tree_link;
+extern int atimes_ndx;
 #ifdef SUPPORT_FUZZY_TREE
 extern int basis_ticket_liveness_fd;
 #endif
@@ -89,6 +93,10 @@ static int phase = 0, redoing = 0;
 static flist_ndx_list batch_redo_list;
 /* This is non-0 when we are updating the basis file or an identical copy: */
 static int updating_basis_or_equiv;
+/* --fuzzy-tree: write nothing while every block matches the basis at
+ * its own offset (verify_link), and report a file that turned out to be the
+ * whole basis (verified_same) so that the basis can be linked instead. */
+static int verify_link, verified_same;
 
 #define TMPNAME_SUFFIX ".XXXXXX"
 #define TMPNAME_SUFFIX_LEN ((int)sizeof TMPNAME_SUFFIX - 1)
@@ -492,6 +500,22 @@ int open_tmpfile(char *fnametmp, const char *fname, struct file_struct *file)
 	return fd;
 }
 
+/* Write the first len bytes of the basis: the part of the new file that a
+ * verify_link transfer has matched so far without writing it. */
+static int write_verified(int fd, struct map_struct *mapbuf, OFF_T len)
+{
+	OFF_T pos;
+
+	for (pos = 0; pos < len; ) {
+		int32 n = len - pos > CHUNK_SIZE ? CHUNK_SIZE : (int32)(len - pos);
+		char *p = map_ptr(mapbuf, pos, n);
+		if (!p || write_file(fd, 0, pos, p, n) != n)
+			return -1;
+		pos += n;
+	}
+	return 0;
+}
+
 static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 			const char *fname, int fd, struct file_struct *file, int inplace_sizing,
 			int output_is_device)
@@ -506,16 +530,18 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 	char *data;
 	int32 i;
 	char *map = NULL;
+	int unwritten = 0;
 	BOOL report_basis_progress = False;
 
 #ifdef SUPPORT_FUZZY_TREE
 	report_basis_progress = basis_ticket_liveness_fd >= 0;
 #endif
+	verified_same = 0;
 	/* Reset the block tracker's per-file state in case the OS reuses an fd. */
 	reset_block_tracker();
 
 #ifdef SUPPORT_PREALLOCATION
-	if (preallocate_files && fd != -1 && total_size > 0 && (!inplace_sizing || total_size > size_r)) {
+	if (preallocate_files && !verify_link && fd != -1 && total_size > 0 && (!inplace_sizing || total_size > size_r)) {
 		/* Try to preallocate enough space for file's eventual length.  Can
 		 * reduce fragmentation on filesystems like ext4, xfs, and NTFS. */
 		if ((preallocated_len = do_fallocate(fd, 0, total_size)) < 0)
@@ -545,6 +571,8 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 		}
 	} else
 		mapbuf = NULL;
+
+	unwritten = verify_link && fd != -1 && mapbuf && append_mode <= 0;
 
 	sum_init(xfer_sum_nni, checksum_seed);
 
@@ -603,6 +631,11 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 
 			sum_update(data, i);
 
+			if (unwritten) {
+				if (write_verified(fd, mapbuf, offset) < 0)
+					goto report_write_error;
+				unwritten = 0;
+			}
 			if (fd != -1 && write_file(fd, 0, offset, data, i) != i)
 				goto report_write_error;
 			offset += i;
@@ -657,11 +690,23 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 				updating_basis_or_equiv && offset == offset2 ? " (seek)" : "");
 		}
 
+		/* (Before map_ptr(): writing the basis moves the map window.) */
+		if (unwritten && offset2 != offset) {
+			if (write_verified(fd, mapbuf, offset) < 0)
+				goto report_write_error;
+			unwritten = 0;
+		}
+
 		if (mapbuf) {
 			map = map_ptr(mapbuf,offset2,len);
 
 			see_token(map, len);
 			sum_update(map, len);
+		}
+
+		if (unwritten) {
+			offset += len;
+			continue;
 		}
 
 		if (updating_basis_or_equiv) {
@@ -680,6 +725,24 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 	if (stream_source && fd != -1 && offset != total_size) {
 		rprintf(FERROR, "FIFO output length differs from the declared stream size\n");
 		exit_cleanup(RERR_FILEIO);
+	}
+	if (unwritten) {
+		/* Every block matched in place.  If that is the whole basis and
+		 * the checksum verifies, nothing needs writing at all: the
+		 * caller links the basis. */
+		if (offset == size_r) {
+			if (INFO_GTE(PROGRESS, 1))
+				end_progress(total_size);
+			sum_end(file_sum1);
+			unmap_file(mapbuf);
+			read_buf(f_in, sender_file_sum, xfer_sum_len);
+			if (memcmp(file_sum1, sender_file_sum, xfer_sum_len) != 0)
+				return 0;
+			verified_same = 1;
+			return 1;
+		}
+		if (write_verified(fd, mapbuf, offset) < 0)
+			goto report_write_error;
 	}
 
 	if (fd != -1 && offset > 0) {
@@ -727,6 +790,64 @@ static int receive_data(int f_in, char *fname_r, int fd_r, OFF_T size_r,
 	return 1;
 }
 
+
+/* Do the attributes of the tree basis already match file, as for a hard
+ * link made by the generator (see unchanged_attrs())? */
+static int tree_attrs_match(const char *basis, struct file_struct *file, STRUCT_STAT *stp)
+{
+	stat_x sx;
+	int ret;
+
+	init_stat_x(&sx);
+	sx.st = *stp;
+	ret = unchanged_attrs(basis, file, &sx);
+	free_stat_x(&sx);
+	return ret;
+}
+
+/* Hard-link a verified tree basis to fname, if it is still the file that
+ * was read (stp). */
+static int link_tree_basis(const char *basis, const char *fname, STRUCT_STAT *stp)
+{
+	STRUCT_STAT st;
+
+	if (do_lstat_at(basis, &st) < 0 || !S_ISREG(st.st_mode)
+	 || st.st_dev != stp->st_dev || st.st_ino != stp->st_ino
+	 || st.st_size != stp->st_size || st.st_mtime != stp->st_mtime)
+		return 0;
+	if (do_link_at(basis, fname) < 0) {
+		if (INFO_GTE(NAME, 1)) {
+			rsyserr(FINFO, errno, "link %s => %s failed",
+				full_fname(fname), basis);
+		}
+		return 0;
+	}
+	return 1;
+}
+
+/* Copy the basis into the (still empty) new file after all, when a
+ * verified basis could not be linked. */
+static int fill_from_basis(int fd, int fd_basis, OFF_T len, const char *fname)
+{
+	char buf[CHUNK_SIZE];
+	OFF_T pos = 0;
+	int n;
+
+	if (do_lseek(fd_basis, 0, SEEK_SET) != 0)
+		goto failed;
+	while (pos < len && (n = read(fd_basis, buf, len - pos > (OFF_T)sizeof buf ? (int)sizeof buf : (int)(len - pos))) > 0) {
+		if (write_file(fd, 0, pos, buf, n) != n)
+			goto failed;
+		pos += n;
+	}
+	if (pos == len && flush_write_file(fd) == 0
+	 && (!do_fsync || fsync(fd) == 0))
+		return 0;
+  failed:
+	rsyserr(FERROR_XFER, errno, "copy of the verified basis failed for %s",
+		full_fname(fname));
+	return -1;
+}
 
 static void discard_receive_data(int f_in, struct file_struct *file)
 {
@@ -899,8 +1020,10 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		BOOL tree_basis = False;
 		BOOL cloned_basis = False;
 #ifdef SUPPORT_FUZZY_TREE
+		const char *tree_basis_path = NULL;
 		OFF_T tree_size;
 #endif
+		int tree_linked = 0;
 
 		cleanup_disable();
 
@@ -1102,6 +1225,19 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 				fnamecmp = get_backup_name(fname);
 				break;
 			case FNAMECMP_FUZZY:
+#ifdef SUPPORT_FUZZY_TREE
+				/* The extended map lives in both our processes;
+				 * the wire name must agree with our own match. */
+				if (fuzzy_tree && fuzzy_tree_extended
+				 && (tree_basis_path = fuzzy_tree_basis(ndx, NULL)) != NULL
+				 && strcmp(tree_basis_path, xname) == 0) {
+					strlcpy(fnamecmpbuf, tree_basis_path, sizeof fnamecmpbuf);
+					fnamecmp = fnamecmpbuf;
+					tree_basis = True;
+					break;
+				}
+				tree_basis_path = NULL;
+#endif
 				if (fuzzy_basis == 0) {
 					rprintf(FERROR_XFER, "rsync: refusing malicious fuzzy operation for %s\n", xname);
 					exit_cleanup(RERR_PROTOCOL);
@@ -1156,9 +1292,10 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		}
 
 #ifdef SUPPORT_FUZZY_TREE
-		/* A tree basis comes only from our generator, for this file index.
-		 * It has its own offset and survives removal of the old pathname. */
-		if (fuzzy_tree && !redoing && (fd1 = basis_ticket_take(ndx, &tree_size)) != -1) {
+		/* A baseline tree basis comes only from our generator, for this file
+		 * index.  Extended mode uses the map path above instead. */
+		if (!fuzzy_tree_extended && fuzzy_tree && !redoing
+		 && (fd1 = basis_ticket_take(ndx, &tree_size)) != -1) {
 			if (fd1 < 0) {
 				rsyserr(FERROR, errno, "receiving fuzzy-tree basis for %s", fname);
 				exit_cleanup(RERR_IPC);
@@ -1216,6 +1353,14 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			const char *basis_leaf;
 			BOOL backup_basis = fnamecmp_type == FNAMECMP_BACKUP && inplace && make_backups > 0;
 
+#ifdef SUPPORT_FUZZY_TREE
+			if (tree_basis_path) {
+				/* Relative to the destination root; no symlink may
+				 * appear in any component (the tree walk did not
+				 * follow any). */
+				fd1 = secure_relative_open(NULL, tree_basis_path, O_RDONLY | O_NOFOLLOW, 0);
+			} else
+#endif
 			if (backup_basis && !begin_backup_read())
 				fd1 = -1;
 			else if (backup_basis && backup_dir)
@@ -1391,8 +1536,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			} else if (updating_basis_or_equiv)
 				cleanup_set(NULL, NULL, file, fd1, fd2);
 #ifdef SUPPORT_FUZZY_TREE
-			else if (tree_basis && fd1 != -1 && S_ISREG(st.st_mode)
-			      && st.st_size > 0 && sparse_files <= 0 && !write_to_device) {
+			else if (fuzzy_tree_extended && tree_basis && fd1 != -1
+			      && S_ISREG(st.st_mode) && st.st_size > 0
+			      && sparse_files <= 0 && !write_to_device) {
 				STRUCT_STAT st2;
 				/* A new --inplace file starts empty; a tree basis can be cloned
 				 * into it before the delta writes. */
@@ -1416,9 +1562,9 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			 * start as a reflink clone of it.  Every matched block is
 			 * already in place; receive_data() then writes only the
 			 * literal data (and any matched blocks that moved). */
-			if (fd2 != -1 && tree_basis && fd1 != -1 && S_ISREG(st.st_mode)
-			 && st.st_size > 0 && sparse_files <= 0 && !write_to_device
-			 && do_clone_fd(fd2, fd1) == 0) {
+			if (fd2 != -1 && fuzzy_tree_extended && fd1 != -1
+			 && S_ISREG(st.st_mode) && st.st_size > 0 && sparse_files <= 0
+			 && !write_to_device && do_clone_fd(fd2, fd1) == 0) {
 				cloned_basis = True;
 				updating_basis_or_equiv = 1;
 				if (DEBUG_GTE(FUZZY, 2))
@@ -1444,9 +1590,34 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		else if (!am_server && INFO_GTE(NAME, 1) && INFO_EQ(PROGRESS, 1))
 			rprintf(FINFO, "%s\n", fname);
 
+#ifdef SUPPORT_FUZZY_TREE
+		/* A tree basis that can take the new file's place is verified first,
+		 * and written out only if it differs. */
+		verify_link = fuzzy_tree_extended && fuzzy_tree_link && tree_basis_path
+			   && fd1 != -1 && !cloned_basis && !inplace && !one_inplace
+			   && !write_to_device && fuzzy_tree_verify_link(ndx, &st, file)
+			   && tree_attrs_match(tree_basis_path, file, &st);
+#else
+		verify_link = 0;
+#endif
 		/* recv file data */
 		recv_ok = receive_data(f_in, fnamecmp, fd1, st.st_size, fname, fd2, file,
 				inplace || one_inplace || cloned_basis, write_to_device);
+		verify_link = 0;
+		tree_linked = 0;
+#ifdef SUPPORT_FUZZY_TREE
+		if (verified_same) {
+			verified_same = 0;
+			if (link_tree_basis(tree_basis_path, fname, &st))
+				tree_linked = 1;
+			else if (fill_from_basis(fd2, fd1, st.st_size, fnametmp) < 0)
+				recv_ok = 0;
+			if (INFO_GTE(COPY, 1)) {
+				rprintf(FINFO, "verified tree basis: %s => %s (%s)\n",
+					tree_basis_path, fname, tree_linked ? "link" : "copy");
+			}
+		}
+#endif
 		if (stream_source && recv_ok <= 0) {
 			rprintf(FERROR, "FIFO transfer of %s failed verification and cannot be retried\n",
 				full_fname(fname));
@@ -1491,7 +1662,13 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		if (stream_source)
 			cleanup_set(fnametmp, NULL, file, -1, -1);
 
-		if ((recv_ok > 0 && (!delay_updates || !partialptr)) || inplace) {
+		if (tree_linked) {
+			/* The basis now has the new name: drop the unused
+			 * temporary file. */
+			do_unlink_at(fnametmp);
+			if (atimes_ndx)
+				set_file_attrs(fname, file, NULL, NULL, 0);
+		} else if ((recv_ok > 0 && (!delay_updates || !partialptr)) || inplace) {
 			if (partialptr == fname)
 				partialptr = NULL;
 			if (!finish_transfer(fname, fnametmp, fnamecmp, partialptr, file, recv_ok, 1))

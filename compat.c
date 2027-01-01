@@ -33,6 +33,8 @@ extern int allow_inc_recurse;
 extern int preallocate_files;
 extern int append_mode;
 extern int fuzzy_basis;
+extern int fuzzy_tree;
+extern int fuzzy_tree_extended;
 extern int relative_paths;
 extern int implied_dirs;
 extern int ignore_non_existing_dirs;
@@ -178,7 +180,8 @@ void set_allow_inc_recurse(void)
 		allow_inc_recurse = 0;
 	else if (!am_sender
 	 && (delete_before || delete_after
-	  || delay_updates || delay_symlinks || prune_empty_dirs))
+	  || delay_updates || delay_symlinks || prune_empty_dirs
+	  || (fuzzy_tree && fuzzy_tree_extended)))
 		allow_inc_recurse = 0;
 	else if (am_server && strchr(client_info, 'i') == NULL)
 		allow_inc_recurse = 0;

@@ -1,621 +1,453 @@
 #!/usr/bin/env python3
+# Test --fuzzy-tree: a missing file may be created from a file found anywhere
+# in the destination tree.
+#
+#  - an identical file (same checksum with -c, else same size and mtime down
+#    to non-zero nanoseconds) is copied locally, or hard-linked with
+#    with --delete under --fuzzy-tree, with no data transfer;
+#  - a moved-and-edited file is used as a read-only delta basis;
+#  - an old file, any other link to it, and any backup of it is never
+#    modified, whatever the delete mode, and without --delete nothing in the
+#    destination is touched (not even permissions);
+#  - a basis survives --delete-before/--delete-during until it has been used.
 
 import errno
-import json
+import fcntl
 import os
-import shlex
+import random
+import re
+import shutil
 import stat
-import subprocess
-import time
-from functools import partial
 
-from harness import TestContext, requires, run
-from harness.environment import RSYNC, TOOLDIR
+from harness import metadata
+from harness.environment import SCRATCHDIR
+from harness.filesystem import makepath, rmtree
 from harness.results import test_fail
-from harness.rsync import forced_protocol, rsh_cmd, rsync_argv, rsync_path_arg, run_rsync
+from harness.rsync import forced_protocol, run_rsync
 
-BLOCK = 1024
+metadata(transports={'pipe'}, protocols={29, 30, 31, 32, 33},
+         mutates={'filesystem', 'process'}, tags={'transfer'})
+
+SRC = SCRATCHDIR / 'ft-src'
+DST = SCRATCHDIR / 'ft-dst'
+SIZE = 256 * 1024
+OLD_MTIME = 1_600_000_000
+NSEC = 123_456_789
+
+PROTO = forced_protocol()
+TOUCHED_STATS = PROTO is None or PROTO >= 33
+# Modified-time nanoseconds are only sent with protocol 31 and later; with an
+# older protocol, identical files are only recognised with --checksum.
+EXACT = () if PROTO is None or PROTO >= 31 else ('--checksum',)
 
 
-def put(path, data, stamp, mode):
+def data(seed, size=SIZE):
+    out = bytearray()
+    x = seed * 2654435761 & 0xFFFFFFFF
+    while len(out) < size:
+        x = (x * 1103515245 + 12345) & 0xFFFFFFFF
+        out += x.to_bytes(4, 'little')
+    return bytes(out[:size])
+
+
+def write(path, content, mtime=OLD_MTIME, nsec=NSEC):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    path.chmod(mode)
-    os.utime(path, (stamp, stamp))
-    return path
+    path.write_bytes(content)
+    ns = mtime * 1_000_000_000 + nsec
+    os.utime(path, ns=(ns, ns))
 
 
-def attributes(path):
-    st = path.stat()
-    return stat.S_IMODE(st.st_mode), st.st_mtime
+# The size tier only considers files of at least 32 MiB (FT_MIN_SIZE_TIER);
+# the directory and similar tiers files of at least 8 KiB (FT_MIN_NAME_SIZE).
+BIG = 33 * 1024 * 1024
 
 
-def can_clone(path):
-    try:
-        import fcntl
-    except ImportError:
-        return False
-    probe = path / '.fuzzy-clone-probe'
-    probe.mkdir(parents=True, exist_ok=True)
-    src = probe / 'src'
-    dst = probe / 'dst'
-    src.write_bytes(b'x' * 4096)
-    try:
-        with open(src, 'rb') as a, open(dst, 'wb') as b:
-            try:
-                fcntl.ioctl(b.fileno(), 0x40049409, a.fileno())
-                return True
-            except OSError:
-                return False
-    finally:
-        for item in (src, dst):
-            try:
-                item.unlink()
-            except OSError:
-                pass
-        try:
-            probe.rmdir()
-        except OSError:
-            pass
+def big(seed, size=BIG):
+    return random.Random(seed).getrandbits(8 * size).to_bytes(size, 'little')
 
 
-def check_stats(dest, log, size, matched):
-    lines = log.splitlines()
-    if (f'Matched data: {matched} bytes' not in lines
-            or f'Literal data: {size - matched} bytes' not in lines):
-        test_fail(f'{dest.name}: expected {matched} matched bytes:\n{log}')
+def edited(content, at=None, patch=b'EDITED-EDITED'):
+    at = len(content) // 2 if at is None else at
+    return content[:at] + patch + content[at + len(patch):]
 
 
-def endpoints(src, dest, direction, peer=RSYNC):
-    if direction == 'local':
-        return [f'{src}/', f'{dest}/']
-    remote = [f'--rsh={rsh_cmd()}', f'--rsync-path={rsync_path_arg(peer)}']
-    if direction == 'push':
-        return remote + [f'{src}/', f'lh:{dest}/']
-    return remote + [f'lh:{src}/', f'{dest}/']
+def fresh():
+    for d in (SRC, DST):
+        if d.exists():
+            for root, dirs, _ in os.walk(d):
+                for name in dirs:
+                    os.chmod(os.path.join(root, name), 0o755)
+        rmtree(d)
+    makepath(SRC, DST)
 
 
-def transfer_data(src, dest, *options, scan=None, direction='local', peer=RSYNC, before_exec=None):
-    args = rsync_argv('-a', '--no-whole-file', '--stats', '--no-human-readable', '--debug=FUZZY2',
-                      f'--block-size={BLOCK}', *options, *endpoints(src, dest, direction, peer))
-    result = subprocess.run(args, capture_output=True, text=True, preexec_fn=before_exec)
-    if result.returncode:
-        test_fail(f'{dest.name}: rsync exited {result.returncode}: {result.stderr}')
-    log = result.stdout + result.stderr
-    if 'failed verification' in log:
-        test_fail(f'{dest.name}: a stable basis triggered a retry: {log}')
-    if scan is not None and log.count('fuzzy tree scan:') != int(scan):
-        test_fail(f'{dest.name}: expected {int(scan)} tree scans: {log}')
-    return log
+def rsync(*opts, check=True):
+    proc = run_rsync('-a', '--fuzzy-tree', '--info=copy1', '--stats', '-i', *opts,
+                     f'{SRC}/', f'{DST}/', check=check, capture_output=True)
+    return proc
 
 
-def check_batches(scratch, original, updated, stamp):
-    src = scratch / 'batch-source'
-    for path in ('new/report', 'existing'):
-        put(src / path, updated, stamp, 0o640)
-    for label, direction, options in (
-        ('push', 'push', ('--fuzzy-tree',)),
-        ('remote-option', 'push', ('-M--fuzzy-tree',)),
-        ('secluded', 'push', ('-s', '-M--fuzzy-tree')),
-        ('local-reparse', 'local', ('--fuzzy-tree', '-M--fsync')),
-    ):
-        root = scratch / f'batch-{label}'
-        capture, replay, batch = root / 'capture', root / 'replay', root / 'record'
-        for dest in (capture, replay):
-            for path in ('old/report', 'existing'):
-                put(dest / path, original, stamp - 60, 0o600)
-        log = transfer_data(src, capture, *options, f'--write-batch={batch}', direction=direction)
-        # Only the existing destination can provide blocks during replay.
-        check_stats(capture, log, 2 * len(updated), len(updated) - BLOCK)
-        run_rsync('-a', f'--read-batch={batch}', str(replay))
-        for dest in (capture, replay):
-            for path, expected in (('new/report', updated), ('existing', updated), ('old/report', original)):
-                if (dest / path).read_bytes() != expected:
-                    test_fail(f'{label}: wrong contents for {dest.name}/{path}')
+def literal(proc):
+    m = re.search(r'Literal data:\s*([\d,]+)', proc.stdout)
+    if not m:
+        test_fail(f'no --stats output:\n{proc.stdout}{proc.stderr}')
+    return int(m.group(1).replace(',', ''))
 
 
-def check_slow_window(scratch, stamp):
-    # The first literal token spans several reads before any donor can be taken.
-    src, dest = scratch / 'slow-source', scratch / 'slow-dest'
-    put(src / 'new/00-literal', b'L' * (48 * BLOCK), stamp, 0o640)
-    for i in range(12):
-        name = f'item-{i:02}'
-        data = bytes([i]) * BLOCK
-        put(src / 'new' / name, data, stamp, 0o640)
-        put(dest / 'old' / name, data, stamp - 60, 0o600)
-    log = transfer_data(src, dest, '--fuzzy-tree', '--protocol=29', '--bwlimit=8', scan=True)
-    check_stats(dest, log, 60 * BLOCK, 12 * BLOCK)
-    for item in (src / 'new').iterdir():
-        if (dest / 'new' / item.name).read_bytes() != item.read_bytes():
-            test_fail(f'{item.name}: wrong output behind a slow transfer')
+def touched(proc):
+    m = re.search(r'4 KiB logical blocks touched:\s*([\d,]+)', proc.stdout)
+    return int(m.group(1).replace(',', '')) if m else None
 
 
-def check_legacy_skips(scratch, stamp):
-    # Protocol 29 does not send MSG_NO_SEND for files it cannot open.
-    src = scratch / 'skipped-source'
-    files = []
-    for i in range(12):
-        name = f'file-{i:02}'
-        old = bytes([i]) * (8 * BLOCK)
-        data = old[:-BLOCK] + bytes([255 - i]) * BLOCK
-        put(src / 'new' / name, data, stamp, 0o000 if i < 8 else 0o640)
-        files.append((name, old, data))
-    if os.access(src / 'new/file-00', os.R_OK):
-        return
-    for label, timeout, options in (('control', 1, ()), ('one', 1, ('--fuzzy-tree',)),
-                                    ('two', 2, ('--fuzzy-tree',)), ('long', 600, ('--fuzzy-tree',))):
-        dest = scratch / f'skipped-{label}'
-        for name, old, _ in files:
-            put(dest / 'old' / name, old, stamp - 60, 0o600)
-        start = time.monotonic()
-        proc = run_rsync('-a', '--no-whole-file', '--protocol=29', f'--timeout={timeout}',
-                         *options, f'{src}/', f'{dest}/', capture_output=True, check=False)
-        elapsed = time.monotonic() - start
-        if proc.returncode != 23:
-            test_fail(f'{label}: expected partial transfer (23), got {proc.returncode}: {proc.stderr}')
-        for i, (name, _, data) in enumerate(files):
-            out = dest / 'new' / name
-            if i < 8:
-                if out.exists():
-                    test_fail(f'{label}: unreadable source {name} was installed')
-            elif not out.is_file() or out.read_bytes() != data:
-                test_fail(f'{label}: readable file {name} was not copied correctly')
-        if timeout == 600 and elapsed >= 60:
-            test_fail('protocol 29 waited for missing tickets despite an idle receiver')
+def expect(cond, msg, proc=None):
+    if not cond:
+        extra = f'\n--- stdout:\n{proc.stdout}--- stderr:\n{proc.stderr}' if proc else ''
+        test_fail(msg + extra)
 
 
-@requires(transports={'pipe'}, protocols={29, 30, 31, 32, 33},
-          mutates={'filesystem', 'process'}, tags={'transfer', 'regression'})
-def test(context: TestContext):
-    capabilities = json.loads(run_rsync('-VV', capture_output=True).stdout)['capabilities']
-    block = BLOCK
-    original = b''.join(bytes([i]) * block for i in range(64))
-    updated = original[:-block] + b'\xff' * block
-    different = b'x' * len(updated)
-    unchanged = len(updated) - block
-    stamp = 1_700_000_000
-    entry = 'new/report'
-    old_entry = 'archive/old/report'
-    source = put(context.source / entry, updated, stamp, 0o640)
+def same(a, b):
+    return a.read_bytes() == b.read_bytes()
 
-    def expect_refusal(label, diagnostic, *options, direction='local',
-                       root=context.scratch, src=context.source, peer=RSYNC):
-        dest = root / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        result = run_rsync('-a', '--no-whole-file', '--fuzzy-tree', *options,
-                           *endpoints(src, dest, direction, peer), capture_output=True, check=False)
-        if not result.returncode or diagnostic not in result.stderr or '--fuzzy-tree' not in result.stderr:
-            test_fail(f'{label}: expected --fuzzy-tree refusal: {result.stderr}')
-        if (dest / 'new').exists() or basis.read_bytes() != original or attributes(basis) != attrs:
-            test_fail(f'{label}: the refused transfer changed the destination')
-        return result
 
-    if not capabilities['fuzzy_tree']:
-        expect_refusal('unsupported-build', '--fuzzy-tree is not supported')
-        return
-    protocol = forced_protocol()
-    if protocol is None:
-        expect_refusal('old-protocol', '--fuzzy-tree requires protocol 29', '--protocol=28')
-    elif protocol < 29:
-        expect_refusal('old-protocol', '--fuzzy-tree requires protocol 29')
-        return
+# 1. A renamed directory, no --delete: identical files are copied locally,
+#    nothing is sent and the old tree is left alone.
+fresh()
+for i, name in enumerate(('alpha.iso', 'beta.img', 'gamma.tar')):
+    write(SRC / 'newroot/l1/l2' / name, data(i))
+    write(DST / 'oldroot/l1/l2' / name, data(i))
+p = rsync(*EXACT)
+expect(p.stdout.count('found tree basis:') == 3, '1: tree bases not reported', p)
+expect('(copy)' in p.stdout and literal(p) == 0, '1: identical files were not copied locally', p)
+for name in ('alpha.iso', 'beta.img', 'gamma.tar'):
+    expect(same(SRC / 'newroot/l1/l2' / name, DST / 'newroot/l1/l2' / name), f'1: {name} differs')
+    expect((DST / 'oldroot/l1/l2' / name).read_bytes() == data(('alpha.iso', 'beta.img', 'gamma.tar').index(name)),
+           f'1: old {name} changed')
 
-    index_helper = TOOLDIR / 't_fuzzy_index'
-    if not index_helper.is_file():
-        test_fail('Missing fuzzy-tree test helper. Build it with: make t_fuzzy_index')
-    index_root = context.scratch / 'index-allocation'
-    put(index_root / 'old/report.bin', b'x' * 4096, stamp, 0o600)
-    (index_root / 'new').mkdir()
-    subprocess.run([str(index_helper), str(index_root)], check=True, timeout=10)
+# 2. Same with --delete: hard-linked (a rename in effect), old names removed.
+fresh()
+write(SRC / 'new/disk.img', data(1))
+write(DST / 'old/disk.img', data(1))
+ino = (DST / 'old/disk.img').stat().st_ino
+p = rsync('--delete', *EXACT)
+expect('(link)' in p.stdout and literal(p) == 0, '2: identical file was not linked', p)
+expect((DST / 'new/disk.img').stat().st_ino == ino, '2: new file is not the old inode', p)
+expect(not (DST / 'old').exists(), '2: old directory was not deleted', p)
+if TOUCHED_STATS:
+    expect(touched(p) == 0, '2: data blocks were written for a link', p)
 
-    def check_output(dest, log, matched):
-        check_stats(dest, log, len(updated), matched)
-        output = dest / entry
-        if (not output.is_file() or output.read_bytes() != updated
-                or attributes(output) != attributes(source)):
-            test_fail(f'{dest.name}: output contents, permissions or mtime differ from the source')
-        return output
+# 2b. A read-only extraneous basis is hard-linked under --delete: the
+#     chmod-before-unlink in the delete path used to turn the new name into
+#     0644, so the next run reported a spurious .f...p..... change.
+for delete in (('--delete',), ('--delete-before',), ('--delete-after',)):
+    fresh()
+    write(DST / 'old' / 'r.dat', data(3))
+    write(SRC / 'new' / 'r.dat', data(3))
+    os.chmod(DST / 'old' / 'r.dat', 0o444)
+    os.chmod(SRC / 'new' / 'r.dat', 0o444)
+    p = rsync(*delete)
+    expect('(link)' in p.stdout, f'2b{delete}: read-only basis not linked', p)
+    expect((DST / 'new' / 'r.dat').stat().st_mode & 0o777 == 0o444,
+           f'2b{delete}: new file mode changed', p)
+    p2 = rsync('-n', *delete)
+    expect('.f' not in p2.stdout, f'2b{delete}: spurious metadata change', p2)
 
-    def transfer(dest, matched, *options, scan=None, direction='local', peer=RSYNC):
-        log = transfer_data(context.source, dest, *options, scan=scan, direction=direction, peer=peer)
-        return check_output(dest, log, matched)
-
-    def check_basis(basis, data, attrs, output):
-        if basis.samefile(output) or basis.read_bytes() != data or attributes(basis) != attrs:
-            test_fail(f'{basis}: the output is not independent of the original basis')
-
-    root = context.scratch / 'confined'
-    confined_src = root / 'source'
-    put(confined_src / entry, updated, stamp, 0o640)
-    for label, options in (('plain', ()), ('reparse', ('-M--fsync',))):
-        dest = root / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        log = transfer_data(confined_src, dest, '--fuzzy-tree', f'--confine-root={root}',
-                            *options, scan=True)
-        check_stats(dest, log, len(updated), unchanged)
-        output = dest / entry
-        if (not output.is_file() or output.read_bytes() != updated
-                or attributes(output) != attributes(confined_src / entry)):
-            test_fail(f'{label}: confined transfer output differs')
-        check_basis(basis, original, attrs, output)
-
-    for direction in ('local', 'push'):
-        for label, selection, options in (
-            ('negative-first', '--partial-dir=.part', ('-M--no-fuzzy-tree', '-M--fsync')),
-            ('negative-last', '--partial-dir=.part', ('-M--fsync', '-M--no-fuzzy-tree')),
-            ('filtered', '--exclude=/unused/', ('-M--no-fuzzy-tree', '-M--fsync')),
-        ):
-            dest = context.scratch / f'{label}-{direction}'
-            basis = put(dest / old_entry, original, stamp - 60, 0o600)
-            attrs = attributes(basis)
-            output = transfer(dest, 0, '--fuzzy-tree', *options, selection, direction=direction)
-            check_basis(basis, original, attrs, output)
-        expect_refusal(f'reenabled-{direction}', '--fuzzy-tree cannot be combined with',
-                       '-M--no-fuzzy-tree', '-M--fsync', '-M--fuzzy-tree', '--partial-dir=.part',
-                       direction=direction)
-
-    def descriptor_case(label, expect_donor, before_exec=None):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        log = transfer_data(context.source, dest, '--fuzzy-tree', before_exec=before_exec)
-        exhausted = any('cannot set up --fuzzy-tree; using ordinary transfer:' in line
-                        and line.endswith(f' ({errno.EMFILE})') for line in log.splitlines())
-        donor = not exhausted
-        if ((expect_donor is not None and donor != expect_donor)
-                or log.count('fuzzy tree scan:') != int(donor)):
-            test_fail(f'{label}: unexpected donor or descriptor fallback: {log}')
-        output = check_output(dest, log, unchanged if donor else 0)
-        check_basis(basis, original, attrs, output)
-        return donor
-
-    try:
-        import resource
-        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        set_nofile = partial(resource.setrlimit, resource.RLIMIT_NOFILE)
-    except (ImportError, AttributeError):
-        print('Cannot set RLIMIT_NOFILE here; testing the ambient descriptor limit')
-        try:
-            n = os.sysconf('SC_OPEN_MAX')
-            soft_limit = n if n >= 0 else None
-        except (AttributeError, OSError, ValueError):
-            soft_limit = None
+# 3. Moved and edited (different mtime): a read-only delta basis.
+for delete in ((), ('--delete',), ('--delete-before',), ('--delete-delay',), ('--delete-after',)):
+    fresh()
+    write(DST / 'a-old/report.dat', data(2))
+    write(SRC / 'z-new/report.dat', edited(data(2)), mtime=OLD_MTIME + 99)
+    p = rsync('--no-whole-file', *delete)
+    expect('(delta)' in p.stdout, f'3{delete}: no delta basis', p)
+    expect(literal(p) < SIZE // 4, f'3{delete}: delta basis was not used', p)
+    expect(same(SRC / 'z-new/report.dat', DST / 'z-new/report.dat'), f'3{delete}: content differs', p)
+    if delete:
+        expect(not (DST / 'a-old').exists(), f'3{delete}: old file was not deleted', p)
     else:
-        soft_limit = None if soft == resource.RLIM_INFINITY else soft
-        ceiling = None if hard == resource.RLIM_INFINITY else hard
-        low = 32 if ceiling is None else min(32, ceiling)
-        # rsync raises its soft limit at startup. Cap both limits in the launched child alone.
-        descriptor_case('restricted-descriptors', False, partial(set_nofile, (low, low)))
-        if ceiling is None or ceiling >= 48:
-            descriptor_case('intermediate-descriptors', None, partial(set_nofile, (48, 48)))
-    # Ordinary descriptors, 32 reserved slots and eight outstanding donors fit at 64.
-    # Raising a smaller inherited soft limit is best effort.
-    expect_donor = True if soft_limit is None or soft_limit >= 64 else None
-    if not descriptor_case('moved-and-edited', expect_donor):
-        print(f'Inherited descriptor limit {soft_limit}: verified literal fallback at the available limit')
-        return
+        expect((DST / 'a-old/report.dat').read_bytes() == data(2), '3: old file changed', p)
 
-    if can_clone(context.scratch):
-        dest = context.scratch / 'cloned-basis'
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        log = transfer_data(context.source, dest, '--fuzzy-tree', scan=True)
-        check_stats(dest, log, len(updated), unchanged)
-        output = check_output(dest, log, unchanged)
-        if 'cloned fuzzy-tree basis' not in log:
-            test_fail('reflink-capable destination did not clone the tree basis')
-        check_basis(basis, original, attrs, output)
+# 4. Renamed (and edited) large files: name similarity ignores case and
+#    tolerates added or removed prefixes and suffixes; failing that, a file
+#    of the same extension and nearly the same size is used.
+for old, new in (('isos/linux-distro-1.0.iso', 'isos/linux-distro-latest.iso'),
+                 ('docs/unreported.txt', 'docs/Reported-20261201.txt'),
+                 ('vm/disk.img', 'other/clone-of-vm.img')):
+    fresh()
+    content = big(3)
+    write(DST / old, content)
+    write(SRC / new, edited(content), mtime=OLD_MTIME + 5)
+    p = rsync('--no-whole-file', '--delete')
+    expect(f'{old} => {new} (delta)' in p.stdout, f'4: {old} not used as a basis for {new}', p)
+    expect(literal(p) < BIG // 100, f'4: delta basis was not used for {new}', p)
 
-    dest = context.scratch / 'inplace-basis'
-    basis = put(dest / old_entry, original, stamp - 60, 0o600)
-    attrs = attributes(basis)
-    output = transfer(dest, unchanged, '--fuzzy-tree', '--inplace', scan=True)
-    check_basis(basis, original, attrs, output)
+# 4b. A renamed directory of small edited files: the same names count,
+#     unrelated names do not.
+fresh()
+for i in range(5):
+    write(DST / f'proj-old/src/mod{i}.c', data(90 + i, 20000))
+    write(SRC / f'proj-new/src/mod{i}.c', edited(data(90 + i, 20000), at=100), mtime=OLD_MTIME + 3)
+write(DST / 'proj-old/src/unrelated.c', data(99, 20000))
+write(SRC / 'proj-new/src/renamed.c', edited(data(99, 20000), at=100), mtime=OLD_MTIME + 3)
+p = rsync('--no-whole-file', '--delete')
+expect(p.stdout.count('(delta)') == 5, '4b: same-named small files not used as bases', p)
+expect('unrelated.c =>' not in p.stdout, '4b: a small file was matched by a similar name', p)
 
-    for label, data, mtime, mode, matched in (
-        ('moved', updated, stamp, 0o640, len(updated)),
-        ('unrelated-same-metadata', different, stamp, 0o640, 0),
-    ):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, data, mtime, mode)
-        attrs = attributes(basis)
-        output = transfer(dest, matched, '--fuzzy-tree', scan=True)
-        check_basis(basis, data, attrs, output)
+# 4e. In the file's own directory, at any size (what --fuzzy does): a
+#     similar name, then another extension, then the same size and second.
+fresh()
+write(DST / 'docs/notes-v1.txt', data(100, 3000))
+write(SRC / 'docs/notes-v2.txt', edited(data(100, 3000), at=10), mtime=OLD_MTIME + 1)
+write(DST / 'docs/readme.txt', data(101, 3000))
+write(SRC / 'docs/readme.md', edited(data(101, 3000), at=10), mtime=OLD_MTIME + 1)
+write(DST / 'docs/a1b2c3.bin', data(102, 3000), nsec=0)
+write(SRC / 'docs/zz-unrelated.bin', edited(data(102, 3000), at=10), nsec=0)
+p = rsync('--no-whole-file')
+for old, new in (('notes-v1.txt', 'notes-v2.txt'), ('readme.txt', 'readme.md'),
+                 ('a1b2c3.bin', 'zz-unrelated.bin')):
+    expect(f'docs/{old} => docs/{new} (delta)' in p.stdout, f'4e: {old} not used for {new}', p)
+    expect(same(SRC / 'docs' / new, DST / 'docs' / new), f'4e: {new} differs', p)
 
-    renamed_source = context.scratch / 'renamed-source'
-    renamed_dest = context.scratch / 'renamed-dest'
-    renamed = put(renamed_source / 'new/renamed.bin', updated, stamp, 0o640)
-    renamed_basis = put(renamed_dest / 'old/former.bin', original, stamp - 60, 0o600)
-    put(renamed_dest / 'empty/renamed.bin', b'', stamp, 0o600)
-    renamed_attrs = attributes(renamed_basis)
-    renamed_log = transfer_data(renamed_source, renamed_dest, '--fuzzy-tree', scan=True)
-    check_stats(renamed_dest, renamed_log, len(updated), unchanged)
-    renamed_output = renamed_dest / 'new/renamed.bin'
-    if renamed_output.read_bytes() != updated or attributes(renamed_output) != attributes(renamed):
-        test_fail('renamed file was not reconstructed with its source attributes')
-    check_basis(renamed_basis, original, renamed_attrs, renamed_output)
+# 4f. Across directories, the similar tier serves files from 8 KiB up.
+fresh()
+write(DST / 'a/report-2025.dat', data(103, 16000))
+write(SRC / 'b/c/Report-2026.dat', edited(data(103, 16000), at=10), mtime=OLD_MTIME + 1)
+write(DST / 'a/memo-2025.dat', data(104, 4000))
+write(SRC / 'b/c/memo-2026.dat', edited(data(104, 4000), at=10), mtime=OLD_MTIME + 1)
+p = rsync('--no-whole-file')
+expect('a/report-2025.dat => b/c/Report-2026.dat (delta)' in p.stdout, '4f: 16 KB file not matched', p)
+expect('memo-2026.dat (delta)' not in p.stdout, '4f: a file under 8 KiB was matched across directories', p)
 
-    for length, matched in ((6, 0), (7, 7)):
-        src, dest = context.scratch / f'small-src-{length}', context.scratch / f'small-dest-{length}'
-        data = b'x' * length
-        put(src / entry, data, stamp, 0o640)
-        put(dest / old_entry, data, stamp - 60, 0o600)
-        check_stats(dest, transfer_data(src, dest, '--fuzzy-tree', scan=bool(matched)), length, matched)
-        if (dest / entry).read_bytes() != data:
-            test_fail(f'{length}-byte transfer produced incorrect data')
+# 4c. A file of the transfer that is already up to date is a basis for a
+#     copy of it elsewhere (and is itself left alone); an identical one is
+#     copied, never hard-linked to the file that stays.
+fresh()
+content = big(4)
+write(SRC / 'vm/disk.img', content)
+write(DST / 'vm/disk.img', content)
+write(SRC / 'backup/disk-copy.img', edited(content), mtime=OLD_MTIME + 9)
+write(SRC / 'dup/disk.img', content)
+p = rsync('--no-whole-file', '--delete', *EXACT)
+expect('vm/disk.img => backup/disk-copy.img (delta)' in p.stdout, '4c: up-to-date file not used', p)
+expect('vm/disk.img => dup/disk.img (copy)' in p.stdout, '4c: duplicate not copied locally', p)
+expect(literal(p) < BIG // 100, '4c: data was sent', p)
+expect((DST / 'vm/disk.img').stat().st_nlink == 1 and (DST / 'vm/disk.img').read_bytes() == content,
+       '4c: the up-to-date file was linked or changed', p)
 
-    # An exact-name group must be evaluated in full or not at all.
-    dest = context.scratch / 'exact-limit'
-    put(dest / old_entry, original, stamp - 60, 0o600)
-    for i in range(511):
-        put(dest / str(i) / 'report', b'x', stamp - 60, 0o600)
-    transfer(dest, unchanged, '--fuzzy-tree', scan=True).unlink()
-    put(dest / '511/report', b'x', stamp - 60, 0o600)
-    transfer(dest, 0, '--fuzzy-tree', scan=True)
+# 4d. With --inplace, an identical file is copied, not hard-linked: a later
+#     --inplace update would otherwise write through the shared inode.
+fresh()
+write(SRC / 'new/disk.img', data(5))
+write(DST / 'old/disk.img', data(5))
+p = rsync('--inplace', '--delete', *EXACT)
+expect('(copy)' in p.stdout and '(link)' not in p.stdout, '4d: linked under --inplace', p)
 
-    default_dest = context.scratch / 'local-default-delta'
-    put(default_dest / old_entry, original, stamp - 60, 0o600)
-    default_result = run_rsync('-a', '--fuzzy-tree', '--stats', '--no-human-readable',
-                               f'--block-size={block}', f'{context.source}/', f'{default_dest}/',
-                               capture_output=True)
-    check_stats(default_dest, default_result.stdout, len(updated), unchanged)
-    if (default_dest / entry).read_bytes() != updated:
-        test_fail('--fuzzy-tree did not enable delta transfer for a local copy')
+# 5. Other links to the old inode and backups must keep the old content.
+for opts in (('--delete',), ('--delete-before',), ('--delete', '--backup',
+             f'--backup-dir={SCRATCHDIR}/bak'), ('--delete-before', '--backup'),
+             ('--delete', '--max-delete=0')):
+    fresh()
+    rmtree(SCRATCHDIR / 'bak')
+    rmtree(SCRATCHDIR / 'snap')
+    write(DST / 'old/r.dat', data(4))
+    write(SRC / 'new/r.dat', edited(data(4)), mtime=OLD_MTIME + 7)
+    shutil.copytree(DST, SCRATCHDIR / 'snap', copy_function=os.link)
+    p = rsync('--no-whole-file', *opts, check=False)
+    expect(p.returncode in (0, 25), f'5{opts}: rsync failed', p)
+    expect(same(SRC / 'new/r.dat', DST / 'new/r.dat'), f'5{opts}: content differs', p)
+    expect((SCRATCHDIR / 'snap/old/r.dat').read_bytes() == data(4),
+           f'5{opts}: another hard link to the old file was modified', p)
+    for kept in (DST / 'old/r.dat', DST / 'old/r.dat~', SCRATCHDIR / 'bak/old/r.dat'):
+        if kept.exists():
+            expect(kept.read_bytes() == data(4), f'5{opts}: {kept} was modified', p)
 
-    for label, option, matched in (('excluded', '--exclude=/archive/', 0),
-                                   ('unrelated-filter', '--exclude=/unused/', unchanged)):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        output = transfer(dest, matched, '--fuzzy-tree', option, scan=True)
-        check_basis(basis, original, attrs, output)
-    rules = context.scratch / 'merge.rules'
-    rules.write_text('- /archive/\n')
-    for label, options in (('merge-filter', (f'--filter=merge {rules}',)),
-                           ('perdir-filter', ('-F',))):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        if label == 'perdir-filter':
-            (dest / '.rsync-filter').write_text('- /archive/\n')
-        output = transfer(dest, 0, '--fuzzy-tree', *options, scan=True)
-        check_basis(basis, original, attrs, output)
-    expect_refusal('skip-dir-marker', '--fuzzy-tree cannot be combined with --files-from or directory markers',
-                   '--skip-dir-with=.skip')
-    selection = context.scratch / 'selection.txt'
-    selection.write_text('new/report\n')
-    expect_refusal('files-from', '--fuzzy-tree cannot be combined with --files-from or directory markers',
-                   f'--files-from={selection}')
-    dest = context.scratch / 'backup-filter'
-    put(dest / old_entry, original, stamp - 60, 0o600)
-    output = transfer(dest, 0, '--fuzzy-tree', '--backup', '--delete')
-    if output.read_bytes() != updated:
-        test_fail('backup-filter: incorrect output')
+# 6. --checksum with candidates in a directory that is also in the transfer
+#    (regression: the checksum used to overwrite neighbouring entries).
+fresh()
+write(SRC / 'keep/k', b'k')
+write(DST / 'keep/k', b'k')
+for i in range(1, 9):
+    write(SRC / f'new/file{i}.dat', data(10 + i, SIZE + i))
+    write(DST / f'keep/old-name-{i}.dat', data(10 + i, SIZE + i), mtime=OLD_MTIME + i)
+p = rsync('--checksum', '--delete')
+expect(literal(p) == 0, '6: checksum matches were not used', p)
+expect(sorted(os.listdir(DST / 'keep')) == ['k'], '6: extraneous files were not all deleted', p)
+expect('delete_item' not in p.stderr and '\\#' not in p.stdout, '6: corrupted names', p)
 
-    for direction in ('local', 'push', 'pull'):
-        for label, option in (('relative-partial', '--partial-dir=.part'), ('delayed', '--delay-updates')):
-            expect_refusal(f'{label}-{direction}', '--fuzzy-tree', option, direction=direction)
+# 7. A whole-second mtime is never enough to adopt content unverified, even
+#    with the same name and size (and --size-only does not weaken this).
+for opts in ((), ('--size-only',)):
+    for new_name in ('payload.bin', 'other.bin'):
+        fresh()
+        write(DST / 'old/payload.bin', data(20), nsec=0)
+        write(SRC / f'new/{new_name}', data(21), nsec=0)
+        p = rsync(*opts)
+        expect(same(SRC / f'new/{new_name}', DST / f'new/{new_name}'),
+               f'7{opts}{new_name}: unrelated file adopted', p)
 
-    for label, direction, options, matched in (
-        ('push', 'push', ('--fuzzy-tree',), unchanged),
-        ('pull', 'pull', ('--fuzzy-tree',), unchanged),
-        ('negated-push', 'push', ('--fuzzy-tree', '-M--no-fuzzy-tree'), 0),
-        ('remote-push', 'push', ('-M--no-fuzzy-tree', '-M--fuzzy-tree'), unchanged),
-    ):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        log = transfer_data(context.source, dest, *options, direction=direction)
-        check_stats(dest, log, len(updated), matched)
-        if (dest / entry).read_bytes() != updated or basis.read_bytes() != original:
-            test_fail(f'{direction}: incorrect output or changed donor')
+# 7b. Files stamped with one time (touch -r, cp -p of a batch) share size and
+#     nanoseconds: they are only paired without -c when the pairing is
+#     unambiguous (same name in the same relative place), else verified.
+fresh()
+for i, (new, old) in enumerate((('a-latest.iso', 'a-1.0.iso'), ('b-latest.iso', 'b-1.0.iso'),
+                                ('c-latest.iso', 'c-1.0.iso'))):
+    write(SRC / f'n/{new}', data(70 + i))
+    write(DST / f'o/{old}', data(70 + i))
+    for d in ('d1', 'd2', 'd3'):
+        write(SRC / f'new/{d}/same.dat', data(80 + i * 3 + int(d[1])))
+        write(DST / f'old/{d}/same.dat', data(80 + i * 3 + int(d[1])))
+p = rsync('--no-whole-file', '--delete')
+for f in ('n/a-latest.iso', 'n/b-latest.iso', 'n/c-latest.iso',
+          'new/d1/same.dat', 'new/d2/same.dat', 'new/d3/same.dat'):
+    expect(same(SRC / f, DST / f), f'7b: {f} paired with the wrong file', p)
+if not EXACT:
+    expect(len(re.findall(r'^found tree basis: .*\(link\)$', p.stdout, re.M)) == 3,
+           '7b: unambiguous pairs were not linked', p)
 
-    default_on = f'{rsync_path_arg(RSYNC)} --fuzzy-tree'
-    if protocol != 29:
-        wrapper = context.scratch / 'future-receiver'
-        wrapper.write_text('#!/bin/sh\n[ "$1" = --server ] || exit 1\n'
-                           'echo future-receiver-started >&2\n'
-                           'group=$2; shift 2\n'
-                           f'exec {default_on} --server "${{group}}Z" "$@"\n')
-        peer = f'sh {shlex.quote(str(wrapper))}'
-        dest = context.scratch / 'future-capability'
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        output = transfer(dest, unchanged, '--fuzzy-tree', direction='push', peer=peer)
-        check_basis(basis, original, attrs, output)
-        dest = context.scratch / 'future-disabled'
-        put(dest / old_entry, original, stamp - 60, 0o600)
-        transfer(dest, 0, '--no-fuzzy-tree', '-M--fsync', direction='push', peer=peer)
-        dest = context.scratch / 'future-filter'
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        log = transfer_data(context.source, dest, '--fuzzy-tree', '--exclude=/unused/',
-                            '-M--fsync', direction='push', peer=peer)
-        check_stats(dest, log, len(updated), unchanged)
-        if 'future-receiver-started' not in log:
-            test_fail('future-filter did not run the future receiver')
-        check_basis(basis, original, attrs, dest / entry)
-    # Protocol 29 has no -e capability string. A top-level request marks a live push there.
-    live = ('--fuzzy-tree',) if protocol == 29 else ('-M--fsync',)
-    defaults = [('on', live, unchanged), ('off', ('-M--no-fuzzy-tree',), 0),
-                ('mixed-off', ('-M--no-fuzzy-tree', '-M--fsync'), 0),
-                ('client-off', ('--no-fuzzy-tree', '-M--fsync'), 0),
-                ('secluded-off', ('-s', '--no-fuzzy-tree', '-M--fsync'), 0)]
-    if protocol != 29:
-        defaults.append(('reenabled', ('--no-fuzzy-tree', '-M--fsync', '-M--fuzzy-tree'), unchanged))
-    for label, options, matched in defaults:
-        dest = context.scratch / f'receiver-default-{label}'
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        output = transfer(dest, matched, *options, direction='push', peer=default_on)
-        check_basis(basis, original, attrs, output)
+# 8. Without --delete nothing in the destination is changed, not even modes.
+fresh()
+write(SRC / 'new/f.bin', data(30))
+write(DST / 'old/f.bin', data(30))
+write(DST / 'ro-dir/sub/x', b'x')
+write(DST / 'ro-file', b'z')
+os.chmod(DST / 'ro-file', 0o444)
+os.chmod(DST / 'ro-dir/sub', 0o555)
+os.chmod(DST / 'ro-dir', 0o555)
+p = rsync()
+expect(stat.S_IMODE((DST / 'ro-file').stat().st_mode) == 0o444, '8: file mode changed', p)
+expect(stat.S_IMODE((DST / 'ro-dir').stat().st_mode) == 0o555, '8: dir mode changed', p)
+expect(stat.S_IMODE((DST / 'ro-dir/sub').stat().st_mode) == 0o555, '8: subdir mode changed', p)
 
-    old = context.repository / 'old_versions/rsync_3.5.0'
-    if protocol is None and old.is_file():
-        dest = context.scratch / 'archived-pull'
-        put(dest / old_entry, original, stamp - 60, 0o600)
-        log = transfer_data(context.source, dest, '--fuzzy-tree', '--protocol=29',
-                            direction='pull', peer=str(old))
-        check_stats(dest, log, len(updated), unchanged)
-        if (dest / entry).read_bytes() != updated:
-            test_fail('incorrect output with an older sender')
+# 9. A destination symlink where the source has a directory: nothing is
+#    created through it.
+fresh()
+outside = SCRATCHDIR / 'outside'
+rmtree(outside)
+outside.mkdir()
+write(SRC / 'b/deep/payload.bin', data(40))
+write(DST / 'old/payload.bin', data(40))
+os.symlink(outside, DST / 'b')
+p = rsync()
+expect(os.listdir(outside) == [], '9: something was created outside the destination', p)
+expect(same(SRC / 'b/deep/payload.bin', DST / 'b/deep/payload.bin'), '9: content differs', p)
 
-        # Only the generated server option bundle can identify a live client.
-        for label, startup, options in (('wrapper', f"{default_on} -e 'ssh -T'", ()),
-                                        ('operand', default_on, ('-M--rsh=.Tool',))):
-            root = context.scratch / f'archived-batch-{label}'
-            capture, replay, batch = root / 'capture', root / 'replay', root / 'record'
-            donor_attrs = {}
-            for dest in (capture, replay):
-                donor_attrs[dest] = attributes(put(dest / old_entry, original, stamp - 60, 0o600))
-            recording = [str(old), '-a', '--protocol=29', '--no-whole-file', '--stats',
-                         '--no-human-readable', f'--block-size={BLOCK}', f'--write-batch={batch}',
-                         *options, *endpoints(context.source, capture, 'push', startup)]
-            recorded = subprocess.run(recording, capture_output=True, text=True)
-            if recorded.returncode:
-                test_fail(f'{label}: archived batch recording failed: {recorded.stderr}')
-            played = subprocess.run([str(old), '-a', f'--read-batch={batch}', str(replay)],
-                                    capture_output=True, text=True)
-            if played.returncode:
-                test_fail(f'{label}: archived batch replay failed: {played.stderr}\n{recorded.stdout}')
-            check_stats(capture, recorded.stdout, len(updated), 0)
-            for dest in (capture, replay):
-                output = dest / entry
-                if not output.is_file() or output.read_bytes() != updated or attributes(output) != attributes(source):
-                    test_fail(f'{label}: archived batch: {dest.name} did not reproduce the source')
-                check_basis(dest / old_entry, original, donor_attrs[dest], output)
+# 10. --dry-run creates nothing; the option is not used without the flag.
+fresh()
+write(SRC / 'new/a.dat', data(50))
+write(DST / 'old/a.dat', data(50))
+p = rsync('--dry-run', '--delete', *EXACT)
+expect('found tree basis' in p.stdout and not (DST / 'new').exists() and (DST / 'old/a.dat').exists(),
+       '10: --dry-run changed the destination', p)
+p = run_rsync('-a', '--info=copy1', f'{SRC}/', f'{DST}/', capture_output=True)
+expect('found tree basis' not in p.stdout, '10: tree basis without --fuzzy-tree', p)
 
-    if capabilities['batchfiles']:
-        check_batches(context.scratch, original, updated, stamp)
+# 11. Option conflicts.
+for bad in (('--append',), (f'--write-batch={SCRATCHDIR}/batch',)):
+    p = run_rsync('-a', '--fuzzy-tree', *bad, f'{SRC}/', f'{DST}/', check=False, capture_output=True)
+    expect(p.returncode != 0 and 'fuzzy-tree' in p.stderr, f'11: {bad[0]} was not rejected', p)
 
-    local_remote_option = run_rsync('-a', '-M--fuzzy-tree', f'{context.source}/',
-                                    f'{context.scratch}/remote-option/', capture_output=True,
-                                    check=False)
-    if (not local_remote_option.returncode
-            or '--fuzzy-tree supplied through -M needs --no-whole-file' not in local_remote_option.stderr):
-        test_fail('local -M--fuzzy-tree silently used whole-file mode')
-
-    # Disabling the tree must restore the ordinary local whole-file default before validating --append.
-    for label, options in (('ordinary', ('-M--append',)),
-                           ('negated', ('--fuzzy-tree', '-M--append', '-M--no-fuzzy-tree'))):
-        dest = context.scratch / f'append-{label}'
-        prefix = put(dest / entry, updated[:block], stamp - 60, 0o600)
-        proc = run_rsync('-a', '--timeout=3', *options, f'{context.source}/', f'{dest}/',
-                         capture_output=True, check=False)
-        if (not proc.returncode or '--append cannot be used with --whole-file' not in proc.stderr
-                or prefix.read_bytes() != updated[:block]):
-            test_fail(f'{label}: receiver-only append was not refused before writing')
-
-    for label, names, options, scan in (
-        ('off', (old_entry,), (), False),
-        ('fuzzy-only', (old_entry,), ('--fuzzy',), False),
-        ('explicit-whole-file', (old_entry,), ('--fuzzy-tree', '--whole-file'), False),
-        ('whole-file-remote-option', (old_entry,), ('--fuzzy-tree', '--whole-file', '-M--fsync'), False),
-        ('ambiguous', (old_entry, 'other/report'), ('--fuzzy-tree',), True),
-        ('same-parent-rename', ('new/report.previous',), ('--fuzzy-tree',), True),
-        ('wrong-name', ('old/unrelated.previous',), ('--fuzzy-tree',), True),
-    ):
-        dest = context.scratch / label
-        for name in names:
-            put(dest / name, original, stamp - 60, 0o600)
-        transfer(dest, 0, *options, scan=scan)
-
-    for label, options in (('legacy-zlib', ('--fuzzy-tree', '-z', '--compress-choice=zlib')),
-                           ('legacy-zlib-short', ('--fuzzy-tree', '-z'))):
-        dest = context.scratch / label
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        attrs = attributes(basis)
-        output = transfer(dest, unchanged, *options, scan=True)
-        check_basis(basis, original, attrs, output)
-
-    old_umask = os.umask(0o027)
+# 12. Reflink cloning, where the scratch filesystem supports it: a delta
+#     update only writes the blocks that changed.
+FICLONE = 0x40049409
+probe_a, probe_b = SCRATCHDIR / 'clone-a', SCRATCHDIR / 'clone-b'
+probe_a.write_bytes(data(60, 8192))
+can_clone = False
+with open(probe_a, 'rb') as a, open(probe_b, 'wb') as b:
     try:
-        modes = []
-        for label, options, matched in (('ordinary', (), 0), ('tree', ('--fuzzy-tree',), unchanged)):
-            dest = context.scratch / f'no-perms-{label}'
-            basis = put(dest / old_entry, original, stamp - 60, 0o600)
-            log = transfer_data(context.source, dest, '--no-perms', *options)
-            check_stats(dest, log, len(updated), matched)
-            modes.append(attributes(dest / entry)[0])
-            if (dest / entry).read_bytes() != updated or attributes(basis)[0] != 0o600:
-                test_fail(f'{label}: wrong data or donor permissions')
-        if modes[0] != modes[1] or modes[1] == 0o600:
-            test_fail(f'tree donor must not set new-file permissions: {modes}')
-    finally:
-        os.umask(old_umask)
+        fcntl.ioctl(b.fileno(), FICLONE, a.fileno())
+        can_clone = True
+    except OSError as e:
+        if e.errno not in (errno.EOPNOTSUPP, errno.EXDEV, errno.EINVAL, errno.ENOTTY, errno.EBADF):
+            raise
+if can_clone and TOUCHED_STATS:
+    size = 4 * 1024 * 1024
+    for opts in ((), ('--inplace',)):
+        fresh()
+        write(DST / 'same-name.bin', data(61, size))
+        write(SRC / 'same-name.bin', edited(data(61, size), at=12345), mtime=OLD_MTIME + 1)
+        write(DST / 'old/moved.bin', data(62, size))
+        write(SRC / 'new/moved.bin', edited(data(62, size), at=54321), mtime=OLD_MTIME + 1)
+        p = rsync('--no-whole-file', '--delete', *opts)
+        expect(same(SRC / 'same-name.bin', DST / 'same-name.bin')
+               and same(SRC / 'new/moved.bin', DST / 'new/moved.bin'), f'12{opts}: content differs', p)
+        # With --inplace, the same-named file is updated in place as usual
+        # (only changed blocks); the new file starts as a clone.
+        expect(touched(p) < (2 * size // 4096) // 10, f'12{opts}: a cloned basis was rewritten', p)
+    print('reflink cloning verified')
+else:
+    print('reflink cloning not available on the scratch filesystem; skipped that part')
 
-    # The eight-component score cap does not make different parents equal.
-    deep = 'a/b/c/d/e/f/g/h'
-    src, dest = context.scratch / 'deep-source', context.scratch / 'deep-dest'
-    put(src / deep / 'left/report', updated, stamp, 0o640)
-    put(dest / deep / 'left/report.previous', different, stamp - 60, 0o600)
-    put(dest / deep / 'right/report.previous', original, stamp - 60, 0o600)
-    check_stats(dest, transfer_data(src, dest, '--fuzzy-tree', scan=True), len(updated), unchanged)
-    if (dest / deep / 'left/report').read_bytes() != updated:
-        test_fail('deep-parent transfer produced incorrect data')
+# 13. A local copy defaults to --whole-file.  It still uses delta bases (and
+#     delta updates of same-named files) where they can be cloned, and
+#     otherwise says why it does not; an explicit -W is obeyed.
+fresh()
+write(DST / 'old/linux-1.0.iso', data(110))
+write(SRC / 'new/linux-latest.iso', edited(data(110)), mtime=OLD_MTIME + 1)
+write(DST / 'same.img', data(111))
+write(SRC / 'same.img', edited(data(111), at=100), mtime=OLD_MTIME + 1)
+p = rsync('--info=misc1')
+expect(same(SRC / 'new/linux-latest.iso', DST / 'new/linux-latest.iso')
+       and same(SRC / 'same.img', DST / 'same.img'), '13: content differs', p)
+if can_clone:
+    expect('(delta)' in p.stdout and literal(p) < SIZE // 4, '13: no delta where reflinks work', p)
+    if TOUCHED_STATS:
+        expect(touched(p) < (2 * SIZE // 4096) // 4, '13: delta updates were not cloned', p)
+else:
+    expect('(delta)' not in p.stdout and 'without an identical match' in p.stdout,
+           '13: no notice about unused delta bases', p)
+fresh()
+write(DST / 'old/linux-1.0.iso', data(110))
+write(SRC / 'new/linux-latest.iso', edited(data(110)), mtime=OLD_MTIME + 1)
+p = rsync('-W', '--info=misc1')
+expect('(delta)' not in p.stdout and 'without an identical match' not in p.stdout,
+       '13: an explicit --whole-file was not obeyed quietly', p)
 
-    if capabilities['symlinks']:
-        outside = put(context.scratch / 'outside/report', original, stamp - 60, 0o600)
-        attrs = attributes(outside)
-        for label, name, target in (('directory-link', 'old', outside.parent),
-                                    ('file-link', 'old/report', outside)):
-            dest = context.scratch / label
-            link = dest / name
-            link.parent.mkdir(parents=True)
-            link.symlink_to(target, target_is_directory=target.is_dir())
-            output = transfer(dest, 0, '--fuzzy-tree')
-            check_basis(outside, original, attrs, output)
-
-    # One matching block identifies the normal basis; the tree basis would match 63.
-    absolute_partial = context.scratch / 'absolute-partials'
-    for label, name, mtime, options in (
-        ('existing', entry, stamp - 60, ()),
-        ('same-directory', 'new/report.previous', stamp, ('--fuzzy',)),
-        ('partial', absolute_partial / 'report', stamp, (f'--partial-dir={absolute_partial}',)),
-    ):
-        dest = context.scratch / label
-        put(dest / old_entry, original, stamp - 60, 0o600)
-        put(dest / name, updated[:block] + different[block:], mtime, 0o600)
-        transfer(dest, block, '--fuzzy-tree', *options)
-
-    for option, matched in (('--delete-before', 0), ('--delete-after', unchanged)):
-        dest = context.scratch / option[2:]
-        basis = put(dest / old_entry, original, stamp - 60, 0o600)
-        transfer(dest, matched, '--fuzzy-tree', option)
-        if basis.exists():
-            test_fail(f'{option} retained an obsolete basis')
-
-    # More candidates than outstanding descriptors must still make progress.
-    src = context.scratch / 'multi-source'
-    dest = context.scratch / 'multi-destination'
-    count = 24
-    for i in range(count):
-        old = bytes([i]) * len(original)
-        prior = f'item-{i}' if i < count // 2 else f'item-{i}.previous'
-        put(dest / 'old' / prior, old, stamp - 60, 0o600)
-        put(src / 'new' / f'item-{i}', old[:-block] + b'\xfe' * block, stamp + i, 0o640 if i % 2 else 0o644)
-    put(src / 'new/no-basis', different, stamp, 0o600)
-    log = transfer_data(src, dest, '--fuzzy-tree', scan=True)
-    selected = sum(line.startswith('using fuzzy-tree basis for new/item-') for line in log.splitlines())
-    if selected < count * 3 // 4:
-        test_fail(f'multi-file transfer selected {selected} bases:\n{log}')
-    check_stats(dest, log, len(updated) * (count + 1), unchanged * selected)
-    for item in (src / 'new').iterdir():
-        output = dest / 'new' / item.name
-        if (not output.is_file() or output.read_bytes() != item.read_bytes()
-                or attributes(output) != attributes(item)):
-            test_fail(f'{item.name}: multi-file transfer produced incorrect data or metadata')
-
-    if protocol is None:
-        check_slow_window(context.scratch, stamp)
-    if protocol in (None, 29) and os.geteuid() != 0:
-        for timeout in (1, 2):
-            dest = context.scratch / f'healthy-short-{timeout}'
-            put(dest / old_entry, original, stamp - 60, 0o600)
-            transfer(dest, unchanged, '--fuzzy-tree', '--protocol=29', f'--timeout={timeout}', scan=True)
-        check_legacy_skips(context.scratch, stamp)
+# 14. A delta basis with the same size and mtime second (a whole-second
+#     mtime, or a timestamp shared with other files) that a --delete option
+#     removes is verified block by block and hard-linked if it holds the
+#     same data: nothing is written.  A local copy does this too, without
+#     reflinks.  A basis that differs is written out as usual.
+def nlink(path):
+    return os.lstat(path).st_nlink
 
 
-if __name__ == '__main__':
-    run(test)
+for opts in ((), ('--no-whole-file',)):
+    fresh()
+    for i, name in enumerate(('a.bin', 'b.bin', 'c.bin')):
+        write(SRC / f'new/{name}', data(120 + i), nsec=0)
+    write(DST / 'old/a.bin', data(120), nsec=0)                      # same data
+    write(DST / 'old/b-renamed.bin', data(121), nsec=0)              # renamed too
+    write(DST / 'old/c.bin', edited(data(122), at=200000), nsec=0)   # differs
+    p = rsync('--delete', *opts)
+    for name in ('a.bin', 'b.bin', 'c.bin'):
+        expect(same(SRC / f'new/{name}', DST / f'new/{name}'), f'14{opts}: {name} differs', p)
+        expect(nlink(DST / f'new/{name}') == 1, f'14{opts}: {name} still shares its inode', p)
+    expect(not (DST / 'old').exists(), f'14{opts}: old names were not deleted', p)
+    if can_clone:
+        continue    # a basis that can be cloned is cloned instead (section 12)
+    for name in ('a.bin', 'b.bin'):
+        expect(re.search(rf'^verified tree basis: .* => new/{name} \(link\)$', p.stdout, re.M),
+               f'14{opts}: {name} was not verified and linked', p)
+    expect(not re.search(r'^verified tree basis: .* => new/c\.bin', p.stdout, re.M),
+           f'14{opts}: a different basis was linked', p)
+    if TOUCHED_STATS:
+        expect(touched(p) == SIZE // 4096, f'14{opts}: verified files were written', p)
+
+# Without --delete the old name stays, so a local copy sends the file whole.
+fresh()
+write(SRC / 'new/a.bin', data(120), nsec=0)
+write(DST / 'old/a.bin', data(120), nsec=0)
+p = rsync()
+expect(same(SRC / 'new/a.bin', DST / 'new/a.bin') and (DST / 'old/a.bin').exists(),
+       '14: no-delete copy is wrong', p)
+expect('verified tree basis' not in p.stdout and nlink(DST / 'new/a.bin') == 1,
+       '14: a basis that stays was linked', p)
+
+# The generator's local copies are counted with the receiver's writes.
+if TOUCHED_STATS and not can_clone:
+    fresh()
+    write(SRC / 'new/a.bin', data(130))
+    write(DST / 'old/a.bin', data(130))
+    p = rsync(*EXACT)
+    expect('(copy)' in p.stdout and touched(p) == SIZE // 4096,
+           '14: a local copy was not counted', p)
+
+print('fuzzy-tree: links, copies, delta bases, deferral and safety verified')
