@@ -3735,6 +3735,21 @@ sign) if you want the local shell to expand it.
     is transferred for the specified time then rsync will exit.  The default is
     0, which means no timeout.
 
+    The keep-alive messages that rsync sends count as data.  They stop a slow
+    checksum or file scan from causing a timeout.  They can also keep rsync
+    waiting when the other side hangs but its connection stays open, such as
+    when a disk stops responding.  A connection that fails without being closed
+    can go unnoticed for the same reason while you are pulling files.
+
+    With ssh, you can ask it to check the connection and exit if the host no
+    longer answers:
+
+    >     rsync -a -e 'ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3' host:src/ dest/
+
+    This does not help if the host still answers but its rsync is stuck.  A
+    local copy also cannot exit while rsync itself is waiting for a disk that
+    does not respond.
+
 0.  `--contimeout=SECONDS`
 
     This option allows you to set the amount of time that rsync will wait for
