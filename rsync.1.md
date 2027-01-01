@@ -89,6 +89,12 @@ the files are listed in an output format similar to "`ls -l`".
 If neither the source or destination path specify a remote host,
 the copy occurs locally (see also the [`--list-only`](#opt) option).
 
+A path only counts as remote if it has a colon before its first slash. To use a
+local file or directory with a colon in its name, put `./` in front of it or
+give its full path. For example:
+
+>     rsync -a ./10:30.log /backup/
+
 Rsync refers to the local side as the client and the remote side as
 the server.  The server is not to be confused with an rsync daemon.
 A daemon is always a server, but a server can be either a daemon or a
@@ -2929,7 +2935,8 @@ sign) if you want the local shell to expand it.
     >     rsync -a --files-from=:/path/file-list src:/ /tmp/copy
 
     This would copy all the files specified in the /path/file-list file that
-    was located on the remote "src" host.
+    was located on the remote "src" host.  If a local FILE has a colon in its
+    name, put `./` in front of it.
 
     If the [`--iconv`](#opt) and [`--secluded-args`](#opt) options are specified
     and the `--files-from` filenames are being sent from one host to another,
