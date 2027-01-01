@@ -3,6 +3,8 @@
 ## Changes in this version:
 
 ### BUG FIXES:
+- Fixed `--update` with `--modify-window=-1` overwriting a destination file which
+  is up to two seconds newer than the source. Regression in 3.2.0.
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
