@@ -89,7 +89,9 @@ The remainder of this manpage is dedicated to using the rrsync script.
 
 0.  `-no-lock`
 
-    Avoid the single-run (per-user) lock check.  Useful with [`-munge`](#opt).
+    Avoid the single-run lock check.  Without this option rrsync refuses to run
+    while another rrsync has the same DIR locked, even if a different user
+    started it.  Useful with [`-munge`](#opt).
 
 0.  `-log FILE`
 
@@ -132,9 +134,16 @@ The remainder of this manpage is dedicated to using the rrsync script.
 The rrsync script validates the path arguments it is sent to try to restrict
 them to staying within the specified DIR.
 
-The rrsync script rejects rsync's [`--copy-links`](rsync.1#opt) option (by
-default) so that a copy cannot dereference a symlink within the DIR to get to a
-file outside the DIR.
+Unless DIR is `/`, the rrsync script rejects rsync's
+[`--copy-links`](rsync.1#opt), [`--copy-dirlinks`](rsync.1#opt),
+[`--copy-unsafe-links`](rsync.1#opt) and [`--keep-dirlinks`](rsync.1#opt)
+options so that a copy cannot follow a symlink within the DIR to get to a file
+outside the DIR.
+
+It also runs rsync with [`--confine-root`](rsync.1#opt) set to DIR.  This
+refuses filter files and other paths sent by the client that lead outside DIR.
+Uploads use [`--drop-D`](rsync.1#opt) and cannot create device files, FIFOs or
+sockets.  These two limits do not apply when DIR is `/`.
 
 The rrsync script rejects rsync's [`--protect-args`](rsync.1#opt) (`-s`) option
 because it would allow options to be sent to the server-side that the script

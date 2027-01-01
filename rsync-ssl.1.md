@@ -75,6 +75,16 @@ The ssl helper scripts are affected by the following environment variables:
     openssl, gnutls, socat and stunnel backends. Set it to an empty string to
     disable certificate validation entirely (an encrypt-only connection).
 
+    When it is not set, openssl and socat verify the certificate against the
+    system's default CA certificates. The gnutls and stunnel backends refuse to
+    start.
+
+0.  `RSYNC_SSL_ALLOW_INSECURE_GNUTLS`
+
+    Set to `1` to allow the gnutls backend to run when `RSYNC_SSL_CA_CERT` is not
+    set.  The script then cannot be sure that gnutls-cli rejects a bad server
+    certificate.
+
 0.  `RSYNC_SSL_ALLOW_INSECURE_STUNNEL`
 
     Set to `1` to allow the stunnel backend to run without a CA certificate (and
@@ -167,7 +177,8 @@ Rsync is distributed under the GNU General Public License.  See the file
 [COPYING](COPYING) for details.
 
 A web site is available at <https://rsync.samba.org/>.  The site includes an
-FAQ-O-Matic which may cover questions unanswered by this manual page.
+[FAQ](https://rsync.samba.org/FAQ.html) which may cover questions unanswered by
+this manual page.
 
 ## AUTHOR
 
