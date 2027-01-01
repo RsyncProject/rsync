@@ -100,8 +100,8 @@ stunnel_env = {
     'RSYNC_SSL_TYPE': 'stunnel',
     'RSYNC_SSL_STUNNEL': str(fake_stunnel),
 }
-for name in ('RSYNC_SSL_CA_CERT', 'RSYNC_SSL_ALLOW_INSECURE_STUNNEL',
-             'RSYNC_SSL_SKIP_HOSTNAME_CHECK'):
+for name in ('RSYNC_SSL_CA_CERT', 'RSYNC_SSL_CERT', 'RSYNC_SSL_KEY',
+             'RSYNC_SSL_ALLOW_INSECURE_STUNNEL', 'RSYNC_SSL_SKIP_HOSTNAME_CHECK'):
     stunnel_env.pop(name, None)
 
 def stunnel_run(env):
@@ -131,6 +131,17 @@ _, config = stunnel_run({
 })
 if 'verifyChain = yes' not in config or 'checkHost' in config:
     test_fail(f'stunnel hostname opt-out changed chain verification:\n{config}')
+
+cert = stunnel_dir / 'client cert.pem'
+key = stunnel_dir / 'client key.pem'
+_, config = stunnel_run({
+    **stunnel_env,
+    'RSYNC_SSL_CA_CERT': str(stunnel_ca),
+    'RSYNC_SSL_CERT': str(cert),
+    'RSYNC_SSL_KEY': str(key),
+})
+if not {f'cert = {cert}', f'key = {key}'} <= set(config.splitlines()):
+    test_fail(f'stunnel did not get the client certificate and key:\n{config}')
 
 type_dir = base / 'type'
 fake_bin = type_dir / 'bin'
