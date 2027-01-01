@@ -581,6 +581,10 @@ has its own detailed description later in this manpage.
 --stderr=e|a|c           change stderr output mode (default: errors)
 --quiet, -q              suppress non-error messages
 --no-motd                suppress daemon-mode MOTD
+--ignore-times, -I       don't skip files that match size and time
+--size-only              skip files that match in size
+--time-only              skip existing regular files that match in mod-time
+--modify-window=NUM, -@  set the accuracy for mod-time comparisons
 --checksum, -c           skip based on checksum, not mod-time & size
 --archive, -a            archive mode is -rlptgoD (no -A,-X,-U,-N,-H)
 --no-OPTION              turn off an implied OPTION (e.g. --no-D)
@@ -614,22 +618,22 @@ has its own detailed description later in this manpage.
 --hard-links, -H         preserve hard links
 --perms, -p              preserve permissions
 --executability, -E      preserve executability
---chmod=CHMOD            affect file and/or directory permissions
---chmod-dest=CHMOD       set backup permissions with --fake-super
 --acls, -A               preserve ACLs (implies --perms)
 --xattrs, -X             preserve extended attributes (only user.* if not root)
 --preserve-nodump        preserve the FreeBSD nodump flag in local transfers
+--chmod=CHMOD            affect file and/or directory permissions
+--chmod-dest=CHMOD       set backup permissions with --fake-super
 --owner, -o              preserve owner (super-user only)
 --group, -g              preserve group
 --devices                preserve device files (super-user only)
+--specials               preserve special files
+-D                       same as --devices --specials
+--drop-D                 receiver refuses to create devices/specials
 --copy-devices           copy device contents as a regular file
 --write-devices          write to devices as files (implies --inplace)
 --stream-source          copy a local FIFO as a regular file on Linux
 --stream-size=SIZE       exact byte count expected from the FIFO
 --stream-timeout=SECONDS maximum wait for FIFO data or EOF
---specials               preserve special files
---drop-D                 receiver refuses to create devices/specials
--D                       same as --devices --specials
 --times, -t              preserve modification times
 --atimes, -U             preserve access (use) times
 --open-noatime           avoid changing the atime on opened files
@@ -645,9 +649,6 @@ has its own detailed description later in this manpage.
 --no-whole-file, --no-W  use the delta-xfer algorithm
 --checksum-choice=STR    choose the checksum algorithm (aka --cc)
 --one-file-system, -x    don't cross filesystem boundaries
---block-size=SIZE, -B    force a fixed checksum block-size
---rsh=COMMAND, -e        specify the remote shell to use
---rsync-path=PROGRAM     specify the rsync to run on remote machine
 --existing               skip creating new files on receiver
 --ignore-non-existing    skip creating new files on receiver
 --ignore-non-existing-directory  skip new destination directories
@@ -669,35 +670,10 @@ has its own detailed description later in this manpage.
 --file-transfer-budget=SIZE  limit total admitted regular-file length
 --min-size=SIZE          don't transfer any file smaller than SIZE
 --max-alloc=SIZE         change a limit relating to memory alloc
---partial                keep partially transferred files
---partial-dir=DIR        put a partially transferred file into DIR
---delay-updates          put all updated files into place at end
---delay-symlinks         create symlinks after all files are in place
---prune-empty-dirs, -m   prune empty directory chains from file-list
---numeric-ids            don't map uid/gid values by user/group name
---usermap=STRING         custom username mapping
---groupmap=STRING        custom groupname mapping
---chown=USER:GROUP       simple username/groupname mapping
---timeout=SECONDS        set I/O timeout in seconds
---contimeout=SECONDS     set daemon connection timeout in seconds
---ignore-times, -I       don't skip files that match size and time
---size-only              skip files that match in size
---time-only              skip existing regular files that match in mod-time
---modify-window=NUM, -@  set the accuracy for mod-time comparisons
---temp-dir=DIR, -T       create temporary files in directory DIR
---fuzzy, -y              find similar file for basis if no dest file
---fuzzy-tree             look elsewhere in the destination for a delta basis
---compare-dest=DIR       also compare destination files relative to DIR
---copy-dest=DIR          ... and include copies of unchanged files
---link-dest=DIR          hardlink to files in DIR when unchanged
---compare-dest-per-dir=DIR  compare missing files against a per-directory basis
---copy-dest-per-dir=DIR  ... and include independent copies of unchanged files
---compress, -z           compress file data during the transfer
---compress-choice=STR    choose the compression algorithm (aka --zc)
---compress-level=NUM     explicitly set compression level (aka --zl)
---compress-threads=NUM   explicitly set compression threads (aka --zt)
---skip-compress=LIST     skip compressing files with suffix in LIST
---skip-dir-with=FILE     skip source directories containing a marker file
+--block-size=SIZE, -B    force a fixed checksum block-size
+--rsh=COMMAND, -e        specify the remote shell to use
+--rsync-path=PROGRAM     specify the rsync to run on remote machine
+--remote-option=OPT, -M  send OPTION to the remote side only
 --cvs-exclude, -C        auto-ignore files in the same way CVS does
 --filter=RULE, -f        add a file-filtering RULE
 -F                       same as --filter='dir-merge /.rsync-filter'
@@ -712,21 +688,45 @@ has its own detailed description later in this manpage.
 --secluded-args, -s      use the protocol to safely send the arguments
 --trust-sender           trust the remote sender's file list
 --copy-as=USER[:GROUP]   specify user & optional group for the copy
+--temp-dir=DIR, -T       create temporary files in directory DIR
+--fuzzy, -y              find similar file for basis if no dest file
+--fuzzy-tree             look elsewhere in the destination for a delta basis
+--compare-dest=DIR       also compare destination files relative to DIR
+--copy-dest=DIR          ... and include copies of unchanged files
+--compare-dest-per-dir=DIR  compare missing files against a per-directory basis
+--copy-dest-per-dir=DIR  ... and include independent copies of unchanged files
+--link-dest=DIR          hardlink to files in DIR when unchanged
+--compress, -z           compress file data during the transfer
+--compress-choice=STR    choose the compression algorithm (aka --zc)
+--compress-level=NUM     explicitly set compression level (aka --zl)
+--compress-threads=NUM   explicitly set compression threads (aka --zt)
+--skip-compress=LIST     skip compressing files with suffix in LIST
+--skip-dir-with=FILE     skip source directories containing a marker file
+--numeric-ids            don't map uid/gid values by user/group name
+--usermap=STRING         custom username mapping
+--groupmap=STRING        custom groupname mapping
+--chown=USER:GROUP       simple username/groupname mapping
+--timeout=SECONDS        set I/O timeout in seconds
+--contimeout=SECONDS     set daemon connection timeout in seconds
 --address=ADDRESS        bind address for outgoing socket to daemon
 --port=PORT              specify double-colon alternate port number
 --sockopts=OPTIONS       specify custom TCP options
 --blocking-io            use blocking I/O for the remote shell
 --outbuf=N|L|B           set out buffering to None, Line, or Block
---stats                  give some file-transfer stats
---8-bit-output, -8       leave high-bit chars unescaped in output
---human-readable, -h     output numbers in a human-readable format
---progress               show progress during transfer
--P                       same as --partial --progress
 --itemize-changes, -i    output a change-summary for all updates
---remote-option=OPT, -M  send OPTION to the remote side only
 --out-format=FORMAT      output updates using the specified FORMAT
 --log-file=FILE          log what we're doing to the specified FILE
 --log-file-format=FMT    log updates using the specified FMT
+--stats                  give some file-transfer stats
+--8-bit-output, -8       leave high-bit chars unescaped in output
+--human-readable, -h     output numbers in a human-readable format
+--partial                keep partially transferred files
+--partial-dir=DIR        put a partially transferred file into DIR
+--delay-updates          put all updated files into place at end
+--delay-symlinks         create symlinks after all files are in place
+--prune-empty-dirs, -m   prune empty directory chains from file-list
+--progress               show progress during transfer
+-P                       same as --partial --progress
 --placement-log=FILE    record verified files reaching their final names
 --password-file=FILE     read daemon-access password from FILE
 --early-input=FILE       use FILE for daemon's early exec input
@@ -740,9 +740,9 @@ has its own detailed description later in this manpage.
 --read-batch=FILE        read a batched update from FILE
 --protocol=NUM           force an older protocol version to be used
 --iconv=CONVERT_SPEC     request charset conversion of filenames
---checksum-seed=NUM      set block/file checksum seed (advanced)
 --ipv4, -4               prefer IPv4
 --ipv6, -6               prefer IPv6
+--checksum-seed=NUM      set block/file checksum seed (advanced)
 --nice=SETTINGS          adjust rsync CPU and I/O priorities
 --no-nice                clear earlier --nice settings
 --version, -V            print the version + other info and exit
@@ -796,23 +796,6 @@ sign) if you want the local shell to expand it.
 [comment]: # (needs to contain a space since markdown strips spaces from the start/end)
 
 [comment]: # (An OL starting at 0 is converted into a DL by the parser.)
-
-0.  `--help`
-
-    Print a short help page describing the options available in rsync and exit.
-    You can also use `-h` for `--help` when it is used without any other
-    options or arguments (since otherwise it means [`--human-readable`](#opt)).
-
-0.  `--version`, `-V`
-
-    Print the rsync version plus other info and exit.  When repeated, the
-    information is output in a JSON format that is still fairly readable
-    (client side only).
-
-    The output includes a list of compiled-in capabilities, a list of
-    optimizations, the default list of checksum algorithms, the default list of
-    compression algorithms, the default list of daemon auth digests, a link to
-    the rsync web site, and a few other items.
 
 0.  `--verbose`, `-v`
 
@@ -4737,6 +4720,23 @@ sign) if you want the local shell to expand it.
 
     If a priority change is unsupported or fails, rsync warns and continues the
     transfer.
+
+0.  `--version`, `-V`
+
+    Print the rsync version plus other info and exit.  When repeated, the
+    information is output in a JSON format that is still fairly readable
+    (client side only).
+
+    The output includes a list of compiled-in capabilities, a list of
+    optimizations, the default list of checksum algorithms, the default list of
+    compression algorithms, the default list of daemon auth digests, a link to
+    the rsync web site, and a few other items.
+
+0.  `--help`
+
+    Print a short help page describing the options available in rsync and exit.
+    You can also use `-h` for `--help` when it is used without any other
+    options or arguments (since otherwise it means [`--human-readable`](#opt)).
 
 ## DAEMON OPTIONS
 
