@@ -225,6 +225,10 @@ directories and makes it easy to remove duplicate filenames. It can, however,
 result in files being transferred in a different order from that
 specified on the command-line.
 
+If two source arguments would put a file at the same place in the destination,
+such as `b/file` and `c/file`, rsync uses the one from the first argument.  It
+does not warn about the other one unless you specify `--debug=DUP`.
+
 If you need a particular file to be transferred prior to another, the
 only way to be guaranteed of that is to separate the files into
 different rsync calls.  If it is sufficient for the destination files to
