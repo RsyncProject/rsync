@@ -87,6 +87,11 @@ extern int sock_f_out;
 extern int protocol_version;
 extern int file_total;
 extern int fuzzy_basis;
+extern struct stats stats;
+extern int fuzzy_tree;
+extern int fuzzy_tree_extended;
+extern int fuzzy_tree_link;
+extern int whole_file_implied;
 #ifdef SUPPORT_FUZZY_TREE
 extern int fuzzy_tree_root_fd;
 #endif
@@ -1508,6 +1513,88 @@ got_nothing_for_ya:
 	return -1;
 }
 
+/* Use the --fuzzy-tree map match, if any, for a missing regular file.
+ * Returns -2 if the file was created locally (by a hard link or a copy of an
+ * identical file), FNAMECMP_FUZZY if cmpbuf now names a read-only delta basis
+ * that is open on *fd_p, or -1 if there is nothing to use. */
+static int try_fuzzy_tree(struct file_struct *file, char *fname, int ndx,
+			  char *cmpbuf, stat_x *sxp, int itemizing,
+			  enum logcode code, int *fd_p, int *verify_p)
+{
+	const char *path;
+	int kind;
+
+	*verify_p = 0;
+	if (!fuzzy_tree_extended)
+		return -1;
+	if (!(path = fuzzy_tree_basis(ndx, &kind)))
+		return -1;
+	strlcpy(cmpbuf, path, MAXPATHLEN);
+	/* The candidate must still be the file that was matched. */
+	if (do_lstat_at(cmpbuf, &sxp->st) < 0 || !fuzzy_tree_unchanged(ndx, &sxp->st))
+		return -1;
+
+	if (kind == FT_KIND_EXACT) {
+		int linked = 0;
+#ifdef SUPPORT_HARD_LINKS
+		/* With --fuzzy-tree and a --delete option an extraneous old
+		 * name normally goes away, so a hard link amounts to a rename.
+		 * Only link a file whose attributes already match, so that
+		 * nothing about the old inode is changed. */
+		if (fuzzy_tree_link && delete_mode && fuzzy_tree_may_link(ndx)
+		 && unchanged_attrs(cmpbuf, file, sxp)) {
+			linked = dry_run || hard_link_one(file, fname, cmpbuf, -1, -1, 1);
+		}
+#endif
+		if (!linked && !dry_run) {
+			int64 blocks = stats.touched_blocks_4k;
+			if (copy_altdest_file(cmpbuf, fname, file, -1, NULL) < 0)
+				return -1;
+			fuzzy_tree_add_blocks(stats.touched_blocks_4k - blocks);
+		}
+		if (INFO_GTE(COPY, 1)) {
+			rprintf(FINFO, "found tree basis: %s => %s (%s)\n",
+				cmpbuf, fname, linked ? "link" : "copy");
+		}
+		if (linked && atimes_ndx && !dry_run)
+			set_file_attrs(fname, file, sxp, NULL, 0);
+		if (itemizing) {
+			itemize(cmpbuf, file, ndx, -1, sxp,
+				ITEM_LOCAL_CHANGE | (linked ? ITEM_XNAME_FOLLOWS : 0),
+				0, linked ? cmpbuf : NULL);
+		}
+#ifdef SUPPORT_HARD_LINKS
+		if (preserve_hard_links && F_IS_HLINKED(file))
+			finish_hard_link(file, fname, ndx, &sxp->st, itemizing, code, -1);
+#endif
+		return -2;
+	}
+
+	/* A delta basis is pointless if all the data is sent anyway.  A local
+	 * copy uses one where the basis can be cloned, or where the receiver
+	 * can verify it block by block and then link it instead of writing
+	 * anything (see fuzzy_tree_verify_link()). */
+	if (read_batch)
+		return -1;
+	if (whole_file > 0 && !fuzzy_tree_clone_delta(&sxp->st)) {
+		if (!whole_file_implied || !fuzzy_tree_verify_link(ndx, &sxp->st, file)
+		 || !unchanged_attrs(cmpbuf, file, sxp))
+			return -1;
+		*verify_p = 1;
+	}
+	if (!dry_run && do_xfers) {
+		int fd = secure_relative_open(NULL, cmpbuf, O_RDONLY | O_NOFOLLOW, 0);
+		if (fd < 0)
+			return -1;
+		*fd_p = fd;
+	}
+	if (INFO_GTE(COPY, 1)) {
+		rprintf(FINFO, "found tree basis: %s => %s (%s)\n",
+			cmpbuf, fname, *verify_p ? "verify" : "delta");
+	}
+	return FNAMECMP_FUZZY;
+}
+
 /* This is only called for non-regular files.  We return -2 if we've finished
  * handling the file, -3 if we matched one but the destination refused to
  * hard-link it (the caller creates it instead, and must not report it again),
@@ -1976,6 +2063,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	static int fresh_link_fallback_flist = -1;
 #endif
 	struct file_struct *fuzzy_file = NULL;
+	const char *tree_xname = NULL;
+	int xfer_whole = whole_file, tree_verify = 0;
 	int fd = -1;
 	OFF_T basis_len;
 	struct sum_struct sums;
@@ -2653,6 +2742,26 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 	} else
 		partialptr = NULL;
 
+	if (fuzzy_tree_extended && statret != 0 && fuzzy_tree && stat_errno == ENOENT
+#ifdef SUPPORT_HARD_LINKS
+	 && !(preserve_hard_links && F_HLINK_NOT_LAST(file))
+#endif
+	 ) {
+		int j = try_fuzzy_tree(file, fname, ndx, fnamecmpbuf, &sx,
+				       itemizing, code, &fd, &tree_verify);
+		if (j == -2) {
+			if (remove_source_files == 1)
+				goto return_with_success;
+			goto cleanup;
+		}
+		if (j >= 0) {
+			fnamecmp = fnamecmpbuf;
+			fnamecmp_type = j;
+			tree_xname = fnamecmpbuf;
+			statret = 0;
+		}
+	}
+
 	if (statret != 0 && fuzzy_basis) {
 		if (need_fuzzy_dirlist) {
 			const char *dn = file->dirname ? file->dirname : ".";
@@ -2755,10 +2864,17 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		statret = 0;
 	}
 
+	/* A local copy sends whole files by default, but a basis that can be
+	 * reflink-cloned makes a delta update cheaper: only changed blocks are
+	 * written.  The same applies to a tree basis verified and then linked. */
+	if (whole_file > 0 && statret == 0 && fuzzy_tree && fuzzy_tree_extended
+	 && (tree_verify || fuzzy_tree_clone_delta(&sx.st)))
+		xfer_whole = 0;
+
 	if (!do_xfers)
 		goto notify_others;
 
-	if (read_batch || whole_file) {
+	if (read_batch || xfer_whole) {
 		if (inplace && make_backups > 0 && fnamecmp_type == FNAMECMP_FNAME) {
 			if (!(back_file = make_file(fname, NULL, NULL, 0, NO_FILTERS)))
 				goto pretend_missing;
@@ -2835,11 +2951,11 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
   notify_others:
 	if (!admit_file(fname, file, True))
 		goto cleanup;
-	basis_len = statret == 0 && !whole_file ? sx.st.st_size : 0;
+	basis_len = statret == 0 && !xfer_whole ? sx.st.st_size : 0;
 #ifdef SUPPORT_FUZZY_TREE
 	/* All ordinary bases have had their opportunity. Keep real_ret and the
 	 * wire item unchanged: the new file takes no metadata from the basis. */
-	if (fuzzy_tree_root_fd >= 0 && tree_target_missing && statret < 0 && fd < 0
+	if (!fuzzy_tree_extended && fuzzy_tree_root_fd >= 0 && tree_target_missing && statret < 0 && fd < 0
 	 && fnamecmp_type == FNAMECMP_FNAME && !phase && !redoing_file
 	 && F_LENGTH(file) > BLOCK_SIGNATURE_BYTES(MIN(csum_length, xfer_sum_len))) {
 		OFF_T size;
@@ -2878,7 +2994,7 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 		if (fnamecmp_type >= FNAMECMP_FUZZY)
 			iflags |= ITEM_XNAME_FOLLOWS;
 		itemize(fnamecmp, file, -1, real_ret, &real_sx, iflags, fnamecmp_type,
-			fuzzy_file ? fuzzy_file->basename : NULL);
+			fuzzy_file ? fuzzy_file->basename : tree_xname);
 		free_stat_x(&real_sx);
 	}
 
@@ -3406,7 +3522,8 @@ void generate_files(int f_out, const char *local_name)
 		write_ndx(f_out, NDX_DONE);
 
 	/* A late spill failure can change the deletion mode but not the phase we promised. */
-	early_delete_done = !(delete_during == 2 || delete_after || defer_symlinks);
+	early_delete_done = !(delete_during == 2 || delete_after || defer_symlinks
+			     || fuzzy_tree_deferred_deletes());
 	if (protocol_version >= 31 && early_delete_done) {
 		if (delete_mode || force_delete || read_batch)
 			write_del_stats(f_out);
@@ -3449,6 +3566,9 @@ void generate_files(int f_out, const char *local_name)
 		do_delayed_deletions(fbuf);
 	if (delete_after && !solo_file && file_total > 0)
 		do_delete_pass();
+	/* Every --fuzzy-tree basis has been used by now. */
+	if (fuzzy_tree_deferred_deletes())
+		fuzzy_tree_flush_deletes();
 
 	if (max_delete >= 0 && skipped_deletes) {
 		rprintf(FWARNING,

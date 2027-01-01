@@ -42,7 +42,7 @@ HEADERS=byteorder.h config.h errcode.h proto.h rsync.h ifuncs.h itypes.h inums.h
 	lib/addrinfo.h lib/md-defines.h lib/mdigest.h lib/permstring.h lib/pool_alloc.h lib/wildmatch.h
 LIBOBJ=lib/wildmatch.o lib/compat.o lib/snprintf.o lib/mdfour.o lib/md5.o \
 	lib/permstring.o lib/pool_alloc.o lib/sysacls.o lib/sysxattrs.o lib/acl.o \
-	lib/fuzzy-tree.o lib/basis-ticket.o @LIBOBJS@
+	lib/fuzzy-tree.o lib/fuzzy-tree-map.o lib/basis-ticket.o lib/fuzzy-tree-map-stub.o @LIBOBJS@
 zlib_OBJS=zlib/deflate.o zlib/inffast.o zlib/inflate.o zlib/inftrees.o \
 	zlib/trees.o zlib/zutil.o zlib/adler32.o zlib/compress.o zlib/crc32.o
 OBJS1_NO_MAIN=flist.o rsync.o generator.o receiver.o cleanup.o sender.o exclude.o \
@@ -71,7 +71,7 @@ CHECK_SYMLINKS = testsuite/tests/metadata/chown-fake.py \
 	testsuite/tests/transfer/exclude-remote-shell.py
 
 # Objects for CHECK_PROGS to clean
-CHECK_OBJS=tls.o testrun.o getgroups.o getfsdev.o t_stub.o t_unsafe.o t_chmod_secure.o t_rename_secure.o t_symlink_secure.o t_secure_relpath.o t_acl.o t_hashtable_overflow.o t_iwildmatch.o t_clean_fname.o t_safe_arg.o t_safe_arg_main.o t_fileio_buffer.o fileio-test.o t_byteorder.o t_byteorder_portable.o trimslash.o wildtest.o
+CHECK_OBJS=tls.o testrun.o getgroups.o getfsdev.o t_stub.o t_stub-fileio.o t_unsafe.o t_chmod_secure.o t_rename_secure.o t_symlink_secure.o t_secure_relpath.o t_acl.o t_hashtable_overflow.o t_iwildmatch.o t_clean_fname.o t_safe_arg.o t_safe_arg_main.o t_fileio_buffer.o fileio-test.o t_byteorder.o t_byteorder_portable.o trimslash.o wildtest.o
 # Compile-only feature-shape checks.
 CHECK_COMPILE_OBJS=syscall-no-at-fdcwd.o syscall-no-o-directory.o \
 	authenticate-no-o-cloexec.o rsync-no-o-cloexec.o clientserver-no-o-directory.o \
@@ -272,7 +272,11 @@ t_unsafe$(EXEEXT): $(T_UNSAFE_OBJ)
 fileio-test.o: fileio.c $(HEADERS)
 	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -DRSYNC_TEST_FILEIO_WRITE -c $(srcdir)/fileio.c -o $@
 
-T_FILEIO_BUFFER_OBJ = t_fileio_buffer.o fileio-test.o syscall.o util1.o util2.o t_stub.o lib/compat.o lib/snprintf.o lib/wildmatch.o lib/permstring.o
+# fileio-test.o defines the block-tracker functions itself.
+t_stub-fileio.o: t_stub.c $(HEADERS)
+	$(CC) -I. -I$(srcdir) $(CFLAGS) $(CPPFLAGS) -DRSYNC_TEST_NO_BLOCK_TRACKER_STUBS -c $(srcdir)/t_stub.c -o $@
+
+T_FILEIO_BUFFER_OBJ = t_fileio_buffer.o fileio-test.o syscall.o util1.o util2.o t_stub-fileio.o lib/compat.o lib/snprintf.o lib/wildmatch.o lib/permstring.o
 t_fileio_buffer$(EXEEXT): $(T_FILEIO_BUFFER_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(T_FILEIO_BUFFER_OBJ) $(LIBS)
 
@@ -408,7 +412,7 @@ proto: proto.h-tstamp
 proto.h: proto.h-tstamp
 	@if test -f proto.h; then :; else cp -p $(srcdir)/proto.h .; fi
 
-PROTO_SRC=$(srcdir)/*.c $(srcdir)/lib/compat.c $(srcdir)/lib/fuzzy-tree.c $(srcdir)/lib/basis-ticket.c daemon-parm.h
+PROTO_SRC=$(srcdir)/*.c $(srcdir)/lib/compat.c $(srcdir)/lib/fuzzy-tree.c $(srcdir)/lib/fuzzy-tree-map.c $(srcdir)/lib/basis-ticket.c daemon-parm.h
 proto.h-tstamp: $(PROTO_SRC)
 	$(AWK) -f $(srcdir)/mkproto.awk $(PROTO_SRC)
 

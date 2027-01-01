@@ -150,6 +150,11 @@ int daemon_bwlimit = 0;
 int bwlimit = 0;
 int fuzzy_basis = 0;
 int fuzzy_tree = 0;
+/* The downstream fuzzy-tree enhancements are always part of plain
+ * --fuzzy-tree; these names remain internal selectors for the shared code. */
+int fuzzy_tree_extended = 1;
+int fuzzy_tree_link = 1;
+int whole_file_implied = 0;
 int remote_fuzzy_tree = -1; /* Only known when every -M is a tree switch. */
 enum { TREE_LIVE = 1, TREE_FILTERED };
 static int live_fuzzy_tree;
@@ -1661,6 +1666,11 @@ static BOOL fuzzy_tree_has_selection_rules(void)
 	return filter_list.head || cvs_exclude || files_from || skip_dir_marker;
 }
 
+static BOOL fuzzy_tree_has_unsupported_rules(void)
+{
+	return files_from || skip_dir_marker;
+}
+
 static BOOL fuzzy_tree_sender_filtered(void)
 {
 	return fuzzy_tree_has_selection_rules() || (partial_dir && *partial_dir != '/');
@@ -1668,8 +1678,11 @@ static BOOL fuzzy_tree_sender_filtered(void)
 
 void set_local_whole_file_default(void)
 {
-	if (whole_file < 0 && !write_batch && !fuzzy_tree)
+	if (whole_file < 0 && !write_batch) {
 		whole_file = 1;
+		if (fuzzy_tree)
+			whole_file_implied = 1;
+	}
 }
 
 /* Only the compact option group immediately after --server carries client
@@ -1726,7 +1739,6 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	int opt, want_dest_type;
 	int orig_protect_args = protect_args;
 	int inherited_fuzzy_tree = fuzzy_tree;
-	BOOL inherited_tree_rules = am_server && local_server && fuzzy_tree_sender_filtered();
 	int check_fuzzy_tree;
 
 	if (argc == 0) {
@@ -2604,10 +2616,6 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 	if (am_server && local_server)
 		set_local_whole_file_default();
-	if (fuzzy_tree && (am_daemon || (am_server && confine_root))) {
-		strlcpy(err_buf, "--fuzzy-tree is not supported on daemon or confined receivers\n", sizeof err_buf);
-		goto cleanup;
-	}
 #ifndef SUPPORT_FUZZY_TREE
 	if (fuzzy_tree && am_server) {
 		strlcpy(err_buf, "--fuzzy-tree is not supported by this receiver\n", sizeof err_buf);
@@ -2615,9 +2623,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 #endif
 	check_fuzzy_tree = fuzzy_tree_requested();
-	if (check_fuzzy_tree && (inherited_tree_rules || fuzzy_tree_has_selection_rules()
-	 || live_fuzzy_tree == TREE_FILTERED)) {
-		strlcpy(err_buf, "--fuzzy-tree cannot be combined with filters, --files-from or directory markers\n", sizeof err_buf);
+	if (check_fuzzy_tree && fuzzy_tree_has_unsupported_rules()) {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with --files-from or directory markers\n", sizeof err_buf);
 		goto cleanup;
 	}
 	if (am_daemon && module_id >= 0
@@ -2687,6 +2694,15 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	if (write_batch && read_batch) {
 		snprintf(err_buf, sizeof err_buf,
 			"--write-batch and --read-batch can not be used together\n");
+		goto cleanup;
+	}
+	if ((fuzzy_tree || requested_fuzzy_tree > 0)
+	 && (write_batch || read_batch)) {
+		/* A batch records basis choices that depend on the receiving
+		 * tree at the time it was written. */
+		snprintf(err_buf, sizeof err_buf,
+			"--fuzzy-tree cannot be used with --%s-batch\n",
+			read_batch ? "read" : "write");
 		goto cleanup;
 	}
 	if (write_batch > 0 || read_batch) {
@@ -3029,6 +3045,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 
 	if (append_mode) {
+		if (fuzzy_tree) {
+			snprintf(err_buf, sizeof err_buf,
+				 "--append cannot be used with --fuzzy-tree\n");
+			goto cleanup;
+		}
 		if (whole_file > 0) {
 			snprintf(err_buf, sizeof err_buf,
 				 "--append cannot be used with --whole-file\n");
@@ -3210,8 +3231,9 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		goto cleanup;
 	}
 	/* Other options can add receiver rules after the initial parse guard. */
-	if (check_fuzzy_tree && (filter_list.head || (partial_dir && *partial_dir != '/'))) {
-		strlcpy(err_buf, "--fuzzy-tree cannot be combined with receiver filters\n", sizeof err_buf);
+	if (check_fuzzy_tree && partial_dir && *partial_dir != '/') {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with a relative --partial-dir\n",
+			sizeof err_buf);
 		goto cleanup;
 	}
 
