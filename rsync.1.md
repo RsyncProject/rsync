@@ -2368,6 +2368,13 @@ sign) if you want the local shell to expand it.
     not remove a file the receiver just verified, such as when the user
     accidentally makes the source and destination directory the same path.
 
+    Rsync checks for this by comparing inodes.  It therefore also keeps a source
+    file that is hard linked to its destination file, such as when
+    [`--link-dest`](#opt) points to the source directory.  It outputs an error
+    for each file it keeps and exits with code 23.  To move files this way,
+    leave out `--remove-source-files` and remove the source files yourself after
+    the copy succeeds.
+
 0.  `--delete`
 
     This tells rsync to delete extraneous files from the receiving side (those
