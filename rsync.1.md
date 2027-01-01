@@ -945,14 +945,22 @@ sign) if you want the local shell to expand it.
 
 0.  `--modify-window=NUM`, `-@`
 
-    When comparing two timestamps, rsync treats the timestamps as being equal
-    if they differ by no more than the modify-window value.  The default is 0,
-    which matches just integer seconds.  If you specify a negative value (and
-    the receiver is at least version 3.1.3, released January 2018)
-    then nanoseconds will also be taken
-    into account.  Specifying 1 is useful for copies to/from MS Windows FAT
-    filesystems, because FAT represents times with a 2-second resolution
-    (allowing times to differ from the original by up to 1 second).
+    This sets how far apart two modification times can be and still count as
+    equal:
+
+    - `0` compares whole seconds and ignores any fraction. This is the default.
+    - A positive number also accepts a difference of up to that many seconds.
+      `1` is useful for copies to or from FAT filesystems because they store
+      times in steps of 2 seconds.
+    - A negative number such as `-1` compares the exact times including
+      nanoseconds. The sender must be at least version 3.1.0 and the receiver
+      at least version 3.1.3 (January 2018).
+
+    It applies when rsync looks for changed files and when [`--times`](#opt) or
+    [`--update`](#opt) compares them. A file which does not need a transfer
+    keeps its time if the difference is within the window. With
+    [`--times`](#opt) a transferred file gets the exact time and so does a file
+    verified with [`--checksum`](#opt).
 
     If you want all your transfers to default to comparing nanoseconds, you can
     create a `~/.popt` file and put these lines in it:
@@ -1221,6 +1229,10 @@ sign) if you want the local shell to expand it.
     a modified time that is newer than the source file. (If an existing
     destination file has a modification time equal to the source file's, it
     will be updated if the sizes are different.)
+
+    The comparison follows [`--modify-window`](#opt). A negative value compares
+    the exact times. A positive value skips a file unless the source is at least
+    that many seconds newer, even if the sizes are different.
 
     Note that this does not affect the copying of directories, symlinks, or other
     special files.  Also, a difference of object type between the sender and
@@ -2016,6 +2028,11 @@ sign) if you want the local shell to expand it.
     causing all files to be updated. (Although rsync's delta-transfer algorithm
     will make the update fairly efficient if the files haven't actually
     changed, you're much better off using `-t`.)
+
+    Rsync copies times with their fraction of a second but only compares whole
+    seconds by default. A file that is otherwise unchanged keeps its time if
+    only the fraction differs. Use [`--modify-window=-1`](#opt) to compare the
+    fraction too.
 
     If the negotiated protocol is older than 30 -- usually because the remote
     rsync is older than 3.0.0 (March 2008), but also if [`--protocol`](#opt)
