@@ -18,6 +18,9 @@
 - Fixed client certificates in `rsync-ssl` with stunnel. `RSYNC_SSL_CERT` was
   written under the wrong option name, a regression in 3.2.4, and
   `RSYNC_SSL_KEY` was ignored.
+- Made the `--backup` copy of an existing file which is replaced by a
+  `--link-dest` hard link or removed for an exact `--compare-dest` match. The
+  old file was deleted without a backup.
 
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 
