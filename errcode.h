@@ -19,7 +19,7 @@
  */
 
 /* If you change these, please also update the string mappings in log.c and
- * the EXIT VALUES in rsync.yo. */
+ * the EXIT VALUES in rsync.1.md. */
 
 #define RERR_OK         0
 #define RERR_SYNTAX     1       /* syntax or usage error */
@@ -47,16 +47,16 @@
 #define RERR_TIMEOUT    30      /* timeout in data send/receive */
 #define RERR_CONTIMEOUT 35      /* timeout waiting for daemon connection */
 
-/* Although it doesn't seem to be specified anywhere,
- * ssh and the shell seem to return these values:
+/* Rsync never sets these itself. They name exit statuses that come from the
+ * remote shell:
  *
  * 124 if the command exited with status 255
  * 125 if the command is killed by a signal
  * 126 if the command cannot be run
  * 127 if the command is not found
  *
- * and we could use this to give a better explanation if the remote
- * command is not found.
+ * POSIX defines 126 and 127 for the shell. All four match the exit statuses
+ * documented for GNU xargs.
  */
 #define RERR_CMD_FAILED 124
 #define RERR_CMD_KILLED 125

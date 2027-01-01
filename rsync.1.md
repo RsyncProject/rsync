@@ -5491,13 +5491,14 @@ file is included or excluded.
 - **1** - Syntax or usage error
 - **2** - Protocol incompatibility
 - **3** - Errors selecting input/output files, directories
-- **4** - Requested action not supported. Either:
-  - an attempt was made to manipulate 64-bit files on a platform that cannot support them
-  - an option was specified that is supported by the client and not by the server
+- **4** - Requested action not supported. For example, a daemon refused an
+  option, a checksum or compression name is unknown or a file is too large for
+  a platform without 64-bit file support.
 - **5** - Error starting client-server protocol
 - **10** - Error in socket I/O
 - **11** - Error in file I/O
-- **12** - Error in rsync protocol data stream
+- **12** - Error in rsync protocol data stream. This can also mean that the
+  remote rsync exited early, such as when it does not support an option.
 - **13** - Errors with program diagnostics
 - **14** - Error in IPC code
 - **15** - Sibling process crashed (e.g. core dumped).
@@ -5509,8 +5510,21 @@ file is included or excluded.
 - **23** - Partial transfer due to error
 - **24** - Partial transfer due to vanished source files
 - **25** - The --max-delete limit stopped deletions
-- **30** - Timeout in data send/receive
+- **30** - Timeout in data send/receive or the limit set by
+  [`--stop-after`](#opt) or [`--stop-at`](#opt) was reached
 - **35** - Timeout waiting for daemon connection
+- **124** - Remote shell failed
+- **125** - Remote shell killed
+- **126** - Remote command could not be run
+- **127** - Remote command not found
+
+Codes 124 to 127 are exit statuses that rsync received from the remote shell.
+Codes 126 and 127 usually mean that rsync is missing on the remote side or
+cannot be run there. Use [`--rsync-path`](#opt) if it is installed somewhere
+else.
+
+Rsync can return any other exit status from the remote shell in the same way.
+For example, **ssh** exits with 255 if it cannot connect.
 
 ## ENVIRONMENT VARIABLES
 
