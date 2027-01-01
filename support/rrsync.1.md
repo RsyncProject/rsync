@@ -186,16 +186,13 @@ update their home bashrc files, perhaps via the restricted copy, a shared home
 directory, or something similar.
 
 One simple way to avoid the issue is to switch the user to a simpler shell,
-such as dash.  When choosing the new home shell, make sure that you're not
-choosing bash in disguise, as it is unclear if it avoids the security issue.
+such as dash.  On some systems `/bin/sh` is really bash.  It does not read the
+bashrc files when it is started under that name.
 
 Another potential fix is to ensure that the user's home directory is not a
 shared mount and that they have no means of copying files outside of their
 restricted directories.  This may require you to force the enabling of symlink
 munging on the server side.
-
-A future version of openssh may have a change to the handling of forced
-commands that allows it to avoid using the user's home shell.
 
 ## EXAMPLES
 
