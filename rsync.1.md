@@ -349,8 +349,9 @@ support, so a current pair is already using the most recent version;
 [`--protocol`](#opt) only *forces an older* version for compatibility and should
 not be used to downgrade a connection.  Avoiding old protocols is therefore a
 matter of running a current rsync on both ends (a protocol below 30 also forces
-the weak MD4 authentication digest on a daemon connection -- see the AUTHENTICATION
-STRENGTH section of [**rsyncd.conf**(5)](rsyncd.conf.5)).
+the weak MD4 authentication digest on a daemon connection -- see the
+[AUTHENTICATION STRENGTH](rsyncd.conf.5#AUTHENTICATION_STRENGTH) section of
+[**rsyncd.conf**(5)](rsyncd.conf.5)).
 
 ## ADVANCED USAGE
 
@@ -826,11 +827,12 @@ sign) if you want the local shell to expand it.
     tells you exactly what flags are set for each increase in verbosity
     (use `--info=help` or `--debug=help` to see them).
 
-    However, do keep in mind that a daemon's "`max verbosity`" setting will limit
-    how high the various individual flags can be set on the daemon
-    side.  For instance, if the max is 2, then any info and/or debug flag that
-    is set to a higher value than what would be set by `-vv` will be downgraded
-    to the `-vv` level in the daemon's logging.
+    However, do keep in mind that a daemon's
+    [`max verbosity`](rsyncd.conf.5#max_verbosity) setting will limit how high the
+    various individual flags can be set on the daemon side.  For instance, if
+    the max is 2, then any info and/or debug flag that is set to a higher value
+    than what would be set by `-vv` will be downgraded to the `-vv` level in the
+    daemon's logging.
 
 0.  `--info=FLAGS`
 
@@ -1513,8 +1515,8 @@ sign) if you want the local shell to expand it.
     transfer. Use `-M--insecure-links` to set it on the remote side of a
     remote-shell transfer; see [`--remote-option`](#opt). A daemon refuses
     `--insecure-links` from a client. Its administrator can enable
-    `insecure links = yes` for a trusted module in
-    [**rsyncd.conf**(5)](rsyncd.conf.5); a client cannot enable it.
+    [`insecure links = yes`](rsyncd.conf.5#insecure_links) for a trusted module
+    in **rsyncd.conf**(5); a client cannot enable it.
 
     See the [SYMBOLIC LINKS](#) section for multi-option info.
 
@@ -1533,8 +1535,8 @@ sign) if you want the local shell to expand it.
 
     DIR must be absolute. `--confine-root=/` adds no restriction.
 
-    Restricted-shell wrappers such as `rrsync` use this option to constrain
-    paths received over the protocol. `rrsync` sets DIR to its restricted
+    Restricted-shell wrappers such as [`rrsync`](rrsync.1) use this option to
+    constrain paths received over the protocol. `rrsync` sets DIR to its restricted
     directory unless that directory is `/`.
 
     A daemon ignores this option -- its module directory is already the
@@ -1560,8 +1562,8 @@ sign) if you want the local shell to expand it.
 
     This option can be enabled on the server side without the client's
     knowledge, such as in an rsync daemon's configuration file or by an option
-    given to the rrsync (restricted rsync) script.  When specified on the
-    client side, specify the option normally if it is the client side that
+    given to the [`rrsync`](rrsync.1) (restricted rsync) script.  When specified
+    on the client side, specify the option normally if it is the client side that
     has or needs the munged symlinks, or use `-M--munge-links` to give the option
     to the server when it has or needs the munged symlinks.  Note that on a local
     transfer, the client is the sender, so specifying the option directly
@@ -1569,7 +1571,7 @@ sign) if you want the local shell to expand it.
 
     This option has no effect when sent to a daemon via [`--remote-option`](#opt)
     because the daemon configures whether it wants munged symlinks via its
-    "`munge symlinks`" parameter.
+    [`munge symlinks`](rsyncd.conf.5#munge_symlinks) parameter.
 
     The symlink value is munged or unmunged once it is in the transfer, so any
     option that transforms symlinks into non-symlinks occurs prior to the
@@ -2664,7 +2666,8 @@ sign) if you want the local shell to expand it.
     A value of 0 has been accepted since 3.2.3 except in 3.5.0.
 
     A daemon administrator who does not want clients to change the configured
-    allocation ceiling can set `refuse options = max-alloc` in the module's
+    allocation ceiling can set
+    [`refuse options = max-alloc`](rsyncd.conf.5#refuse_options) in the module's
     `rsyncd.conf`.  This refuses every client-supplied value, including 0.
 
     You can set a default value using the environment variable
@@ -4211,11 +4214,12 @@ sign) if you want the local shell to expand it.
     tmp).  This requires both ends of the transfer to be at least version
     3.2.0 (June 2020).
 
-    For the purposes of the daemon-config's "`refuse options`" setting,
-    `--partial-dir` does _not_ imply [`--partial`](#opt).  This is so that a
-    refusal of the [`--partial`](#opt) option can be used to disallow the
-    overwriting of destination files with a partial transfer, while still
-    allowing the safer idiom provided by `--partial-dir`.
+    For the purposes of the daemon-config's
+    [`refuse options`](rsyncd.conf.5#refuse_options) setting, `--partial-dir`
+    does _not_ imply [`--partial`](#opt).  This is so that a refusal
+    of the [`--partial`](#opt) option can be used to disallow the overwriting of
+    destination files with a partial transfer, while still allowing the safer
+    idiom provided by `--partial-dir`.
 
 0.  `--delay-updates`
 
@@ -4469,10 +4473,11 @@ sign) if you want the local shell to expand it.
 
 0.  `--early-input=FILE`
 
-    This option allows rsync to send up to 5K of data to the "early exec"
-    script on its stdin.  One possible use of this data is to give the script a
-    secret that can be used to mount an encrypted filesystem (which you should
-    unmount in the "post-xfer exec" script).
+    This option allows rsync to send up to 5K of data to the daemon's
+    [`early exec`](rsyncd.conf.5#early_exec) script on its stdin.  One possible
+    use of this data is to give the script a secret that can be used to mount an
+    encrypted filesystem (which you should unmount in the
+    [`post-xfer exec`](rsyncd.conf.5#post-xfer_exec) script).
 
     The daemon must be at least version 3.2.1 (June 2020).
 
@@ -4652,10 +4657,10 @@ sign) if you want the local shell to expand it.
     filename differences on the two sides that need to be accounted for.
 
     When you pass an `--iconv` option to an rsync daemon that allows it, the
-    daemon uses the charset specified in its "charset" configuration parameter
-    regardless of the remote charset you actually pass.  Thus, you may feel
-    free to specify just the local charset for a daemon transfer (e.g.
-    `--iconv=utf8`).
+    daemon uses the charset specified in its
+    [`charset`](rsyncd.conf.5#charset) configuration parameter regardless
+    of the remote charset you actually pass.  Thus, you may feel free to specify
+    just the local charset for a daemon transfer (e.g. `--iconv=utf8`).
 
 0.  `--ipv4`, `-4` or `--ipv6`, `-6`
 
@@ -4714,9 +4719,10 @@ sign) if you want the local shell to expand it.
     The remote rsync must support this option before a remote setting can be
     used.  Daemon clients may request only CPU nice 19, idle I/O priority or
     both.  A daemon administrator can also refuse the option with
-    `refuse options = nice`.  When starting a daemon, the local setting is
-    applied before it accepts client settings.  A standalone listener passes
-    that priority to its workers.  A daemon's remote setting has no meaning.
+    [`refuse options = nice`](rsyncd.conf.5#refuse_options).  When starting a
+    daemon, the local setting is applied before it accepts client settings.  A
+    standalone listener passes that priority to its workers.  A daemon's remote
+    setting has no meaning.
 
     If a priority change is unsupported or fails, rsync warns and continues the
     transfer.
@@ -4824,16 +4830,17 @@ The options allowed when starting an rsync daemon are as follows:
 0.  `--log-file=FILE`
 
     This option tells the rsync daemon to use the given log-file name instead
-    of using the "`log file`" setting in the config file.
+    of using the [`log file`](rsyncd.conf.5#log_file) setting in the config file.
 
     See also [the client version of the `--log-file` option](#opt--log-file).
 
 0.  `--log-file-format=FORMAT`
 
     This option tells the rsync daemon to use the given FORMAT string instead
-    of using the "`log format`" setting in the config file.  It also enables
-    "`transfer logging`" unless the string is empty, in which case transfer
-    logging is turned off.
+    of using the [`log format`](rsyncd.conf.5#log_format) setting in the config
+    file.  It also enables
+    [`transfer logging`](rsyncd.conf.5#transfer_logging) unless the string is
+    empty, in which case transfer logging is turned off.
 
     See also [the client version of the `--log-file-format`
     option](#opt--log-file-format).
@@ -4850,7 +4857,8 @@ The options allowed when starting an rsync daemon are as follows:
     This option increases the amount of information the daemon logs during its
     startup phase.  After the client connects, the daemon's verbosity level
     will be controlled by the options that the client used and the
-    "`max verbosity`" setting in the module's config section.
+    [`max verbosity`](rsyncd.conf.5#max_verbosity) setting in the module's config
+    section.
 
     See also [the client version of the `--verbose` option](#opt--verbose).
 
@@ -5264,7 +5272,7 @@ That rule tells rsync to scan for the file .rsync-filter in all directories
 from the root down through the parent directory of the transfer prior to the
 start of the normal directory scan of the file in the directories that are sent
 as a part of the transfer. (Note: for an rsync daemon, the root is always the
-same as the module's "path".)
+same as the module's [path](rsyncd.conf.5#path).)
 
 Some examples of this pre-scanning for per-directory files:
 
@@ -5832,8 +5840,8 @@ The options `--server` and `--sender` are used internally by rsync, and should
 never be typed by a user under normal circumstances.  Some awareness of these
 options may be needed in certain scenarios, such as when setting up a login
 that can only run an rsync command.  For instance, the support directory of the
-rsync distribution has an example script named rrsync (for restricted rsync)
-that can be used with a restricted ssh login.
+rsync distribution has an example script named [**rrsync**(1)](rrsync.1) (for
+restricted rsync) that can be used with a restricted ssh login.
 
 ## CREDITS
 

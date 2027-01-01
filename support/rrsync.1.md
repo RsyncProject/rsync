@@ -104,7 +104,8 @@ The remainder of this manpage is dedicated to using the rrsync script.
     file outside DIR; the path cannot pass through DIR even when it later
     leaves by `..` or a symlink. An existing log is appended without changing
     its permissions. A new log is created with mode 0600, subject to the
-    process umask. The client's `--log-file` is refused while `-log` is set.
+    process umask. The client's [`--log-file`](rsync.1#opt) is refused while
+    `-log` is set.
 
     The transfer is refused if the log cannot be opened securely. A later log
     write failure makes rsync exit with an error, but files transferred before
@@ -115,18 +116,19 @@ The remainder of this manpage is dedicated to using the rrsync script.
 
 0.  `-no-overwrite`
 
-    Enforce `--ignore-existing` on the server. Prevents overwriting existing
-    files when the server is the receiver.
+    Enforce [`--ignore-existing`](rsync.1#opt) on the server. Prevents
+    overwriting existing files when the server is the receiver.
 
     Because `--ignore-existing` protects only the file being transferred, this
     also refuses the options that can reach a *different* existing file in the
-    restricted dir: `--log-file`, `--partial-dir`, `--delay-updates`,
-    `--delay-symlinks` (which creates its symlinks at the end of the transfer,
-    replacing whatever has appeared at that name since the check), and backup
-    mode (`-b`, `--backup-dir`, whose published backup replaces whatever
-    already occupies the backup name). Resumable uploads with an explicit
-    `--partial-dir`, `--delay-updates` and `--delay-symlinks` are therefore
-    unavailable under this option. Administrator-controlled `-log` remains
+    restricted dir: [`--log-file`](rsync.1#opt), [`--partial-dir`](rsync.1#opt),
+    [`--delay-updates`](rsync.1#opt), [`--delay-symlinks`](rsync.1#opt) (which
+    creates its symlinks at the end of the transfer, replacing whatever has
+    appeared at that name since the check), and backup mode
+    ([`-b`](rsync.1#opt), [`--backup-dir`](rsync.1#opt), whose published backup
+    replaces whatever already occupies the backup name). Resumable uploads with
+    an explicit `--partial-dir`, `--delay-updates` and `--delay-symlinks` are
+    therefore unavailable under this option. Administrator-controlled `-log` remains
     available because its log stays outside the restricted dir.
 
 0.  `-help`, `-h`
@@ -149,9 +151,9 @@ refuses filter files and other paths sent by the client that lead outside DIR.
 Uploads use [`--drop-D`](rsync.1#opt) and cannot create device files, FIFOs or
 sockets.  These two limits do not apply when DIR is `/`.
 
-The rrsync script rejects rsync's [`--protect-args`](rsync.1#opt) (`-s`) option
+The rrsync script rejects rsync's [`--secluded-args`](rsync.1#opt) (`-s`) option
 because it would allow options to be sent to the server-side that the script
-cannot check.  If you want to support `--protect-args`, use a daemon-over-ssh
+cannot check.  If you want to support `--secluded-args`, use a daemon-over-ssh
 setup.
 
 The rrsync script accepts just a subset of rsync's options that the real rsync
@@ -166,12 +168,12 @@ are rejected.
 The rrsync script accepts rsync's
 [`--ignore-missing-args`](rsync.1#opt--ignore-missing-args) as a sending server.
 It skips an operand found missing before opening or pinning it;
-a later open or pin failure remains an error. With `--relative`, a missing
-directory operand ending in `/` or `/.` is skipped when its source anchor
-exists. Without `--relative`, those operands remain directory errors. A missing
-source anchor also causes rrsync to reject the whole transfer, while stock
-rsync would transfer other operands and exit with status 23. If all source
-operands are missing, rrsync refuses the transfer rather than letting rsync
+a later open or pin failure remains an error. With
+[`--relative`](rsync.1#opt), a missing directory operand ending in `/` or `/.`
+is skipped when its source anchor exists. Without `--relative`, those operands
+remain directory errors. A missing source anchor also causes rrsync to reject
+the whole transfer, while stock rsync would transfer other operands and exit
+with status 23. If all source operands are missing, rrsync refuses the transfer rather than letting rsync
 send `.`; stock rsync would succeed with an empty transfer.
 
 The script (or a copy of it) can be manually edited if you want it to customize

@@ -48,7 +48,8 @@ Case is not significant in boolean values, but is preserved in string values.
 
 ## LAUNCHING THE RSYNC DAEMON
 
-The rsync daemon is launched by specifying the `--daemon` option to rsync.
+The rsync daemon is launched by specifying the [`--daemon`](rsync.1#dopt) option
+to rsync.
 
 The daemon must run with root privileges if you wish to use chroot, to bind to
 a port numbered under 1024 (as is the default 873), or to set file ownership.
@@ -109,7 +110,8 @@ parameters:
     This parameter allows you to specify a "message of the day" (MOTD) to display
     to clients on each connect. This usually contains site information and any
     legal notices. The default is no MOTD file.  This can be overridden by the
-    `--dparam=motdfile=FILE` command-line option when starting the daemon.
+    [`--dparam=motdfile=FILE`](rsync.1#dopt) command-line option when starting
+    the daemon.
 
 0.  `pid file`
 
@@ -117,20 +119,23 @@ parameters:
     The rsync keeps the file locked so that it can know when it is safe to
     overwrite an existing file.  The default is to write no such file.
 
-    The filename can be overridden by the `--dparam=pidfile=FILE` command-line
-    option when starting the daemon.
+    The filename can be overridden by the
+    [`--dparam=pidfile=FILE`](rsync.1#dopt) command-line option when starting
+    the daemon.
 
 0.  `port`
 
     You can override the default port the daemon will listen on by specifying
     this value (defaults to 873).  This is ignored if the daemon is being run
-    by inetd, and is superseded by the `--port` command-line option.
+    by inetd, and is superseded by the [`--port`](rsync.1#dopt) command-line
+    option.
 
 0.  `address`
 
     You can override the default IP address the daemon will listen on by
     specifying this value.  This is ignored if the daemon is being run by
-    inetd, and is superseded by the `--address` command-line option.
+    inetd, and is superseded by the [`--address`](rsync.1#dopt) command-line
+    option.
 
 0.  `socket options`
 
@@ -139,7 +144,7 @@ parameters:
     may make transfers faster (or slower!). Read the manpage for the
     **setsockopt()** system call for details on some of the options you may be
     able to set. By default no special socket options are set.  These settings
-    can also be specified via the `--sockopts` command-line option.
+    can also be specified via the [`--sockopts`](rsync.1#dopt) command-line option.
     See [the client option](rsync.1#opt--sockopts) for the value syntax.
 
 0.  `listen backlog`
@@ -198,7 +203,7 @@ parameters:
 
     This parameter lists the socket peer addresses that are allowed
     to supply a `proxy protocol` header.  The syntax is the same token format
-    used by `hosts allow`.  When `proxy protocol = true`, this list must match
+    used by "[hosts allow](#)".  When `proxy protocol = true`, this list must match
     the direct peer before rsync trusts the forwarded client address.  The
     default is an empty list that matches no peer.
 
@@ -330,10 +335,11 @@ in the values of parameters.  See that section for details.
 
     When rsync is sanitizing paths, it resolves away the ".." path elements that
     would take an arg above the module hierarchy.  For an operator-supplied
-    option path such as `--backup-dir` & `--compare-dest`, a leading slash is
-    also substituted with the module's path (so an absolute path is interpreted
-    as rooted in the module's "[path](#)" dir); for the transfer's own source
-    args a leading slash is simply dropped.
+    option path such as [`--backup-dir`](rsync.1#opt) &
+    [`--compare-dest`](rsync.1#opt), a leading slash is also substituted with
+    the module's path (so an absolute path is interpreted as rooted in the
+    module's "[path](#)" dir); for the transfer's own source args a leading slash
+    is simply dropped.
 
     When a chroot is in effect *and* the "[name converter](#)" parameter is
     *not* set, the "[numeric ids](#)" parameter will default to being enabled
@@ -361,7 +367,7 @@ in the values of parameters.  See that section for details.
     customized conversions.
 
     The nameconvert program has access to all of the environment variables that
-    are described in the section on `pre-xfer exec`.  This is useful if you
+    are described in the section on [`pre-xfer exec`](#).  This is useful if you
     want to customize the conversion using information about the module and/or
     the copy request.
 
@@ -374,11 +380,11 @@ in the values of parameters.  See that section for details.
     Enabling this parameter disables the mapping of users and groups by name
     for the current daemon module.  This prevents the daemon from trying to
     load any user/group-related files or libraries.  This enabling makes the
-    transfer behave as if the client had passed the `--numeric-ids`
-    command-line option.  By default, this parameter is enabled for chroot
-    modules and disabled for non-chroot modules.  Also keep in mind that
-    uid/gid preservation requires the module to be running as root (see "[uid](#)")
-    or for "[fake super](#)" to be configured.
+    transfer behave as if the client had passed the
+    [`--numeric-ids`](rsync.1#opt) command-line option.  By default, this
+    parameter is enabled for chroot modules and disabled for non-chroot modules.
+    Also keep in mind that uid/gid preservation requires the module to be running
+    as root (see "[uid](#)") or for "[fake super](#)" to be configured.
 
     A chroot-enabled module should not have this parameter set to false unless
     you're using a "[name converter](#)" program *or* you've taken steps to ensure
@@ -388,14 +394,14 @@ in the values of parameters.  See that section for details.
 0.  `munge symlinks`
 
     This parameter tells rsync to modify all incoming symlinks the same way as
-    the (non-daemon-affecting) `--munge-links` command-line option: it prefixes
-    each stored symlink's value with the string "/rsyncd-munged/".  Because that
-    directory does not normally exist, a munged symlink cannot be followed, so
-    an uploaded symlink cannot be used to read or write a file through it.  On
-    the way back out the prefix is stripped, so clients see the original symlink
-    values.  When this parameter is enabled, rsync refuses to run a module if
-    "/rsyncd-munged/" already exists in it as a directory or a symlink to a
-    directory.  The default depends on chroot.  For a plain chrooted module --
+    the (non-daemon-affecting) [`--munge-links`](rsync.1#opt) command-line
+    option: it prefixes each stored symlink's value with the string
+    "/rsyncd-munged/".  Because that directory does not normally exist, a munged
+    symlink cannot be followed, so an uploaded symlink cannot be used to read or
+    write a file through it.  On the way back out the prefix is stripped, so
+    clients see the original symlink values.  When this parameter is enabled,
+    rsync refuses to run a module if "/rsyncd-munged/" already exists in it as a
+    directory or a symlink to a directory.  The default depends on chroot.  For a plain chrooted module --
     "[use chroot](#)" on and "[path](#)" with no "/./" split, so the daemon
     chroots straight into the module and serves it as the chroot root -- munging
     is disabled by default, since the chroot itself already stops a symlink from
@@ -418,8 +424,8 @@ in the values of parameters.  See that section for details.
     to opt out of it.
 
     When using the "munge symlinks" parameter in a chroot area that has an
-    inside-chroot path of "/", you should add "/rsyncd-munged/" to the exclude
-    setting for the module so that a user can't try to create it.
+    inside-chroot path of "/", you should add "/rsyncd-munged/" to the
+    "[exclude](#)" setting for the module so that a user can't try to create it.
 
     To add or remove the "/rsyncd-munged/" prefix on symlinks yourself (for
     instance on links you create locally inside a module), there is a python
@@ -433,12 +439,13 @@ in the values of parameters.  See that section for details.
 
     When false (the default), the daemon refuses to follow a symlink it did not
     create -- the directory enumeration and file-content opens of the served
-    module, and the operator-supplied paths (`--backup-dir`, `--temp-dir`,
-    `--partial-dir`, the alt-dest basis dirs, and so on) are all resolved with a
+    module, and the operator-supplied paths ([`--backup-dir`](rsync.1#opt),
+    [`--temp-dir`](rsync.1#opt), [`--partial-dir`](rsync.1#opt), the alt-dest
+    basis dirs, and so on) are all resolved with a
     walk that follows a symlink component only when it is owned by uid&nbsp;0 or
     by the uid the module runs as, refusing one planted by any other user.  A
-    client can never relax this: a client that sends `--insecure-links` to the
-    daemon has its request refused.
+    client can never relax this: a client that sends
+    [`--insecure-links`](rsync.1#opt) to the daemon has its request refused.
 
     Setting this parameter to "true" restores the pre-hardening behaviour for
     **this module only**: the daemon follows **any** symlink in those paths.
@@ -456,10 +463,10 @@ in the values of parameters.  See that section for details.
 0.  `charset`
 
     This specifies the name of the character set in which the module's
-    filenames are stored.  If the client uses an `--iconv` option, the daemon
-    will use the value of the "charset" parameter regardless of the character
-    set the client actually passed.  This allows the daemon to support charset
-    conversion in a chroot module without extra files in the chroot area, and
+    filenames are stored.  If the client uses an [`--iconv`](rsync.1#opt) option,
+    the daemon will use the value of the "charset" parameter regardless of the
+    character set the client actually passed.  This allows the daemon to support
+    charset conversion in a chroot module without extra files in the chroot area, and
     also ensures that name-translation is done in a consistent manner.  If the
     "charset" parameter is not set, the `--iconv` option is refused, just as if
     "iconv" had been specified via "[refuse options](#)".  This is the default.
@@ -494,11 +501,12 @@ in the values of parameters.  See that section for details.
     syslog and output an error about the failure.  (Note that the failure to
     open the specified log file used to be a fatal error.)
 
-    This setting can be overridden by using the `--log-file=FILE` or
-    `--dparam=logfile=FILE` command-line options.  The former overrides all the
-    log-file parameters of the daemon and all module settings.  The latter sets
-    the daemon's log file and the default for all the modules, which still
-    allows modules to override the default setting.
+    This setting can be overridden by using the
+    [`--log-file=FILE`](rsync.1#dopt) or
+    [`--dparam=logfile=FILE`](rsync.1#dopt) command-line options.  The former
+    overrides all the log-file parameters of the daemon and all module settings.
+    The latter sets the daemon's log file and the default for all the modules,
+    which still allows modules to override the default setting.
 
 0.  `syslog facility`
 
@@ -530,11 +538,12 @@ in the values of parameters.  See that section for details.
     goes into the log file). The default is 1, which allows the client to
     request one level of verbosity.
 
-    This also affects the user's ability to request higher levels of `--info`
-    and `--debug` logging.  If the max value is 2, then no info and/or debug
-    value that is higher than what would be set by `-vv` will be honored by the
-    daemon in its logging.  To see how high of a verbosity level you need to
-    accept for a particular info/debug level, refer to `rsync --info=help` and
+    This also affects the user's ability to request higher levels of
+    [`--info`](rsync.1#opt) and [`--debug`](rsync.1#opt) logging.  If the max
+    value is 2, then no info and/or debug value that is higher than what would be
+    set by `-vv` will be honored by the daemon in its logging.  To see how high
+    of a verbosity level you need to accept for a particular info/debug level,
+    refer to `rsync --info=help` and
     `rsync --debug=help`.  For instance, it takes max-verbosity 4 to be able to
     output debug TIME2 and FLIST3.
 
@@ -562,8 +571,8 @@ in the values of parameters.  See that section for details.
     on the daemon side allow them.  The default is for this parameter to be
     disabled.
 
-    Helpful hint: you probably want to specify "refuse options = delete" for a
-    write-only module.
+    Helpful hint: you probably want to specify "[refuse options](#) = delete"
+    for a write-only module.
 
 0.  `open noatime`
 
@@ -579,7 +588,7 @@ in the values of parameters.  See that section for details.
     opened with O_NOATIME.
 
     When set to Unset (the default) the user controls the setting via
-    `--open-noatime`.
+    [`--open-noatime`](rsync.1#opt).
 
 0.  `list`
 
@@ -630,9 +639,9 @@ in the values of parameters.  See that section for details.
 0.  `fake super`
 
     Setting "fake super = yes" for a module causes the daemon side to behave as
-    if the `--fake-super` command-line option had been specified.  This allows
-    the full attributes of a file to be stored without having to have the
-    daemon actually running as root.  The default is false.
+    if the [`--fake-super`](rsync.1#opt) command-line option had been specified.
+    This allows the full attributes of a file to be stored without having to have
+    the daemon actually running as root.  The default is false.
 
 0.  `filter`
 
@@ -671,20 +680,22 @@ in the values of parameters.  See that section for details.
     The "filter" parameter takes a space-separated list of daemon filter rules,
     though it is smart enough to know not to split a token at an internal space
     in a rule (e.g. "`- /foo  - /bar`" is parsed as two rules).  You may specify
-    one or more merge-file rules using the normal syntax.  Only one "filter"
+    one or more merge-file rules using the [normal
+    syntax](rsync.1#MERGE-FILE_FILTER_RULES).  Only one "filter"
     parameter can apply to a given module in the config file, so put all the
     rules you want in a single parameter.  Note that per-directory merge-file
     rules do not provide as much protection as global rules, but they can be
-    used to make `--delete` work better during a client download operation if
-    the per-dir merge files are included in the transfer and the client
-    requests that they be used.
+    used to make [`--delete`](rsync.1#opt) work better during a client download
+    operation if the per-dir merge files are included in the transfer and the
+    client requests that they be used.
 
 0.  `exclude`
 
     This parameter takes a space-separated list of daemon exclude patterns.  As
-    with the client `--exclude` option, patterns can be qualified with "`- `" or
-    "`+ `" to explicitly indicate exclude/include.  Only one "exclude" parameter
-    can apply to a given module.  See the "filter" parameter for a description
+    with the client [`--exclude`](rsync.1#opt) option, patterns can be qualified
+    with "`- `" or "`+ `" to explicitly indicate exclude/include.  Only one
+    "exclude" parameter can apply to a given module.  See the "[filter](#)"
+    parameter for a description
     of how excluded files affect the daemon.
 
 0.  `include`
@@ -714,10 +725,10 @@ in the values of parameters.  See that section for details.
     that will affect the permissions of all incoming files (files that are
     being received by the daemon).  These changes happen after all other
     permission calculations, and this will even override destination-default
-    and/or existing permissions when the client does not specify `--perms`.
-    See the description of the `--chmod` rsync option and the **chmod**(1)
-    manpage for information on the format of this string.  The default is to
-    change nothing.
+    and/or existing permissions when the client does not specify
+    [`--perms`](rsync.1#opt).  See the description of the
+    [`--chmod`](rsync.1#opt) rsync option and the **chmod**(1) manpage for
+    information on the format of this string.  The default is to change nothing.
 
 0.  `outgoing chmod`
 
@@ -727,8 +738,8 @@ in the values of parameters.  See that section for details.
     sent permissions appear to be different than those stored in the filesystem
     itself.  For instance, you could disable group write permissions on the
     server while having it appear to be on to the clients.  See the description
-    of the `--chmod` rsync option and the **chmod**(1) manpage for information
-    on the format of this string.  The default is to change nothing.
+    of the [`--chmod`](rsync.1#opt) rsync option and the **chmod**(1) manpage for
+    information on the format of this string.  The default is to change nothing.
 
 0.  `auth users`
 
@@ -780,15 +791,16 @@ in the values of parameters.  See that section for details.
 
     >     auth users = , joe:deny, @Some Group:deny, admin:rw, @RO Group:ro
 
-    See the description of the secrets file for how you can have per-user
+    See the description of the "[secrets file](#)" for how you can have per-user
     passwords as well as per-group passwords.  It also explains how a user can
     authenticate using their user password or (when applicable) a group
     password, depending on what rule is being authenticated.
 
-    See also the section entitled "USING RSYNC-DAEMON FEATURES VIA A REMOTE
-    SHELL CONNECTION" in **rsync**(1) for information on how to handle an
-    rsyncd.conf-level username that differs from the remote-shell-level
-    username when using a remote shell to connect to an rsync daemon.
+    See also the section entitled [USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL
+    CONNECTION](rsync.1#USING_RSYNC-DAEMON_FEATURES_VIA_A_REMOTE-SHELL_CONNECTION)
+    in **rsync**(1) for information on how to handle an rsyncd.conf-level
+    username that differs from the remote-shell-level username when using a
+    remote shell to connect to an rsync daemon.
 
 0.  `secrets file`
 
@@ -799,7 +811,8 @@ in the values of parameters.  See that section for details.
     line.  Any line that has a hash (#) as the very first character on the line is
     considered a comment and is skipped.  The passwords can contain any
     characters.  Some operating systems shorten a long password that is typed at
-    the client's prompt.  Use the client's `--password-file` option there.
+    the client's prompt.  Use the client's [`--password-file`](rsync.1#opt)
+    option there.
 
     The use of group-specific lines are only relevant when the module is being
     authorized using a matching "@groupname" rule.  When that happens, the user
@@ -980,17 +993,17 @@ in the values of parameters.  See that section for details.
 0.  `forward lookup`
 
     Controls whether the daemon performs a forward lookup on any hostname
-    specified in a hosts allow/deny setting.  By default this is enabled,
-    allowing the use of an explicit hostname that would not be returned by
-    reverse DNS of the connecting IP.
+    specified in a "[hosts allow](#)" or "[hosts deny](#)" setting.  By default
+    this is enabled, allowing the use of an explicit hostname that would not be
+    returned by reverse DNS of the connecting IP.
 
 0.  `ignore errors`
 
     This parameter tells rsyncd to ignore I/O errors on the daemon when
     deciding whether to run the delete phase of the transfer. Normally rsync
-    skips the `--delete` step if any I/O errors have occurred in order to
-    prevent disastrous deletion due to a temporary resource shortage or other
-    I/O error. In some cases this test is counter productive so you can use
+    skips the [`--delete`](rsync.1#opt) step if any I/O errors have occurred in
+    order to prevent disastrous deletion due to a temporary resource shortage or
+    other I/O error. In some cases this test is counter productive so you can use
     this parameter to turn off this behavior. The default is false.
 
 0.  `ignore nonreadable`
@@ -1012,15 +1025,15 @@ in the values of parameters.  See that section for details.
 0.  `log format`
 
     This parameter allows you to specify the format used for logging file
-    transfers when transfer logging is enabled.  The format is a text string
+    transfers when "[transfer logging](#)" is enabled.  The format is a text string
     containing embedded single-character escape sequences prefixed with a
     percent (%) character.  An optional numeric field width may also be
     specified between the percent and the escape letter (e.g.
     "`%-50n %8l %07p`").  In addition, one or more apostrophes may be specified
     prior to a numerical escape to indicate that the numerical value should be
     made more human-readable.  The 3 supported levels are the same as for the
-    `--human-readable` command-line option, though the default is for
-    human-readability to be off.  Each added apostrophe increases the level
+    [`--human-readable`](rsync.1#opt) command-line option, though the default is
+    for human-readability to be off.  Each added apostrophe increases the level
     (e.g. "`%''l %'b %f`").
 
     The default log format is "`%o %h [%a] %m (%u) %f %l`", and a "`%t [%p] `"
@@ -1038,9 +1051,10 @@ in the values of parameters.  See that section for details.
     - %C the full-file checksum if it is known for the file. For older rsync
       protocols/versions, the checksum was salted, and is thus not a useful
       value (and is not displayed when that is the case). For the checksum to
-      output for a file, either the `--checksum` option must be in-effect or
-      the file must have been transferred without a salted checksum being used.
-      See the `--checksum-choice` option for a way to choose the algorithm.
+      output for a file, either the [`--checksum`](rsync.1#opt) option must be
+      in-effect or the file must have been transferred without a salted checksum
+      being used.  See the [`--checksum-choice`](rsync.1#opt) option for a way to
+      choose the algorithm.
     - %f the filename (long form on sender; no trailing "/")
     - %G the gid of the file (decimal) or "DEFAULT"
     - %h the remote host name (only available for a daemon)
@@ -1060,7 +1074,7 @@ in the values of parameters.  See that section for details.
     - %U the uid of the file (decimal)
 
     For a list of what the characters mean that are output by "%i", see the
-    `--itemize-changes` option in the rsync manpage.
+    [`--itemize-changes`](rsync.1#opt) option in the rsync manpage.
 
 0.  `timeout`
 
@@ -1082,13 +1096,14 @@ in the values of parameters.  See that section for details.
 
     When an option is refused, the daemon prints an error message and exits.
 
-    For example, this would refuse `--checksum` (`-c`) and all the various
-    delete options:
+    For example, this would refuse [`--checksum`](rsync.1#opt) (`-c`) and all the
+    various delete options:
 
     >     refuse options = c delete
 
     The reason the above refuses all delete options is that the options imply
-    `--delete`, and implied options are refused just like explicit options.
+    [`--delete`](rsync.1#opt), and implied options are refused just like explicit
+    options.
 
     The use of a negated match allows you to fine-tune your refusals after a
     wild-card, such as this:
@@ -1111,17 +1126,19 @@ in the values of parameters.  See that section for details.
     >     refuse options = * no-iconv !a !v
 
     As an additional aid (beginning in 3.2.0), refusing (or "`!refusing`") the
-    "a" or "archive"  option also affects all the options that the `--archive`
-    option implies (`-rdlptgoD`), but only if the option  is matched explicitly
-    (not using a wildcard). If you want to do something tricky, you can use
-    "`archive*`" to avoid this side-effect, but keep in mind that no normal
-    rsync client ever sends the actual archive option to the server.
+    "a" or "archive"  option also affects all the options that the
+    [`--archive`](rsync.1#opt) option implies (`-rdlptgoD`), but only if
+    the option is matched explicitly (not using a wildcard). If you want to do
+    something tricky, you can use "`archive*`" to avoid this side-effect, but
+    keep in mind that no normal rsync client ever sends the actual archive
+    option to the server.
 
     As an additional safety feature, the refusal of "delete" also refuses
     `remove-source-files` when the daemon is the sender; if you want the latter
     without the former, instead refuse "`delete-*`" as that refuses all the
-    delete modes without affecting `--remove-source-files`. (Keep in mind that
-    the client's `--delete` option typically results in `--delete-during`.)
+    delete modes without affecting [`--remove-source-files`](rsync.1#opt). (Keep
+    in mind that the client's `--delete` option typically results in
+    [`--delete-during`](rsync.1#opt).)
 
     When un-refusing delete options, you should either specify "`!delete*`" (to
     accept all delete options) or specify a limited set that includes "delete",
@@ -1129,18 +1146,21 @@ in the values of parameters.  See that section for details.
 
     >     refuse options = * !a !delete !delete-during
 
-    ... whereas this accepts any delete option except `--delete-after`:
+    ... whereas this accepts any delete option except
+    [`--delete-after`](rsync.1#opt):
 
     >     refuse options = * !a !delete* delete-after
 
     A note on refusing "compress": it may be better to set the "[dont compress](#)"
-    daemon parameter to "`*`" and ensure that `RSYNC_COMPRESS_LIST=zlib` is set
-    in the environment of the daemon in order to disable compression silently
+    daemon parameter to "`*`" and ensure that
+    [`RSYNC_COMPRESS_LIST=zlib`](rsync.1#RSYNC_COMPRESS_LIST) is set in the
+    environment of the daemon in order to disable compression silently
     instead of returning an error that forces the client to remove the `-z`
     option.
 
     If you are un-refusing the compress option, you may want to match
-    "`!compress*`" if you also want to allow the `--compress-level` option.
+    "`!compress*`" if you also want to allow the
+    [`--compress-level`](rsync.1#opt) option.
 
     Note that the "copy-devices" & "write-devices" options are refused by
     default, but they can be explicitly accepted with "`!copy-devices`" and/or
@@ -1150,26 +1170,30 @@ in the values of parameters.  See that section for details.
     Here are all the options that are not matched by wild-cards:
 
     - `--server`: Required for rsync to even work.
-    - `--rsh`, `-e`: Required to convey compatibility flags to the server.
-    - `--out-format`: This is required to convey output behavior to a remote
-      receiver.  While rsync passes the older alias `--log-format` for
+    - [`--rsh`](rsync.1#opt), `-e`: Required to convey compatibility flags to the
+      server.
+    - [`--out-format`](rsync.1#opt): This is required to convey output behavior to
+      a remote receiver.  While rsync passes the older alias `--log-format` for
       compatibility reasons, this option should not be confused with
-      `--log-file-format`.
+      [`--log-file-format`](rsync.1#opt).
     - `--sender`: Use "[write only](#)" parameter instead of refusing this.
-    - `--dry-run`, `-n`: Who would want to disable this?
-    - `--secluded-args`, `-s`: Is the oldest arg-protection method.
-    - `--from0`, `-0`: Makes it easier to accept/refuse `--files-from` without
-      affecting this helpful modifier.
-    - `--iconv`: This is auto-disabled based on "[charset](#)" parameter.
+    - [`--dry-run`](rsync.1#opt), `-n`: Who would want to disable this?
+    - [`--secluded-args`](rsync.1#opt), `-s`: Is the oldest arg-protection method.
+    - [`--from0`](rsync.1#opt), `-0`: Makes it easier to accept/refuse
+      [`--files-from`](rsync.1#opt) without affecting this helpful modifier.
+    - [`--iconv`](rsync.1#opt): This is auto-disabled based on "[charset](#)"
+      parameter.
     - `--no-iconv`: Most transfers use this option.
-    - `--checksum-seed`: Is a fairly rare, safe option.
-    - `--copy-devices`, `--write-devices`: Are non-wild but also auto-disabled.
+    - [`--checksum-seed`](rsync.1#opt): Is a fairly rare, safe option.
+    - [`--copy-devices`](rsync.1#opt), [`--write-devices`](rsync.1#opt): Are
+      non-wild but also auto-disabled.
 
 0.  `dont compress`
 
     **NOTE:** This parameter currently has no effect except in one instance: if
     it is set to "`*`" then it minimizes or disables compression for all files
-    (for those that don't want to refuse the `--compress` option completely).
+    (for those that don't want to refuse the [`--compress`](rsync.1#opt) option
+    completely).
 
     This parameter allows you to select filenames based on wildcard patterns
     that should not be compressed when pulling files from the daemon (no
@@ -1186,9 +1210,9 @@ in the values of parameters.  See that section for details.
     mid-stream, it will be minimized to reduce the CPU usage as much as
     possible.
 
-    See the `--skip-compress` parameter in the **rsync**(1) manpage for the
-    list of file suffixes that are skipped by default if this parameter is not
-    set.
+    See the [`--skip-compress`](rsync.1#opt) parameter in the **rsync**(1)
+    manpage for the list of file suffixes that are skipped by default if this
+    parameter is not set.
 
 0.  `early exec`, `pre-xfer exec`, `post-xfer exec`
 
@@ -1200,16 +1224,16 @@ in the values of parameters.  See that section for details.
     _not_ displayed if the script returns success.  The other programs cannot
     send any text to the user.  All output except for the `pre-xfer exec`
     stdout goes to the corresponding daemon's stdout/stderr, which is typically
-    discarded.  See the `--no-detach` option for a way to see the daemon's
-    output, which can assist with debugging.
+    discarded.  See the [`--no-detach`](rsync.1#dopt) option for a way to see the
+    daemon's output, which can assist with debugging.
 
     Note that the `early exec` command runs before any part of the transfer
     request is known except for the module name.  This helper script can be
     used to setup a disk mount or decrypt some data into a module dir, but you
-    may need to use `lock file` and `max connections` to avoid concurrency
-    issues.  If the client rsync specified the `--early-input=FILE` option, it
-    can send up to about 5K of data to the stdin of the early script.  The
-    stdin will otherwise be empty.
+    may need to use "[lock file](#)" and "[max connections](#)" to avoid
+    concurrency issues.  If the client rsync specified the
+    [`--early-input=FILE`](rsync.1#opt) option, it can send up to about 5K of
+    data to the stdin of the early script.  The stdin will otherwise be empty.
 
     None of the three commands are set by default.
 
@@ -1295,8 +1319,8 @@ in the values of parameters.  See that section for details.
     partition, each file is copied into place after its transfer instead of
     renamed. The default is the directory of the file that is being updated.
 
-    This parameter works like the `--temp-dir` option. See the **rsync**(1)
-    manpage for more information.
+    This parameter works like the [`--temp-dir`](rsync.1#opt) option. See the
+    **rsync**(1) manpage for more information.
 
 ## CONFIG DIRECTIVES
 
@@ -1386,12 +1410,12 @@ underlying threat model and the per-platform residuals.
     "[strict modes](#)" is disabled), and use a long, high-entropy secret.  To
     refuse the weak MD4/MD5 challenge digests that old clients can negotiate, set
     a floor with "[auth digest](#)" (for example `auth digest = sha512`); see the
-    AUTHENTICATION STRENGTH section below.
+    [AUTHENTICATION STRENGTH](#) section below.
 
 0.  **Encrypt the connection.**
     The daemon protocol authenticates but does **not** encrypt the data stream.
     Do not expose a cleartext daemon to an untrusted network: front it with a TLS
-    proxy (see the SSL/TLS Daemon Setup section below) or run it over ssh.
+    proxy (see the [SSL/TLS Daemon Setup](#) section below) or run it over ssh.
 
 0.  **Keep symlink handling safe.**
     Leave "[munge symlinks](#)" enabled on any writable module (it is the default)
@@ -1414,9 +1438,9 @@ sides support -- `sha512` by default -- but for backward compatibility it falls
 back to `md5` (or `md4` below protocol 30) for a client that advertises no digest
 list, and the digest negotiation is itself unauthenticated.  A daemon that wants
 to require a strong digest can set "[auth digest](#)".  For the best protection,
-run rsync over ssh or a verified TLS transport (`rsync-ssl`), which protects the
-exchange at the transport layer, and use a high-entropy shared secret (which is
-infeasible to brute-force regardless of the digest).
+run rsync over ssh or a verified TLS transport ([`rsync-ssl`](rsync-ssl.1)), which
+protects the exchange at the transport layer, and use a high-entropy shared
+secret (which is infeasible to brute-force regardless of the digest).
 
 Also note that the rsync daemon protocol does not currently provide any
 encryption of the data that is transferred over the connection. Only
@@ -1434,8 +1458,8 @@ the encryption.
 - You should limit the access to the backend-rsyncd port to only allow the
   proxy to connect.  If it is on the same host as the proxy, then configuring
   it to only listen on localhost is a good idea.
-- You should consider turning on the `proxy protocol` rsync-daemon parameter if
-  your proxy supports sending that information.  The examples below assume that
+- You should consider turning on the "[proxy protocol](#)" rsync-daemon parameter
+  if your proxy supports sending that information.  The examples below assume that
   this is enabled.
 
 The rsyncd.conf settings for a proxy on the same host are as follows:
@@ -1537,9 +1561,9 @@ The system daemon normally reads `/etc/rsyncd.conf`. A build configured with
 configuration file is absent. With no path argument the vendor file is
 `/usr/etc/rsyncd.conf`. The fallback is disabled by default.
 
-An explicit `--config` does not fall back. An unprivileged daemon started
-through a remote shell still uses `rsyncd.conf` in the working directory by
-default.
+An explicit [`--config`](rsync.1#dopt) does not fall back. An unprivileged
+daemon started through a remote shell still uses `rsyncd.conf` in the working
+directory by default.
 
 ## SEE ALSO
 

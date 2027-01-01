@@ -19,16 +19,16 @@ that requires ssl connections.
 The script requires that you specify an rsync-daemon arg in the style of either
 `hostname::` (with 2 colons) or `rsync://hostname/`.  The default port used for
 connecting is 874 (one higher than the normal 873) unless overridden in the
-environment.  You can specify an overriding port via `--port` or by including
-it in the normal spot in the URL format, though both of those require your
-rsync version to be at least 3.2.0.
+environment (see [`RSYNC_SSL_PORT`](#)).  You can specify an overriding port via
+[`--port`](rsync.1#opt) or by including it in the normal spot in the URL format,
+though both of those require your rsync version to be at least 3.2.0.
 
 ## OPTIONS
 
 If an arg is a `--type=SSL_TYPE` option, the script will only use
 that particular program to open an ssl connection instead of trying to find an
 openssl, socat or stunnel executable via a simple heuristic (assuming that
-the `RSYNC_SSL_TYPE` environment variable is not set as well -- see below).
+the [`RSYNC_SSL_TYPE`](#) environment variable is not set as well -- see below).
 This option must specify one of `openssl`, `socat` or `stunnel`. The equal sign is
 required for this particular option.  The wrapper's option scan stops at a
 `--` argument: the `--` and everything after it are passed through to rsync
@@ -36,7 +36,7 @@ unchanged, so a `--type=...` token after a `--` is not consumed by the
 wrapper.
 
 All the other options are passed through to the rsync command, so consult the
-**rsync**(1) manpage for more information on how it works.
+[**rsync**(1)](rsync.1) manpage for more information on how it works.
 
 ## ENVIRONMENT VARIABLES
 
