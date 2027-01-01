@@ -55,10 +55,9 @@ Run `make check` from a configured build directory. See the [testsuite README](h
 SETUP
 -----
 
-Rsync normally uses ssh or rsh for communication with remote systems.
-It does not need to be setuid and requires no special privileges for
-installation.  You must, however, have a working ssh or rsh system.
-Using ssh is recommended for its security features.
+Rsync normally uses ssh for communication with remote systems.  You need a
+working ssh setup for that.  Rsync does not need to be setuid and requires no
+special privileges for installation.
 
 Alternatively, rsync can run in "daemon" mode, listening on a socket.
 This is generally used for public file distribution, although

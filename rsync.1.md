@@ -52,7 +52,7 @@ Some of the additional features of rsync are:
 - support for copying hard and soft links, devices, owners, groups, and permissions
 - exclude and exclude-from options similar to GNU tar
 - a CVS exclude mode for ignoring the same files that CVS would ignore
-- can use any transparent remote shell, including ssh or rsh
+- can use ssh or any other transparent remote shell
 - does not require super-user privileges
 - pipelining of file transfers to minimize latency costs
 - support for anonymous or authenticated rsync daemons (ideal for mirroring)
@@ -63,7 +63,7 @@ Rsync copies files either to or from a remote host, or locally on the current
 host.  It does not support copying files between two different remote hosts.
 
 There are two different ways for rsync to contact a remote system: using a
-remote-shell program as the transport (such as ssh or rsh), or by contacting an
+remote-shell program as the transport (usually ssh), or by contacting an
 rsync daemon directly via TCP.  The remote-shell transport is used whenever the
 source or destination path contains a single colon (:) separator after a host
 specification.  In this case, the local rsync process uses the remote
@@ -120,9 +120,8 @@ Note that rsync must be installed on both the source and destination machines.
 
 ## USAGE
 
-You use rsync in a similar way to other file-copying commands such
-as cp and rcp.  You must specify a source and a
-destination, one of which may be remote.
+You use rsync in a similar way to other file-copying commands such as cp and
+scp.  You must specify a source and a destination, one of which may be remote.
 
 Perhaps the best way to explain the syntax is with some examples:
 
