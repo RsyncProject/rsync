@@ -3838,12 +3838,11 @@ sign) if you want the local shell to expand it.
       value (requires [`--owner`](#opt) and super-user privileges).
     - A `g` means the group is different and is being updated to the sender's
       value (requires [`--group`](#opt) and the authority to set the group).
-    - A `u`|`n`|`b` indicates the following information:
-      - `u`  means the access (use) time is different and is being updated to
-	the sender's value (requires [`--atimes`](#opt))
-      - `n` means the create time (newness) is different and is being updated
-	to the sender's value (requires [`--crtimes`](#opt))
-      - `b` means that both the access and create times are being updated
+    - A `u` means the access (use) time is different and is being updated to the
+      sender's value (requires [`--atimes`](#opt)).  An `n` in the same
+      position means the create time (newness) is different and is being updated
+      to the sender's value (requires [`--crtimes`](#opt)).  A `b` there means
+      that both the access and create times are being updated.
     - An `a` means that the ACL information is being changed.
     - An `x` means that the extended attribute information is being changed.
 
