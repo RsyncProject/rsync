@@ -166,6 +166,13 @@ the remote directory's contents into "/dest":
 >     rsync -av host: /dest
 >     rsync -av host::module /dest
 
+If the ssh server of the remote host uses another port, tell ssh about it with
+[`--rsh`](#opt) (`-e`) or set the port for that host in your `~/.ssh/config`
+file.  Rsync does not support `ssh://` URLs and the [`--port`](#opt) option is
+just for rsync daemons:
+
+>     rsync -av -e 'ssh -p 2222' src/ host:dest/
+
 You can also use rsync in local-only mode, where neither the source nor the
 destination names a remote host.  In this case it behaves like an improved copy
 command.
