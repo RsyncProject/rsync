@@ -5552,6 +5552,21 @@ contents and try to work out what is producing it.  The most common cause is
 incorrectly configured shell startup scripts (such as .cshrc or .profile) that
 contain output statements for non-interactive logins.
 
+When you pull files, rsync checks the names that the sender lists and stops if
+one of them looks wrong:
+
+- "rejecting excluded file-list name" means that the sender listed a name that
+  one of your filter rules excludes.  This can happen with
+  [`--relative`](#opt) when a rule also matches a parent directory.  For
+  example, `rsync -aR --exclude=lib host:/src/./lib/A dest/` fails because the
+  rule matches the first `lib`.  Use `--exclude=/lib/A/lib/` to leave out only
+  the second one.
+- "rejecting unrequested file-list name" means that the sender listed a name
+  that you did not ask for.  Check if the server runs a forced command that
+  changes the path or if [`--iconv`](#opt) converts the name to something else.
+
+If you trust the sender, [`--trust-sender`](#opt) turns both checks off.
+
 If you are having trouble debugging filter patterns, then try specifying the
 `-vv` option.  At this level of verbosity rsync will show why each individual
 file is included or excluded.
