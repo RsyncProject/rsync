@@ -145,8 +145,7 @@ To help you get the libraries installed, here are some package install commands
 for various OSes. The commands are split up to correspond with the above items,
 but feel free to combine the package names into a single install, if you like.
 
-- For Debian and Ubuntu (Debian Buster users may want to briefly(?) enable
-  buster-backports to update zstd from 1.3 to 1.4):
+- For Debian and Ubuntu:
 
   > ```bash
   > sudo apt install -y gcc g++ gawk autoconf automake python3-cmarkgfm
@@ -176,7 +175,7 @@ Or run `support/install_deps_ubuntu.sh`
   > python3 -mpip install --user commonmark
   > ```
 
-- For Fedora 33:
+- For Fedora:
 
   > ```bash
   > sudo dnf -y install acl libacl-devel
@@ -236,17 +235,17 @@ Or run `support/install_deps_ubuntu.sh`
   program from a cmd shell):
 
   > ```bat
-  > setup-x86_64 --quiet-mode -P make,gawk,autoconf,automake,gcc-core,python38,python38-pip
+  > setup-x86_64 --quiet-mode -P make,gawk,autoconf,automake,gcc-core,python39,python39-pip
   > setup-x86_64 --quiet-mode -P attr,libattr-devel
+  > setup-x86_64 --quiet-mode -P libxxhash-devel
   > setup-x86_64 --quiet-mode -P libzstd-devel
   > setup-x86_64 --quiet-mode -P liblz4-devel
   > setup-x86_64 --quiet-mode -P libssl-devel
   > setup-x86_64 --quiet-mode -P libidn2-devel
   > ```
 
-  Sometimes cygwin has commonmark packaged and sometimes it doesn't. Now that
-  its python38 has stabilized, you could install python38-commonmark. Or just
-  avoid the issue by running this from a bash shell as your build user:
+  For manpages built from a Git checkout, run this from a bash shell as your
+  build user:
 
   > ```bash
   > python3 -mpip install --user commonmark
@@ -277,7 +276,7 @@ group permissions.) You can change the default user and group for the daemon wit
 the `--with-nobody-user` and `--with-nobody-group` options to `./configure` or
 just override them in your `/etc/rsyncd.conf` file.
 
-As of 2.4.7, rsync uses Eric Troan's popt option-parsing library. A cut-down
+Rsync uses Eric Troan's popt option-parsing library. A cut-down
 copy of a recent release is included in the rsync distribution, and will be used
 if there is no popt library on your build host, or if the `--with-included-popt`
 option is passed to `./configure`.
@@ -314,41 +313,19 @@ filenames explicitly in order to avoid this issue.
 The `.spec` file in `packaging/lsb` can be used for Linux systems that adhere to
 the Linux Standards Base (e.g., RedHat and others).
 
-## HP-UX notes
+## macOS notes
 
-The HP-UX 10.10 "bundled" C compiler seems not to be able to cope with ANSI C.
-You may see this error message in config.log if `./configure` fails:
+Homebrew on Apple Silicon installs packages in `/opt/homebrew`. Tell configure
+where to find them:
 
-```plaintext
-(Bundled) cc: "configure", line 2162: error 1705: Function prototypes are an ANSI feature.
-```
-
-Install gcc or HP's "ANSI/C Compiler".
-
-## Mac OS X notes
-
-Some old versions of Mac OS X (Darwin) have an IPv6 stack but do not completely
-implement the "New Sockets" API. If your build fails, try again after running
-configure with `--disable-ipv6`.
-
-Apple Silicon macs may install packages in a slightly different location and
-require flags. `CFLAGS="-I /opt/homebrew/include" LDFLAGS="-L /opt/homebrew/lib"`
-
-## IBM AIX notes
-
-IBM AIX has a largefile problem with mkstemp. See IBM PR-51921. The workaround
-is to append the following to config.h:
-
-> ```c
-> #ifdef _LARGE_FILES
-> #undef HAVE_SECURE_MKSTEMP
-> #endif
+> ```bash
+> CFLAGS="-I/opt/homebrew/include" LDFLAGS="-L/opt/homebrew/lib" ./configure
 > ```
 
 [1]: https://cyan4973.github.io/xxHash/
 [2]: http://facebook.github.io/zstd/
 [3]: https://lz4.github.io/lz4/
-[4]: https://www.openssl.org/docs/man1.0.2/man3/crypto.html
+[4]: https://docs.openssl.org/master/man7/ossl-guide-libcrypto-introduction/
 [6]: https://download.samba.org/pub/rsync/generated-files/
 [ppa]: https://launchpad.net/~rsyncproject/+archive/ubuntu/rsync
 [ppa-latest]: https://launchpad.net/~rsyncproject/+archive/ubuntu/rsync-latest
