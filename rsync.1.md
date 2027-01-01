@@ -290,10 +290,12 @@ If you must perform
 such a copy, either disable symlinks via `--no-links` or enable the munging of
 symlinks via [`--munge-links`](#opt) (and make sure you use the right local or
 remote option).
-This does not, however, ensure
-that you get a full copy of all the files (since that may not be possible when
-the names overlap); a potentially better solution is to build a safe list of
-filenames and pass it to [`--files-from`](#opt).
+
+This does not, however, ensure that you get a full copy of all the files.  Two
+names that differ only in case, such as `FILE` and `file`, end up as one file
+on such a filesystem.  Rsync does not notice this or warn about it.  To avoid
+that, rename one of them or build a safe list of filenames and pass it to
+[`--files-from`](#opt).
 
 ### Symbolic links
 
