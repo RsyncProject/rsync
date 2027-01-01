@@ -4703,7 +4703,7 @@ sign) if you want the local shell to expand it.
     unchanged.  For example,
     `--nice=remote:5 --nice=remote:idle` requests remote CPU priority 5 and
     remote idle I/O priority.  Later settings replace earlier values for the
-    same component.  `--no-nice` clears all earlier settings.
+    same component.  [`--no-nice`](#opt) clears all earlier settings.
 
     Examples:
 
@@ -4720,6 +4720,10 @@ sign) if you want the local shell to expand it.
 
     If a priority change is unsupported or fails, rsync warns and continues the
     transfer.
+
+0.  `--no-nice`
+
+    Clear all earlier [`--nice`](#opt) settings, such as those from a popt alias.
 
 0.  `--version`, `-V`
 
