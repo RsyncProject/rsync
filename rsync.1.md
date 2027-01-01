@@ -1860,23 +1860,33 @@ sign) if you want the local shell to expand it.
 
 0.  `--preserve-nodump`
 
-    Preserve the native FreeBSD `nodump` flag (`UF_NODUMP`) on regular files
-    and directories. Other source flags are ignored. A flag-only update keeps
-    other destination flags in place and refuses to change `nodump` on a
-    protected object or a regular file with multiple hard links. Replacement
-    files receive `nodump` before installation. A failed flag write prevents
-    installation of that regular file. An existing entry of a different type
-    is not removed to make way for a regular file or directory. A dry run
-    reports differences without changing flags.
+    Copy the FreeBSD `nodump` flag.  It tells **dump**(8) to skip a file or
+    directory.  Rsync does not copy any other file flags.  Use
+    `--no-preserve-nodump` to turn this off.
 
-    This option requires a FreeBSD build with descriptor-based file flag
-    support and a local transfer. Other builds, remote peers and batch modes
-    do not support it. The option cannot be combined with `--backup`,
-    `--backup-dir`, `--inplace`, `--append`, `--append-verify`, `--partial`,
-    `--partial-dir`, `--delay-updates`, `--temp-dir`, `--compare-dest`,
-    `--copy-dest`, `--link-dest`, `--hard-links`, `--fake-super`,
-    `--copy-devices`, `--write-devices`, `--keep-dirlinks`, `--insecure-links`
-    or `--remote-option`. Disable it with `--no-preserve-nodump`.
+    This option has these limits:
+
+    - It needs a FreeBSD build that can set flags through an open file and it
+      works only in a local copy.
+    - If only the flag differs, rsync leaves the other flags of the destination
+      alone.  It refuses to change the flag on a file that other flags protect
+      or that has several hard links.
+    - If rsync cannot set the flag on a new or updated file, it does not put that
+      file in place.
+    - Rsync does not replace an existing item of another type with a file or
+      directory.
+
+    It cannot be combined with:
+
+    - [`--backup`](#opt), [`--backup-dir`](#opt) or [`--hard-links`](#opt)
+    - [`--inplace`](#opt), [`--append`](#opt), [`--append-verify`](#opt),
+      [`--partial`](#opt), [`--partial-dir`](#opt), [`--delay-updates`](#opt) or
+      [`--temp-dir`](#opt)
+    - [`--compare-dest`](#opt), [`--copy-dest`](#opt) or [`--link-dest`](#opt)
+    - [`--copy-devices`](#opt), [`--write-devices`](#opt) or
+      [`--fake-super`](#opt)
+    - [`--keep-dirlinks`](#opt), [`--insecure-links`](#opt),
+      [`--remote-option`](#opt) or batch mode
 
 0.  `--chmod=CHMOD`
 
@@ -2047,33 +2057,54 @@ sign) if you want the local shell to expand it.
 
 0.  `--stream-source`
 
-    Read one explicit local named pipe (FIFO) into a regular file. This option
-    requires a supported Linux build with access to `/proc/self/fd` and uses
-    protocol 31 or newer between the local processes. Remote transfers and
-    symbolic links to the FIFO are not supported.
+    Copy the data that another program writes to a named pipe (FIFO) into a
+    regular file.  You must also give its exact length with
+    [`--stream-size`](#opt).  For example:
 
-    The sender reads the FIFO once using a bounded memory window. It does not
-    spool input to disk. [`--no-whole-file`](#opt) enables delta matching
-    against a readable regular destination file. A matching size and timestamp
-    never skip the transfer. Use one producer and no other readers for the
-    FIFO. Producers must close the writing end to signal EOF.
+    >     mkfifo /tmp/dump
+    >     make-dump > /tmp/dump &
+    >     rsync --stream-source --stream-size=10g /tmp/dump /backup/dump
 
-    The destination file must be absent or regular. If its argument names a
-    directory, the directory must already exist. Rsync receives into a
-    temporary file in the destination directory and renames it into place
-    only after exact input length, EOF, transfer checksum verification and
-    successful application of requested file attributes.
-    Extra data, premature EOF and FIFO timeouts leave any existing destination
-    file in place. A verification failure is not retried. Rsync does not check
-    the producer's exit status.
+    Use one program to write to the FIFO and no other readers.  It must close
+    the FIFO when it is done.  Rsync does not check its exit status.
 
-    In-place and append updates, partial retention, delayed updates, an
-    alternate temporary directory, backups, deletions and batch transfers
-    are not supported. This mode refuses disabling the transfer checksum with
-    [`--checksum-choice=none`](#opt). It also refuses active filters, options that skip
-    transfers, dry runs, listing, alternate basis paths, relative layouts,
-    source lists, remote options, identity changes, ACLs and extended
-    attributes. Set-user-ID, set-group-ID and sticky bits are not copied.
+    Rsync reads the FIFO once and does not store the input on disk first.  It
+    writes to a temporary file in the destination directory.  That file
+    replaces the destination only after the length and checksum are verified
+    and the file attributes are set.  If there is too much or too little data
+    or the wait for it times out, an existing destination file stays as it was.
+    Rsync does not try again after a failed verification.
+
+    The file is always transferred, even if its size and modified time match.
+    Use [`--no-whole-file`](#opt) to send only the differences from an existing
+    destination file.
+
+    This option has these limits:
+
+    - It needs a Linux build that supports it, access to `/proc/self/fd` and
+      protocol 31 or newer.
+    - It takes one local FIFO and one local destination.  The source cannot be
+      a symlink to a FIFO.
+    - The destination must be a regular file or not exist yet.  If you name a
+      directory, it must already exist.
+    - Set-user-ID, set-group-ID and sticky bits are not copied.
+
+    It cannot be combined with:
+
+    - [`--inplace`](#opt), [`--append`](#opt), [`--partial`](#opt),
+      [`--delay-updates`](#opt), [`--temp-dir`](#opt), [`--backup`](#opt) or
+      [`--mkpath`](#opt)
+    - deletions, batch mode, [`--dry-run`](#opt) or [`--list-only`](#opt)
+    - filter rules, [`--files-from`](#opt), [`--relative`](#opt) or options that
+      skip files
+    - [`--fuzzy`](#opt), [`--compare-dest`](#opt), [`--copy-dest`](#opt) or
+      [`--link-dest`](#opt)
+    - [`--acls`](#opt), [`--xattrs`](#opt), [`--chmod`](#opt),
+      [`--fake-super`](#opt) or [`--copy-as`](#opt)
+    - [`--copy-links`](#opt) and the similar options for symlinks and devices
+    - [`--remote-option`](#opt), [`--confine-root`](#opt),
+      [`--open-noatime`](#opt), [`--file-transfer-budget`](#opt) or
+      [`--checksum-choice=none`](#opt)
 
 0.  `--stream-size=SIZE`
 
@@ -3239,58 +3270,70 @@ sign) if you want the local shell to expand it.
 
 0.  `--fuzzy-tree`
 
-    When a regular file is missing, look in other directories under the
-    selected destination for a non-empty, read-only delta basis. An exact
-    basename takes precedence. Competing exact names need a unique best size
-    and path match. For renamed files, rsync considers similar-sized files
-    and prefers a uniquely matching name stem. A sole candidate with the
-    same extension can also be tried. This includes a sole extensionless
-    candidate for an extensionless source.
-    For example, a pull of `new/archive.bin` can reuse blocks from
-    `old/archive.bin` after a directory move. Existing destination, partial,
-    alternate and explicitly requested [`--fuzzy`](#opt) bases take
-    precedence.
+    Speed up the transfer of a file that has moved to another directory.  When a
+    regular file is missing, rsync looks through the whole destination for a
+    similar file and uses its data as the basis.  For example, a pull of
+    `new/archive.bin` can reuse blocks from `old/archive.bin`.
 
-    The candidate supplies bytes only. Rsync reconstructs and verifies the
-    new file normally, even if the candidate has the same size and timestamp.
-    It does not link, clone or rename the candidate or use its permissions as
-    the new file's permissions. Deletions run at their usual times: a file
-    removed before selection is unavailable. As with other delta bases, the
-    sender receives block signatures from the chosen donor.
+    Rsync chooses the basis in this order and uses none if the choice is not
+    clear:
 
-    The receiving side scans once, on its first eligible miss. If it cannot
-    reserve enough file descriptors, it transfers normally without scanning.
-    The scan does not follow symlinks and respects [`--one-file-system`](#opt).
-    An incomplete scan, an ambiguous choice or an unavailable donor leaves
-    the ordinary transfer unchanged. The scan is limited to
-    1,048,576 directory entries, 64 MiB of pathnames and 32 directory levels
-    below the destination root. Each lookup considers at most 512 candidates,
-    whether by exact name or by size. If the group exceeds this limit or the
-    remaining transfer-wide allowance of 1,000,000 candidates, rsync skips
-    the whole group. Protocol 29 does not report every skipped source file.
-    If all donor slots are busy and the receiver stops reporting progress,
-    rsync continues without another tree donor until a slot becomes free.
+    - a basis from the existing destination file, a partial file, an alternate
+      directory or [`--fuzzy`](#opt)
+    - a file with the same name.  If there are several, one of them must be the
+      best match in size and path.
+    - a file of similar size with the same or a similar name, not counting the
+      extension
+    - the only file of similar size with the same extension.  Files without an
+      extension count as having the same one.
 
-    This option requires protocol 29 or newer and a receiver built with
-    descriptor passing and regular-file-only opens (see `rsync -VV`). Daemon
-    and confined receivers refuse live tree lookup. No lookup is made for
-    a single output filename, a dry run, explicit whole-file or in-place
-    transfers, [`--write-devices`](#opt), FIFO input, batch mode, legacy
-    zlib compression or fake-super transfers. Recording a batch does not
-    disable ordinary delta bases. Live tree lookup refuses filters, directory
-    markers and `--files-from`. A relative [`--partial-dir`](#opt) adds a
-    receiver filter and is also refused. [`--delay-updates`](#opt) uses a
-    relative partial directory by default.
-    Local copies ordinarily use whole-file transfers; this option instead
-    selects deltas unless `--whole-file` was explicitly requested. On a
-    remote-shell push, both the initiating client and the remote receiver
-    must understand this option. Use `--no-fuzzy-tree` to turn off a receiver
-    default. A pull does not require a new sender.
-    Sender-side remote options on a pull cannot be combined with this lookup.
-    For a local copy, use `--no-whole-file` if setting `--fuzzy-tree` only
-    through `-M`. On a push that forces protocol 29, specify `--fuzzy-tree`
-    on the initiating command rather than relying on a receiver default or
-    a mixed list of `-M` options.
+    The basis only supplies data.  Rsync builds and verifies the new file as
+    usual, even if the basis has the same size and modified time.  It does not
+    link, clone or rename the basis or copy its permissions.  As with any other
+    basis, the sender receives its block checksums.
+
+    The receiving side scans the destination once, when it finds the first
+    missing file.  The scan has these limits:
+
+    - It does not follow symlinks and it respects [`--one-file-system`](#opt).
+    - It covers up to 1,048,576 directory entries, 64 MiB of pathnames and 32
+      directory levels.
+    - Each file is compared with up to 512 candidates and the whole transfer
+      with up to 1,000,000.  Rsync skips a group of candidates that exceeds
+      either limit.
+    - A file that was deleted before rsync needs it cannot be used.
+    - If the scan is incomplete or rsync runs short of file descriptors, files
+      are transferred as if this option was not set.
+    - If too many basis files are in use and the receiver stops reporting
+      progress, rsync continues without one until a place is free.
+    - Protocol 29 does not report every source file that was skipped.
+
+    It needs protocol 29 or newer and a receiver that was built with descriptor
+    passing and regular-file-only opens (see `rsync -VV`).  On a push through a
+    remote shell, both sides must support this option.  On a pull, the sender
+    can be older.
+
+    Rsync refuses this option with:
+
+    - a daemon or confined receiver
+    - filter rules, [`--skip-dir-with`](#opt) and [`--files-from`](#opt)
+    - a relative [`--partial-dir`](#opt) because it adds a filter rule.
+      [`--delay-updates`](#opt) uses one by default.
+    - options that `-M` sends to the sender on a pull
+
+    Rsync does not look for a basis with:
+
+    - a destination that names a single file
+    - [`--dry-run`](#opt), [`--whole-file`](#opt), [`--inplace`](#opt),
+      [`--write-devices`](#opt) or [`--fake-super`](#opt)
+    - FIFO input, batch mode or the old zlib compression.  Recording a batch
+      does not turn off the other kinds of basis.
+
+    A local copy with this option uses the delta-transfer algorithm unless you
+    specify `--whole-file`.  If you set the option only through `-M`, add
+    `--no-whole-file`.  On a push that forces protocol 29, set the option on the
+    command itself rather than through `-M` or a default on the receiver.  Use
+    `--no-fuzzy-tree` to turn off such a default.
 
 0.  `--compare-dest=DIR`
 
@@ -3340,39 +3383,50 @@ sign) if you want the local shell to expand it.
 
 0.  `--compare-dest-per-dir=DIR`
 
-    For a regular file missing at the destination, look for a readable regular
-    file with the same basename in _DIR_, relative to the file's containing
-    directory. For example, `--compare-dest-per-dir=..` considers
-    `dest/show/episode` for `dest/show/season/episode`. An unchanged match is
-    omitted. If the contents match but the preserved attributes differ, a
-    local copy is made and the source attributes are applied. With delta
-    transfers enabled, a candidate with different contents may serve as the
-    delta basis. This does not change the default permissions for a new file.
-    If the receiver cannot open the selected basis, it reports an error for
-    that file and does not install it.
+    Like [`--compare-dest`](#opt) except that _DIR_ is relative to the directory
+    of each file.  When a regular file is missing in the destination, rsync looks for a
+    file with the same name in _DIR_.  For example, with
+    `--compare-dest-per-dir=..` it checks `dest/show/episode` before it creates
+    `dest/show/season/episode`.
 
-    _DIR_ must be relative. It may start with one or more `..` components
-    followed by ordinary directory names. The containing directory is derived
-    from the destination entry's path, even when it has not yet been created
-    in a dry run. A path that would rise above the destination root has no
-    basis. Candidate paths are resolved below that root. Unavailable or
-    non-regular candidates are omitted. Inspection errors such as a path
-    exceeding the supported length are reported.
+    What happens next depends on the file that rsync finds:
 
-    Up to 20 directories may be specified. Rsync checks them in option order
-    and prefers an unchanged match over a candidate requiring attribute or
-    data changes. Per-directory bases cannot be mixed with rooted alternate
-    destinations or with a different alternate destination mode.
+    - If it is unchanged, rsync does not create the missing file.
+    - If only its attributes differ, rsync copies it locally and sets the
+      attributes of the source file.
+    - If its data differs, rsync can use it as a basis for the delta-transfer
+      algorithm.  A local copy needs [`--no-whole-file`](#opt) for that.  The new
+      file does not take its permissions from the basis.
 
-    This option and `--copy-dest-per-dir` require a local transfer to an
-    existing destination directory and protocol 29 or newer. They are not
-    supported on Cygwin or builds without pinned directory descriptors. They
-    cannot be combined with batch mode, listing, remote options, deletion,
-    source removal, in-place updates, partial or delayed updates, fuzzy
-    matching, checksum matching, source hard-link preservation, fake-super,
-    ACLs, extended attributes, creation times, `--keep-dirlinks`,
-    `--insecure-links` or `--delay-symlinks`. The candidates are part of the
-    live destination tree rather than an immutable snapshot.
+    _DIR_ can start with one or more `..` components, followed by ordinary
+    directory names.  Rsync never looks above the top of the destination.  It
+    ignores anything that is missing or is not a regular file and reports other
+    errors, such as a path that is too long.  If it cannot open the file that it
+    chose, it reports an error and does not create the new one.
+
+    You can use the option up to 20 times.  Rsync checks the directories in that
+    order and prefers an unchanged file over one that needs changes.
+
+    This option and [`--copy-dest-per-dir`](#opt) have these limits:
+
+    - They need a local copy to an existing directory and protocol 29 or newer.
+    - They do not work on Cygwin or on systems without the functions for opening
+      files relative to a directory.
+    - The files that they use can change during the copy because they are part of
+      the destination.
+
+    They cannot be combined with:
+
+    - each other, [`--compare-dest`](#opt), [`--copy-dest`](#opt),
+      [`--link-dest`](#opt), [`--fuzzy`](#opt) or [`--fuzzy-tree`](#opt)
+    - deletions, [`--remove-source-files`](#opt), batch mode,
+      [`--list-only`](#opt) or [`--remote-option`](#opt)
+    - [`--inplace`](#opt), [`--partial`](#opt), [`--delay-updates`](#opt) or
+      [`--checksum`](#opt)
+    - [`--hard-links`](#opt), [`--acls`](#opt), [`--xattrs`](#opt),
+      [`--crtimes`](#opt) or [`--fake-super`](#opt)
+    - [`--keep-dirlinks`](#opt), [`--insecure-links`](#opt) or
+      [`--delay-symlinks`](#opt)
 
 0.  `--copy-dest-per-dir=DIR`
 
