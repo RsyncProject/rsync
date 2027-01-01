@@ -115,7 +115,7 @@ parameters:
 
     This parameter tells the rsync daemon to write its process ID to that file.
     The rsync keeps the file locked so that it can know when it is safe to
-    overwrite an existing file.
+    overwrite an existing file.  The default is to write no such file.
 
     The filename can be overridden by the `--dparam=pidfile=FILE` command-line
     option when starting the daemon.
@@ -354,7 +354,7 @@ in the values of parameters.  See that section for details.
     daemon to do user & group conversions between names & ids.  This script
     is started prior to any chroot being setup, and runs as the daemon user
     (not the transfer user).  You can specify a fully qualified pathname or
-    a program name that is on the $PATH.
+    a program name that is on the $PATH.  The default is to run no program.
 
     The program can be used to do normal user & group lookups without having to
     put any extra files into the chroot area of the module *or* you can do
@@ -462,7 +462,7 @@ in the values of parameters.  See that section for details.
     conversion in a chroot module without extra files in the chroot area, and
     also ensures that name-translation is done in a consistent manner.  If the
     "charset" parameter is not set, the `--iconv` option is refused, just as if
-    "iconv" had been specified via "[refuse options](#)".
+    "iconv" had been specified via "[refuse options](#)".  This is the default.
 
     If you wish to force users to always use `--iconv` for a particular module,
     add "no-iconv" to the "[refuse options](#)" parameter.  Keep in mind that this
@@ -632,7 +632,7 @@ in the values of parameters.  See that section for details.
     Setting "fake super = yes" for a module causes the daemon side to behave as
     if the `--fake-super` command-line option had been specified.  This allows
     the full attributes of a file to be stored without having to have the
-    daemon actually running as root.
+    daemon actually running as root.  The default is false.
 
 0.  `filter`
 
@@ -651,7 +651,8 @@ in the values of parameters.  See that section for details.
     priority.  Anchored patterns are anchored at the root of the module.  To
     prevent access to an entire subtree, for example, "`/secret`", you **must**
     exclude everything in the subtree; the easiest way to do this is with a
-    triple-star pattern like "`/secret/***`".
+    triple-star pattern like "`/secret/***`".  None of these parameters are set
+    by default.
 
     The filter chain matches the **logical name** of each item relative to the
     module root, not the physical file it resolves to.  It is a visibility and
@@ -715,7 +716,8 @@ in the values of parameters.  See that section for details.
     permission calculations, and this will even override destination-default
     and/or existing permissions when the client does not specify `--perms`.
     See the description of the `--chmod` rsync option and the **chmod**(1)
-    manpage for information on the format of this string.
+    manpage for information on the format of this string.  The default is to
+    change nothing.
 
 0.  `outgoing chmod`
 
@@ -726,7 +728,7 @@ in the values of parameters.  See that section for details.
     itself.  For instance, you could disable group write permissions on the
     server while having it appear to be on to the clients.  See the description
     of the `--chmod` rsync option and the **chmod**(1) manpage for information
-    on the format of this string.
+    on the format of this string.  The default is to change nothing.
 
 0.  `auth users`
 
@@ -989,21 +991,21 @@ in the values of parameters.  See that section for details.
     skips the `--delete` step if any I/O errors have occurred in order to
     prevent disastrous deletion due to a temporary resource shortage or other
     I/O error. In some cases this test is counter productive so you can use
-    this parameter to turn off this behavior.
+    this parameter to turn off this behavior. The default is false.
 
 0.  `ignore nonreadable`
 
     This tells the rsync daemon to completely ignore files that are not
     readable by the user. This is useful for public archives that may have some
     non-readable files among the directories, and the sysadmin doesn't want
-    those files to be seen at all.
+    those files to be seen at all. The default is false.
 
 0.  `transfer logging`
 
     This parameter enables per-file logging of downloads and uploads in a
     format somewhat similar to that used by ftp daemons.  The daemon always
     logs the transfer at the end, so if a transfer is aborted, no mention will
-    be made in the log file.
+    be made in the log file.  The default is false.
 
     If you want to customize the log lines, see the "[log format](#)" parameter.
 
@@ -1213,6 +1215,8 @@ in the values of parameters.  See that section for details.
     can send up to about 5K of data to the stdin of the early script.  The
     stdin will otherwise be empty.
 
+    None of the three commands are set by default.
+
     Note that the `post-xfer exec` command is still run even if one of the
     other scripts returns an error code. The `pre-xfer exec` command will _not_
     be run, however, if the `early exec` command fails.
@@ -1293,7 +1297,7 @@ in the values of parameters.  See that section for details.
     Specifies a directory that rsync should use for temporary files created
     during the transfer of updated files. If that directory is on a different
     partition, each file is copied into place after its transfer instead of
-    renamed.
+    renamed. The default is the directory of the file that is being updated.
 
     This parameter works like the `--temp-dir` option. See the **rsync**(1)
     manpage for more information.
