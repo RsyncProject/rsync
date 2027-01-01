@@ -67,11 +67,8 @@ authentication and access control are available.
 To install rsync, first run the "configure" script.  This will create a
 Makefile and config.h appropriate for your system.  Then type "make".
 
-Note that on some systems you will have to force configure not to use
-gcc because gcc may not support some features (such as 64 bit file
-offsets) that your system may support.  Set the environment variable CC
-to the name of your native compiler before running configure in this
-case.
+To build with a particular compiler, set the environment variable CC to
+its name before running configure.
 
 Once built put a copy of rsync in your search path on the local and
 remote systems (or use "make install").  That's it!

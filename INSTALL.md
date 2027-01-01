@@ -9,9 +9,9 @@ libraries that you may want to install to build rsync with the maximum features
 
 ## Ubuntu users: skip the build, use the PPA
 
-If you are on a currently supported Ubuntu series (jammy 22.04 LTS, noble 24.04
-LTS, questing 25.10, resolute 26.04 LTS) and just want the latest upstream
-rsync, the rsync project maintains a Launchpad PPA that tracks stable releases:
+If you are on a currently supported Ubuntu LTS (jammy 22.04, noble 24.04 or
+resolute 26.04) and just want the latest upstream rsync, the rsync project
+maintains a Launchpad PPA that tracks stable releases:
 
 > ```bash
 > sudo add-apt-repository ppa:rsyncproject/rsync
@@ -120,6 +120,8 @@ development library adds lz4 compression as an available compression algorithm.
 The [openssl crypto library][4] provides some hardware accelerated checksum
 algorithms for MD4 and MD5. Installing this development library makes rsync use
 the (potentially) faster checksum routines when computing MD4 & MD5 checksums.
+It also adds the SHA-1, SHA-256 and SHA-3 checksums and lets daemon logins use
+SHA-1, SHA-256 and SHA-512 instead of MD5.
 
 When available, `pkg-config` supplies the OpenSSL compiler and linker flags,
 including private dependencies needed for static linking. It is optional:
@@ -206,15 +208,18 @@ Or run `support/install_deps_ubuntu.sh`
   release. Check [SUSE Package Hub](https://packagehub.suse.com/) for optional
   libraries and Markdown renderers not supplied by the enabled modules.
 
-- For FreeBSD (this assumes that the python3 version is 3.7):
+- For FreeBSD:
 
   > ```bash
-  > sudo pkg install -y autotools python3 py37-CommonMark
+  > sudo pkg install -y autotools m4 python3
   > sudo pkg install -y xxhash
   > sudo pkg install -y zstd
   > sudo pkg install -y liblz4
   > sudo pkg install -y libidn2
   > ```
+
+  For manpages built from a Git checkout, also install the commonmark package
+  for your python3 version. `pkg search -i commonmark` shows its name.
 
 - For macOS:
 
@@ -268,9 +273,9 @@ directory and other parameters using options to `./configure`. To see them, use:
 Configure tries to figure out if the local system uses group "nobody" or
 "nogroup" by looking in the `/etc/group` file. (This is only used for the
 default group of an rsync daemon, which attempts to run with "nobody" user and
-group permissions.) You can change the default user and group for the daemon by
-editing the NOBODY_USER and NOBODY_GROUP defines in `config.h`, or just override
-them in your `/etc/rsyncd.conf` file.
+group permissions.) You can change the default user and group for the daemon with
+the `--with-nobody-user` and `--with-nobody-group` options to `./configure` or
+just override them in your `/etc/rsyncd.conf` file.
 
 As of 2.4.7, rsync uses Eric Troan's popt option-parsing library. A cut-down
 copy of a recent release is included in the rsync distribution, and will be used
@@ -287,10 +292,9 @@ current git branch name, start with a pristine `git checkout` and run
 will cause a fresh build dir to spring into existence along with a special
 Makefile symlink that allows you to run `make` and `./configure` from the source
 dir (the `build` dir gets auto switched based on branch). This is helpful when
-using the branch-from-patch and patch-update scripts to maintain the official
-rsync patches. If you ever need to build from a "detached head" git position
-then you'll need to manually chdir into the build dir to run make. I also like
-to create 2 more symlinks in the source dir:
+you work on several branches. If you ever need to build from a "detached head"
+git position then you'll need to manually chdir into the build dir to run make.
+You can also create 2 more symlinks in the source dir:
 `ln -s build/rsync . ; ln -s build/testtmp .`
 
 ## Make compatibility
@@ -307,9 +311,8 @@ filenames explicitly in order to avoid this issue.
 
 ## RPM notes
 
-Under packaging you will find `.spec` files for several distributions. The
-`.spec` file in `packaging/lsb` can be used for Linux systems that adhere to the
-Linux Standards Base (e.g., RedHat and others).
+The `.spec` file in `packaging/lsb` can be used for Linux systems that adhere to
+the Linux Standards Base (e.g., RedHat and others).
 
 ## HP-UX notes
 
@@ -324,11 +327,9 @@ Install gcc or HP's "ANSI/C Compiler".
 
 ## Mac OS X notes
 
-Some versions of Mac OS X (Darwin) seem to have an IPv6 stack, but do not
-completely implement the "New Sockets" API.
-
-[This site][5] says that Apple started to support IPv6 in 10.2 (Jaguar). If your
-build fails, try again after running configure with `--disable-ipv6`.
+Some old versions of Mac OS X (Darwin) have an IPv6 stack but do not completely
+implement the "New Sockets" API. If your build fails, try again after running
+configure with `--disable-ipv6`.
 
 Apple Silicon macs may install packages in a slightly different location and
 require flags. `CFLAGS="-I /opt/homebrew/include" LDFLAGS="-L /opt/homebrew/lib"`
@@ -348,7 +349,6 @@ is to append the following to config.h:
 [2]: http://facebook.github.io/zstd/
 [3]: https://lz4.github.io/lz4/
 [4]: https://www.openssl.org/docs/man1.0.2/man3/crypto.html
-[5]: http://www.ipv6.org/impl/mac.html
 [6]: https://download.samba.org/pub/rsync/generated-files/
 [ppa]: https://launchpad.net/~rsyncproject/+archive/ubuntu/rsync
 [ppa-latest]: https://launchpad.net/~rsyncproject/+archive/ubuntu/rsync-latest

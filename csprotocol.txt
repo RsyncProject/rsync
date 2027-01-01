@@ -24,7 +24,7 @@ protocol has a subprotocol value of 0, a missing subprotocol value is
 assumed to be 0 for any protocol prior to 30.  It is considered a fatal
 error for protocol 30 and above to omit it.  It is considered a fatal
 error for protocol 32 and above to omit the digest name list (currently
-31 is the newest protocol).
+33 is the newest protocol).
 
 The daemon expects to see a similar greeting line back from the client.
 Once received, the daemon follows the opening line with a free-format
@@ -49,9 +49,11 @@ must respond with:
   <user> <response>
 
 The <user> is the username they claim to be. The <response> is the
-base64 form of the digest hash of the challenge+password string. The
-chosen digest method is the most preferred client method that is also in
-the server's list.  If no digest list was explicitly provided, the side
+base64 form (without "=" padding) of the digest hash of the password
+followed by the challenge. Each side picks its own most preferred digest
+method that is also in the other side's list.  Both lists must use the
+order that rsync uses or the two sides can pick different methods.  If no
+digest list was explicitly provided, the side
 expecting a list assumes the other side provided either the single name
 "md5" (for a negotiated protocol 30 or 31), or the single name "md4"
 (for an older protocol).
@@ -90,6 +92,16 @@ stay tuned (or write it yourself!).
 
 ------------
 Protocol version changes
+
+33	(2026-09-21, 3.5.1)
+
+	Added a count of the 4 KiB blocks touched to the --stats data.
+	The greeting and module handling did not change.
+
+32	(2025-01-15, 3.4.0)
+
+	The list of digest names on the greeting line became mandatory.
+	The version was raised to make unpatched servers easier to spot.
 
 31	(2013-09-28, 3.1.0)
 
