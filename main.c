@@ -816,7 +816,7 @@ static char *get_local_name(struct file_list *flist, char *dest_path)
 #ifdef SUPPORT_FUZZY_TREE
 			/* Only an explicitly selected, existing destination directory
 			 * can be searched. A single output filename does not grant its parent. */
-			if (fuzzy_tree && do_xfers && !dry_run && whole_file <= 0 && !inplace
+			if (fuzzy_tree && do_xfers && !dry_run && whole_file <= 0
 			 && do_compression != CPRES_ZLIB
 			 && !stream_source && !write_devices && !read_batch && !write_batch
 			 && am_root >= 0 && !filter_list.head && !daemon_filter_list.head)
