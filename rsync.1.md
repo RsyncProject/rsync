@@ -2218,11 +2218,10 @@ sign) if you want the local shell to expand it.
     a negotiation between the client and the server as follows:
 
     When both sides of the transfer are at least 3.2.0 (released June 2020),
-    each side chooses its own
-    most-preferred algorithm that also appears in the peer's list.  Both sides
-    order their lists strongest-first, so they converge on the strongest mutual
-    choice.  If no common checksum choice is found, rsync exits with
-    an error.  If the remote rsync is too old to support checksum negotiation,
+    rsync chooses the first algorithm in the client's list of choices that is
+    also in the server's list of choices.  If no common checksum choice is
+    found, rsync exits with an error.
+    If the remote rsync is too old to support checksum negotiation,
     a value is chosen based on the protocol version (which chooses between MD5
     and various flavors of MD4 based on protocol age).
 
@@ -3340,11 +3339,10 @@ sign) if you want the local shell to expand it.
     version.
 
     When both sides of the transfer are at least 3.2.0 (June 2020),
-    each side chooses its own
-    most-preferred algorithm that also appears in the peer's list.  Both sides
-    order their lists strongest-first, so they converge on the strongest mutual
-    choice.  If no common compress choice is found, rsync exits with
-    an error.  If the remote rsync is too old to support checksum negotiation,
+    rsync chooses the first algorithm in the client's list of choices that is
+    also in the server's list of choices.  If no common compress choice is
+    found, rsync exits with an error.
+    If the remote rsync is too old to support compression negotiation,
     its list is assumed to be "zlib".
 
     The default order can be customized by setting the environment variable
