@@ -1661,6 +1661,11 @@ static BOOL fuzzy_tree_has_selection_rules(void)
 	return filter_list.head || cvs_exclude || files_from || skip_dir_marker;
 }
 
+static BOOL fuzzy_tree_has_unsupported_rules(void)
+{
+	return files_from || skip_dir_marker;
+}
+
 static BOOL fuzzy_tree_sender_filtered(void)
 {
 	return fuzzy_tree_has_selection_rules() || (partial_dir && *partial_dir != '/');
@@ -1726,7 +1731,6 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	int opt, want_dest_type;
 	int orig_protect_args = protect_args;
 	int inherited_fuzzy_tree = fuzzy_tree;
-	BOOL inherited_tree_rules = am_server && local_server && fuzzy_tree_sender_filtered();
 	int check_fuzzy_tree;
 
 	if (argc == 0) {
@@ -2615,9 +2619,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 	}
 #endif
 	check_fuzzy_tree = fuzzy_tree_requested();
-	if (check_fuzzy_tree && (inherited_tree_rules || fuzzy_tree_has_selection_rules()
-	 || live_fuzzy_tree == TREE_FILTERED)) {
-		strlcpy(err_buf, "--fuzzy-tree cannot be combined with filters, --files-from or directory markers\n", sizeof err_buf);
+	if (check_fuzzy_tree && fuzzy_tree_has_unsupported_rules()) {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with --files-from or directory markers\n", sizeof err_buf);
 		goto cleanup;
 	}
 	if (am_daemon && module_id >= 0
@@ -3210,8 +3213,8 @@ int parse_arguments(int *argc_p, const char ***argv_p)
 		goto cleanup;
 	}
 	/* Other options can add receiver rules after the initial parse guard. */
-	if (check_fuzzy_tree && (filter_list.head || (partial_dir && *partial_dir != '/'))) {
-		strlcpy(err_buf, "--fuzzy-tree cannot be combined with receiver filters\n", sizeof err_buf);
+	if (check_fuzzy_tree && partial_dir && *partial_dir != '/') {
+		strlcpy(err_buf, "--fuzzy-tree cannot be combined with a relative --partial-dir\n", sizeof err_buf);
 		goto cleanup;
 	}
 

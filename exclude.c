@@ -859,6 +859,9 @@ static BOOL setup_merge_file(int mergelist_num, filter_rule *ex,
 
 struct local_filter_state {
 	int mergelist_cnt;
+	char saved_dirbuf[MAXPATHLEN+1];
+	unsigned int saved_dirbuf_len;
+	int saved_dirbuf_depth;
 	filter_rule_list mergelists[1];
 };
 
@@ -870,6 +873,14 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 {
 	struct local_filter_state *push;
 	int i;
+	size_t extra = mergelist_cnt > 1 ? (mergelist_cnt-1) * sizeof (filter_rule_list) : 0;
+
+	push = (struct local_filter_state *)new_array(char,
+			  sizeof (struct local_filter_state) + extra);
+	push->mergelist_cnt = mergelist_cnt;
+	memcpy(push->saved_dirbuf, dirbuf, sizeof dirbuf);
+	push->saved_dirbuf_len = dirbuf_len;
+	push->saved_dirbuf_depth = dirbuf_depth;
 
 	set_filter_dir(dir, dirlen);
 	if (DEBUG_GTE(FILTER, 2)) {
@@ -878,15 +889,10 @@ void *push_local_filters(const char *dir, unsigned int dirlen)
 	}
 
 	if (!mergelist_cnt) {
-		/* No old state to save and no new merge files to push. */
-		return NULL;
+		/* No old merge state to save and no new merge files to push. */
+		return (void*)push;
 	}
 
-	push = (struct local_filter_state *)new_array(char,
-			  sizeof (struct local_filter_state)
-			+ (mergelist_cnt-1) * sizeof (filter_rule_list));
-
-	push->mergelist_cnt = mergelist_cnt;
 	for (i = 0; i < mergelist_cnt; i++) {
 		const filter_rule *ex = mergelist_parents[i];
 		if (!ex)
@@ -993,6 +999,9 @@ void pop_local_filters(void *mem)
 		memcpy(lp, &pop->mergelists[i], sizeof (filter_rule_list));
 	}
 
+	memcpy(dirbuf, pop->saved_dirbuf, sizeof dirbuf);
+	dirbuf_len = pop->saved_dirbuf_len;
+	dirbuf_depth = pop->saved_dirbuf_depth;
 	free(pop);
 }
 
