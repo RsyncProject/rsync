@@ -2703,17 +2703,13 @@ option and the path.  Your shell might not expand the tilde otherwise.
     filter/exclude files, these patterns are split on whitespace.  See the
     **cvs**(1) manual for more information.
 
-    If you're combining `-C` with your own [`--filter`](#opt) rules, you should
-    note that these CVS excludes are appended at the end of your own rules,
-    regardless of where the `-C` was placed on the command-line.  This makes
-    them a lower priority than any rules you specified explicitly.  If you want
-    to control where these CVS excludes get inserted into your filter rules,
-    you should omit the `-C` as a command-line option and use a combination of
-    [`--filter=:C`](#opt) and [`--filter=-C`](#opt) (either on your
-    command-line or by putting the ":C" and "-C" rules into a filter file with
-    your other rules).  The first option turns on the per-directory scanning
-    for the .cvsignore file.  The second option does a one-time import of the
-    CVS excludes mentioned above.
+    The CVS excludes come after all your own [`--filter`](#opt) rules, wherever
+    you put `-C` on the command line.  Your own rules therefore win.  To put the
+    CVS excludes somewhere else, leave out `-C` and use these two rules instead,
+    either on the command line or in a filter file (as ":C" and "-C"):
+
+    - [`--filter=:C`](#opt) reads the .cvsignore file in each directory.
+    - [`--filter=-C`](#opt) adds all the other CVS excludes mentioned above.
 
 0.  `--filter=RULE`, `-f`
 
@@ -4562,52 +4558,35 @@ The options allowed when starting an rsync daemon are as follows:
 
 ## FILTER RULES
 
-The filter rules allow for custom control of several aspects of how files are
-handled:
+Filter rules control:
 
-- Control which files the sending side puts into the file list that describes
-  the transfer hierarchy
-- Control which files the receiving side protects from deletion when the file
-  is not in the sender's file list
-- Control which extended attribute names are skipped when copying xattrs
+- which files the sending side puts into the file list
+- which files the receiving side protects from deletion
+- which extended attributes are copied
 
-The rules are either directly specified via option arguments or they can be
-read in from one or more files.  The filter-rule files can even be a part of
-the hierarchy of files being copied, affecting different parts of the tree in
-different ways.
+You can give the rules as options or read them from files.  Such a file can also
+be part of the tree that you copy and only apply to its own directory and the
+directories below it.
 
 ### SIMPLE INCLUDE/EXCLUDE RULES
 
-We will first cover the basics of how include & exclude rules affect what files
-are transferred, ignoring any deletion side-effects.  Filter rules mainly
-affect the contents of directories that rsync is "recursing" into, but they can
-also affect a top-level item in the transfer that was specified as an argument.
+This section explains which files rsync transfers.  See [FILTER RULES WHEN
+DELETING](#) for the effect on deletions.
 
-The default for any unmatched file/directory is for it to be included in the
-transfer, which puts the file/directory into the sender's file list.  The use of an
-exclude rule causes one or more matching files/directories to be left out of the
-sender's file list.  An include rule can be used to limit the effect of an
-exclude rule that is matching too many files.
+Rsync transfers every file and directory that no rule matches.  An exclude rule
+leaves out what it matches.  An include rule keeps something that a later
+exclude rule would leave out.  The rules apply to everything in the directories
+that rsync goes through and also to the source arguments themselves.
 
-The order of the rules is important because the first rule that matches is the
-one that takes effect.  Thus, if an early rule excludes a file, no include rule
-that comes after it can have any effect. This means that you must place any
-include overrides somewhere prior to the exclude that it is intended to limit.
+The order is important because the first rule that matches wins.  Put an include
+rule before the exclude rule that it is an exception to.
 
-When a directory is excluded, all its contents and sub-contents are also
-excluded.  The sender doesn't scan through any of it at all, which can save a
-lot of time when skipping large unneeded sub-trees.
-
-It is also important to understand that the include/exclude rules are applied
-to every file and directory that the sender is recursing into. Thus, if you
-want a particular deep file to be included, you have to make sure that none of
-the directories that must be traversed on the way down to that file are
-excluded or else the file will never be discovered to be included. As an
-example, if the directory "`a/path`" was given as a transfer argument and you
-want to ensure that the file "`a/path/down/deep/wanted.txt`" is a part of the
-transfer, then the sender must not exclude the directories "`a/path`",
-"`a/path/down`", or "`a/path/down/deep`" as it makes its way scanning through
-the file tree.
+If a directory is excluded, rsync does not look inside it.  This saves a lot of
+time for a large tree that you do not need.  It also means that you cannot
+include a file if one of the directories above it is excluded.  For example, you
+copy the directory "`a/path`" and want the file "`a/path/down/deep/wanted.txt`".
+This only works if no rule excludes "`a/path`", "`a/path/down`" or
+"`a/path/down/deep`".
 
 To copy just one deep directory, it is simplest to name it with
 [`--relative`](#opt).  The "`/./`" marks where the copied path starts:
@@ -4620,20 +4599,15 @@ out the directories that end up empty:
 
 >     rsync -am --include='*/' --include='/a/path/down/deep/**' --exclude='*' src/ dest/
 
-When you are working on the rules, it can be helpful to ask rsync to tell you
-what is being excluded/included and why.  Specifying [`--debug=FILTER`](#opt) or
-(when pulling files) [`-M--debug=FILTER`](#opt--remote-option) turns on level 1
-of the FILTER debug information that will output a message any time that a file
-or directory is included or excluded and which rule it matched.  Beginning in
-3.2.4 it will also warn if a filter rule has trailing whitespace, since an exclude of "foo "
-(with a trailing space) will not exclude a file named "foo".
+To find out why a file is included or excluded, use [`--debug=FILTER`](#opt) or,
+when you pull files, [`-M--debug=FILTER`](#opt--remote-option).  Rsync then
+prints a message with the rule for each file or directory that a rule matches.
+Since 3.2.4 it also warns if a rule ends with a space because an exclude of
+"foo " does not exclude a file named "foo".
 
-Exclude and include rules can specify wildcard [PATTERN MATCHING RULES](#)
-(similar to shell wildcards) that allow you to match things like a file suffix
-or a portion of a filename.
-
-A rule can be limited to only affecting a directory by putting a trailing slash
-onto the filename.
+A rule can have wildcards as in a shell, for example to match all files with the
+same suffix.  See [PATTERN MATCHING RULES](#).  A rule with a slash at its end
+only matches directories.
 
 ### SIMPLE INCLUDE/EXCLUDE EXAMPLE
 
@@ -4647,25 +4621,23 @@ With the following file tree created on the sending side:
 >     mkdir x/z/
 >     touch x/z/file.txt
 
-Then the following rsync command will transfer the file "`x/y/file.txt`" and
-the directories needed to hold it, resulting in the path "`/tmp/x/y/file.txt`"
-existing on the remote host:
+This command transfers the file "`x/y/file.txt`" and the directories that it
+needs.  The remote host gets "`/tmp/x/y/file.txt`":
 
 >     rsync -ai -f'+ x/' -f'+ x/y/' -f'+ x/y/file.txt' -f'- *' x host:/tmp/
 
-Aside: this copy could also have been accomplished using the [`-R`](#opt)
-option (though the 2 commands behave differently if deletions are enabled):
+You can also use [`-R`](#opt) for this but the two commands differ if you use a
+delete option:
 
 >     rsync -aiR x/y/file.txt host:/tmp/
 
-The following command does not need an include of the "x" directory because it
-is not a part of the transfer (note the trailing slash).  Running this command
-would copy just "`/tmp/x/file.txt`" because the "y" and "z" directories get excluded:
+The next command does not need an include rule for "x".  Because of the trailing
+slash, "x" itself is not part of the transfer.  The command only copies
+"`/tmp/x/file.txt`" because the last rule excludes the directories "y" and "z":
 
 >     rsync -ai -f'+ file.txt' -f'- *' x/ host:/tmp/x/
 
-This command would omit the zzz.txt file while copying "x" and everything else
-it contains:
+This command copies "x" and everything in it except zzz.txt:
 
 >     rsync -ai -f'- zzz.txt' x host:/tmp/
 
@@ -4703,59 +4675,44 @@ similar) could be used instead of the filter options above.
 
 ### FILTER RULES IN DEPTH
 
-Rsync supports old-style include/exclude rules and new-style filter rules.  The
-older rules are specified using [`--include`](#opt) and [`--exclude`](#opt) as
-well as the [`--include-from`](#opt) and [`--exclude-from`](#opt). These are
-limited in behavior but they don't require a "-" or "+" prefix.  An old-style
-exclude rule is turned into a "`- name`" filter rule (with no modifiers) and an
-old-style include rule is turned into a "`+ name`" filter rule (with no
-modifiers).
-
-Rsync builds an ordered list of filter rules as specified on the command-line
-and/or read-in from files.  New style filter rules have the following syntax:
+A filter rule has this form:
 
 >     RULE [PATTERN_OR_FILENAME]
 >     RULE,MODIFIERS [PATTERN_OR_FILENAME]
 
-You have your choice of using either short or long RULE names, as described
-below.  If you use a short-named rule, the ',' separating the RULE from the
-MODIFIERS is optional.  The PATTERN or FILENAME that follows (when present)
-must come after either a single space or an underscore (\_). Any additional
-spaces and/or underscores are considered to be a part of the pattern name.
-Here are the available rule prefixes:
+RULE is one of the long or short names below.  The comma is optional after a
+short name.  Put exactly one space or underscore (\_) in front of the pattern or
+filename.  Any more of them are a part of the name.
 
-0.  `exclude, '-'` specifies an exclude pattern that (by default) is both a
+0.  `exclude, '-'` excludes what the pattern matches.  By default this is both a
     `hide` and a `protect`.
-0.  `include, '+'` specifies an include pattern that (by default) is both a
+0.  `include, '+'` includes what the pattern matches.  By default this is both a
     `show` and a `risk`.
-0.  `merge, '.'` specifies a merge-file on the client side to read for more
-    rules.
-0.  `dir-merge, ':'` specifies a per-directory merge-file.  Using this kind of
-    filter rule requires that you trust the sending side's filter checking, so
-    it has the side-effect mentioned under the [`--trust-sender`](#opt) option.
-0.  `hide, 'H'` specifies a pattern for hiding files from the transfer.
-    Equivalent to a sender-only exclude, so `-f'H foo'` could also be specified
-    as `-f'-s foo'`.
-0.  `show, 'S'` files that match the pattern are not hidden. Equivalent to a
-    sender-only include, so `-f'S foo'` could also be specified as `-f'+s
-    foo'`.
-0.  `protect, 'P'` specifies a pattern for protecting files from deletion.
-    Equivalent to a receiver-only exclude, so `-f'P foo'` could also be
-    specified as `-f'-r foo'`.
-0.  `risk, 'R'` files that match the pattern are not protected. Equivalent to a
-    receiver-only include, so `-f'R foo'` could also be specified as `-f'+r
-    foo'`.
-0.  `clear, '!'` clears the current include/exclude list (takes no argument)
+0.  `merge, '.'` reads more rules from a file on the client side.
+0.  `dir-merge, ':'` reads more rules from a file in each directory.  You have to
+    trust the filter checks of the sending side if you use this rule.  It has the
+    side effect that is explained under [`--trust-sender`](#opt).
+0.  `hide, 'H'` leaves matching files out of the transfer.  This is an exclude rule
+    for only the sending side.  `-f'H foo'` is the same as `-f'-s foo'`.
+0.  `show, 'S'` does not hide matching files.  This is an include rule for only the
+    sending side.  `-f'S foo'` is the same as `-f'+s foo'`.
+0.  `protect, 'P'` protects matching files from deletion.  This is an exclude rule
+    for only the receiving side.  `-f'P foo'` is the same as `-f'-r foo'`.
+0.  `risk, 'R'` does not protect matching files.  This is an include rule for only
+    the receiving side.  `-f'R foo'` is the same as `-f'+r foo'`.
+0.  `clear, '!'` clears the current list of rules.  It takes no argument.
 
-When rules are being read from a file (using merge or dir-merge), empty lines
-are ignored, as are whole-line comments that start with a '`#`' or a '`;`'
-(filename rules that contain one of these characters are unaffected).
+Rsync keeps all the rules in one list in the order that you give them.  Each
+[`--filter`](#opt), [`--include`](#opt) and [`--exclude`](#opt) option adds one
+rule.  To add several, repeat the option or put the rules into a file.
 
-Note also that the [`--filter`](#opt), [`--include`](#opt), and
-[`--exclude`](#opt) options take one rule/pattern each.  To add multiple ones,
-you can repeat the options on the command-line, use the merge-file syntax of
-the [`--filter`](#opt) option, or the [`--include-from`](#opt) /
-[`--exclude-from`](#opt) options.
+A file for a merge or dir-merge rule has one rule on each line.  Rsync ignores
+empty lines and lines that start with '`#`' or '`;`'.
+
+[`--include`](#opt), [`--exclude`](#opt), [`--include-from`](#opt) and
+[`--exclude-from`](#opt) are older and simpler.  They take a pattern without "-"
+or "+" and turn it into the rule "`+ PATTERN`" or "`- PATTERN`" without
+modifiers.
 
 ### PATTERN MATCHING RULES
 
@@ -5101,37 +5058,25 @@ one of these commands:
 
 ## TRANSFER RULES
 
-In addition to the [FILTER RULES](#) that affect the recursive file scans that
-generate the file list on the sending and (when deleting) receiving sides,
-there are transfer rules. These rules affect which files the generator decides
-need to be transferred without the side effects of an exclude filter rule.
-Most transfer rules affect only files and never directories.  The exceptions are
-[`--ignore-non-existing`](#opt) and [`--ignore-non-existing-directory`](#opt).
-They also skip directories that do not exist on the receiving side.
+A transfer rule tells rsync not to transfer a file.  Unlike a file that a
+[filter rule](#FILTER_RULES) excludes, the file stays in the file list.
+Examples are the "quick check" that compares the size and modification time,
+[`--update`](#opt), [`--max-size`](#opt) and [`--ignore-non-existing`](#opt).
 
-Because a transfer rule does not affect what goes into the sender's (and
-receiver's) file list, it cannot have any effect on which files get deleted on
-the receiving side.  For example, if the file "foo" is present in the sender's
-list but its size is such that it is omitted due to a transfer rule, the
-receiving side does not request the file.  However, its presence in the file
-list means that a delete pass will not remove a matching file named "foo" on
-the receiving side.  On the other hand, a sender-side exclude (hide) of the
-file "foo" leaves the file out of the sender's file list, and absent a
-receiver-side exclude (protect) the receiver will remove a matching file named
-"foo" if deletions are requested.
+Transfer rules do not change what rsync deletes:
 
-Given that the files are still in the sender's file list, the
-[`--prune-empty-dirs`](#opt) option will not judge a directory as being empty
-even if it contains only files that the transfer rules omitted.
+- If [`--max-size`](#opt) skips the file "foo", rsync does not delete an
+  existing "foo" on the receiving side.  If a rule hides "foo" on the sending
+  side instead, rsync deletes it unless another rule protects it.
+- Files that are only on the receiving side are still deleted.  For example,
+  [`--max-size`](#opt) does not protect large files there.
 
-Similarly, a transfer rule does not have any extra effect on which files are
-deleted on the receiving side, so setting a maximum file size for the transfer
-does not prevent big files from being deleted.
+[`--prune-empty-dirs`](#opt) does not treat a directory as empty if it has files
+that a transfer rule skips.
 
-Examples of transfer rules include the default "quick check" algorithm (which
-compares size & modify time), the [`--update`](#opt) option, the
-[`--max-size`](#opt) option, the [`--ignore-non-existing`](#opt) option, and a
-few others.
+Most transfer rules only apply to files.  [`--ignore-non-existing`](#opt) and
+[`--ignore-non-existing-directory`](#opt) also skip directories that do not
+exist on the receiving side.
 
 ## BATCH MODE
 
