@@ -2588,35 +2588,30 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--rsh=COMMAND`, `-e`
 
-    This option allows you to choose an alternative remote shell program to use
-    for communication between the local and remote copies of rsync.  Typically,
-    rsync is configured to use ssh by default.
+    Choose the remote shell that connects the local and the remote rsync.  The
+    default is normally ssh.
 
-    If this option is used with `[user@]host::module/path`, then the remote
-    shell _COMMAND_ will be used to run an rsync daemon on the remote host, and
-    all data will be transmitted through that remote shell connection, rather
-    than through a direct socket connection to a running rsync daemon on the
-    remote host.  See the [USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL
-    CONNECTION](#) section above.
+    If you use this option with `[user@]host::module/path`, rsync starts a
+    daemon on the remote host through the remote shell.  It does not connect to
+    a daemon that is already running there.  See the [USING RSYNC-DAEMON
+    FEATURES VIA A REMOTE-SHELL CONNECTION](#) section above.
 
-    The [`RSYNC_PORT`](#) environment variable will
-    be set when a daemon connection is being made via a remote-shell
-    connection.  It is set to 0 if the default daemon port is being assumed, or
-    it is set to the value of the rsync port that was specified via either the
-    [`--port`](#opt) option or a non-empty port value in an `rsync://` URL (for
-    example `rsync://host.example.com:984`).  This is useful if the program
-    being run is not actually rsync but rather something such as an SSL or
-    stunnel helper script; the script can use `RSYNC_PORT` to determine whether
-    it should connect to a default or alternate port.
+    For such a daemon connection, rsync sets the [`RSYNC_PORT`](#) environment
+    variable for COMMAND.  It holds the port from the [`--port`](#opt) option or
+    from an `rsync://` URL (for example `rsync://host.example.com:984`) or 0 if
+    you gave none.  A helper script such as [**rsync-ssl**(1)](rsync-ssl.1) uses
+    it to connect to the right port.
 
-    Command-line arguments are permitted in COMMAND provided that COMMAND is
-    presented to rsync as a single argument.  You must use spaces (not tabs or
-    other whitespace) to separate the command and arguments from each other, and you
-    can use single- and/or double-quotes to preserve spaces in an argument (but
-    not backslashes).  Note that doubling a single-quote inside a single-quoted
-    string gives you a single-quote; likewise for double-quotes (though you
-    need to pay attention to which quotes your shell is parsing and which
-    quotes rsync is parsing).  Some examples:
+    COMMAND can have its own arguments.  Quote the whole command so that rsync
+    gets it as a single argument.  Inside it:
+
+    - Separate the arguments with spaces and not with tabs or other whitespace.
+    - Put single or double quotes around an argument that contains spaces.
+      Backslashes do not work for this.
+    - To use a quote inside quotes of the same kind, write it twice.
+
+    Keep in mind that your shell reads its own quotes before rsync does.  Some
+    examples:
 
     >     -e 'ssh -p 2234'
     >     -e 'ssh -o "ProxyCommand nohup ssh firewall nc -w1 %h %p"'
@@ -2632,15 +2627,16 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--rsync-path=PROGRAM`
 
-    Use this to specify what program is to be run on the remote machine to
-    start-up rsync.  Often used when rsync is not in the default remote-shell's
-    path (e.g. `--rsync-path=/usr/local/bin/rsync`).  Note that PROGRAM is run
-    with the help of a shell, so it can be any program, script, or command
-    sequence you'd care to run, so long as it does not corrupt the standard-in
-    & standard-out that rsync is using to communicate.
+    Choose the program that starts rsync on the remote machine.  This is often
+    used when the remote shell does not find rsync in its path, as in
+    `--rsync-path=/usr/local/bin/rsync`.
 
-    One tricky example is to set a different default directory on the remote
-    machine for use with the [`--relative`](#opt) option.  For instance:
+    A shell runs PROGRAM.  It can therefore be any program, script or sequence
+    of commands that does not read standard input or write to standard output
+    itself.  Rsync needs both to communicate.
+
+    For example, you can start in another directory on the remote machine when
+    you use [`--relative`](#opt):
 
     >     rsync -avR --rsync-path="cd /a/b && rsync" host:c/d /e/
 
@@ -2659,14 +2655,13 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
     >     rsync -av -x -M--no-x src/ dest/
 
-    Be cautious using this, as it is possible to toggle an option that will
-    cause rsync to have a different idea about what data to expect next over
-    the socket, and that will make it fail in a cryptic fashion.
+    Be careful with this.  Some options change what the two sides send each
+    other.  If only one side uses such an option, the transfer fails with an
+    error that is hard to understand.
 
-    Note that you should use a separate `-M` option for each remote option you
-    want to pass.  On older rsync versions, the presence of any spaces in the
-    remote-option argument could cause it to be split into separate remote arguments, but
-    this requires the use of [`--old-args`](#opt) in a modern rsync.
+    Use a separate `-M` option for each remote option.  Older versions could
+    split an argument with spaces into several remote options.  A modern rsync
+    only does that with [`--old-args`](#opt).
 
     When performing a local transfer, the "local" side is the sender and the
     "remote" side is the receiver.
@@ -2905,74 +2900,57 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0. `--old-args`
 
-    This option tells rsync not to protect the argument values sent to the
-    remote side from unintended word-splitting or other misinterpretation.
-    It also allows the client to treat an empty argument as a "." instead of
-    generating an error.
+    Let the remote shell split and interpret the arguments that rsync sends, as
+    versions before 3.2.4 did.  An empty argument then counts as "." instead of
+    being an error.
 
-    The default in a modern rsync is for "shell-active" characters (including
-    spaces) to be backslash-escaped in the arguments that are sent to the remote
-    shell.  The wildcard characters `*`, `?`, `[`, & `]` are not escaped in
-    filename arguments (allowing them to expand into multiple filenames) while being
-    protected in option arguments, such as [`--usermap`](#opt).
+    Normally rsync puts a backslash in front of spaces and other characters that
+    are special to a shell.  The wildcards `*`, `?`, `[` and `]` are an
+    exception.  They still work in filenames but are escaped in the values of
+    options such as [`--usermap`](#opt).
 
-    If you have a script that wants to use old-style argument splitting in its
-    filenames, specify this option once.  If the remote shell has a problem
-    with any backslash escapes at all, specify this option twice.
+    Use this option once if a script relies on the remote shell to split
+    filenames.  Use it twice if the remote shell cannot handle backslashes at
+    all.
 
-    You may also control this setting via the [`RSYNC_OLD_ARGS`](#) environment
-    variable.  If it has the value "1", rsync will default to a single-option
-    setting.  If it has the value "2" (or more), rsync will default to a
-    repeated-option setting.  If it is "0", you'll get the default escaping
-    behavior.  The environment is always overridden by manually specified
-    positive or negative options (the negative is `--no-old-args`).
+    You can also set the [`RSYNC_OLD_ARGS`](#) environment variable.  A value of
+    "1" is the same as using the option once, "2" or more is the same as using
+    it twice and "0" is the normal behavior.  The option and `--no-old-args`
+    override the variable.
 
-    Note that this option also disables the extra safety check
-    that ensures that a remote sender isn't including extra top-level items in
-    the file-list that you didn't request.  This side-effect is necessary
-    because we can't know for sure what names to expect when the remote shell
-    is interpreting the arguments.
+    When you pull files, rsync normally checks that the sender does not add
+    files that you did not ask for.  This option turns that check off because
+    rsync cannot know which names to expect when the remote shell interprets the
+    arguments.
 
     This option conflicts with the [`--secluded-args`](#opt) option.
 
 0.  `--secluded-args`, `-s`
 
-    This option sends all filenames and most options to the remote rsync via
-    the protocol (rather than via the remote shell command line), which avoids
-    the possibility of the remote shell modifying them.
-    Wildcards are expanded on the remote host by rsync instead of a shell.
+    Send all filenames and most options to the remote rsync through the rsync
+    protocol instead of the command line of the remote shell.  The remote shell
+    then cannot change them.  Rsync expands wildcards on the remote host itself.
 
-    Without this option, rsync does backslash-escaping of arguments to prevent
-    things like space splitting and unwanted special-character side-effects,
-    which is normally sufficient to avoid unwanted modifications by the shell.
-    This option is useful for those times that you need the argument's
-    character set to be converted for the remote host, if the remote shell is
-    incompatible with the default backslash-escaping method, or there is some
-    other reason that you want the majority of the options and arguments to
-    bypass the command-line of the remote shell.
+    You rarely need this because rsync already escapes the characters that are
+    special to a shell.  It is useful in these cases:
 
-    This option is incompatible with remote rsync versions prior to 3.0.0.  It
-    also has the drawback of being refused by restricted shells that want to be
-    able to inspect all the option values for safety.
+    - The remote shell does not understand backslashes.
+    - You use [`--iconv`](#opt) and the names in the remote arguments need to be
+      converted to the character set of the remote host.  This happens before
+      wildcards are expanded.  See also [`--files-from`](#opt).
 
-    If you combine this option with [`--iconv`](#opt), the arguments related to the
-    remote side will be translated from the local to the remote character-set.
-    The translation happens before wild-cards are expanded.  See also the
-    [`--files-from`](#opt) option.
+    The remote rsync must be at least version 3.0.0.  A restricted shell can
+    refuse this option because it cannot check the arguments.
 
-    You may also control this setting via the [`RSYNC_PROTECT_ARGS`](#)
-    environment variable.  If it has a non-zero value, this setting will be
-    enabled by default, otherwise it will be disabled by default.  Either state
-    is overridden by a manually specified positive or negative version of this
-    option (note that `--no-s` and `--no-secluded-args` are the negative
-    versions).  This environment variable is also superseded by a non-zero
-    [`RSYNC_OLD_ARGS`](#) environment variable.
+    Set the [`RSYNC_PROTECT_ARGS`](#) environment variable to a non-zero value
+    to turn this on by default.  The option itself, its negation
+    (`--no-secluded-args` or `--no-s`) and a non-zero [`RSYNC_OLD_ARGS`](#)
+    variable all override it.
 
     This option conflicts with the [`--old-args`](#opt) option.
 
-    This option used to be called `--protect-args` (before 3.2.6) and that older
-    name can still be used (though specifying it as `-s` is always the easiest
-    and most compatible choice).
+    Before 3.2.6 this option was called `--protect-args`.  That name still works
+    but `-s` is shorter and works with every version.
 
 0.  `--trust-sender`
 
@@ -4227,18 +4205,15 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--password-file=FILE`
 
-    This option allows you to provide a password for accessing an rsync daemon
-    via a file or via standard input if **FILE** is `-`.  The file should
-    contain just the password on the first line (all other lines are ignored).
-    Rsync will exit with an error if **FILE** is world readable or world
-    writable or if a root-run rsync command finds a non-root-owned file.
+    Read the password for an rsync daemon from the first line of **FILE** or
+    from standard input if **FILE** is `-`.  Rsync exits with an error if
+    **FILE** is world readable or world writable.  If you run rsync as root, the
+    file must also belong to root.
 
-    This option does not supply a password to a remote shell transport such as
-    ssh; to learn how to do that, consult the remote shell's documentation.
-    When accessing an rsync daemon using a remote shell as the transport, this
-    option only comes into effect after the remote shell finishes its
-    authentication (i.e. if you have also specified a password in the daemon's
-    config file).
+    This option does not give a password to ssh or another remote shell.  See
+    the documentation of the remote shell for that.  If you reach a daemon
+    through a remote shell, rsync uses the password for the daemon after the
+    remote shell has logged in.
 
     You can also set the password with the [`RSYNC_PASSWORD`](#) environment
     variable.  The daemon checks it against its
@@ -4395,55 +4370,40 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--protocol=NUM`
 
-    Force an older protocol version to be used.  This is useful for creating a
-    batch file that is compatible with an older version of rsync.  For
-    instance, if rsync 3.4.1 is being used with the [`--write-batch`](#opt)
-    option, but rsync 3.2.7 is what will be used to run the
-    [`--read-batch`](#opt) option, you should use "--protocol=31" when creating
-    the batch file to force the older protocol version to be used in the batch
-    file (assuming you can't upgrade the rsync on the reading system).
+    Use an older protocol version.  This is useful for a batch file that an
+    older rsync has to read.  For example, if you write a batch file with rsync
+    3.4.1 ([`--write-batch`](#opt)) and read it with rsync 3.2.7
+    ([`--read-batch`](#opt)), use `--protocol=31` when you write it.
 
 0.  `--iconv=CONVERT_SPEC`
 
-    Rsync can convert filenames between character sets using this option.
-    Using a CONVERT_SPEC of "." tells rsync to look up the default
-    character-set via the locale setting.  Alternately, you can fully specify
-    what conversion to do by giving a local and a remote charset separated by a
-    comma in the order `--iconv=LOCAL,REMOTE`, e.g. `--iconv=utf8,iso88591`.
-    This order ensures that the option will stay the same whether you're
-    pushing or pulling files.  Finally, you can specify either `--no-iconv` or
-    a CONVERT_SPEC of "-" to turn off any conversion.  The default setting of
-    this option is site-specific, and can also be affected via the
-    [`RSYNC_ICONV`](#) environment variable.
+    Convert filenames between character sets.  CONVERT_SPEC is one of these:
 
-    For a list of what charset names your local iconv library supports, you can
-    run "`iconv --list`".
+    - `LOCAL,REMOTE`, such as `--iconv=utf8,iso88591`.  The local one comes
+      first when you push and when you pull.
+    - `.` to use the character set of the locale on each side.
+    - `-` to turn off any conversion.  `--no-iconv` does the same.
 
-    If you specify the [`--secluded-args`](#opt) (`-s`) option, rsync will
-    translate the filenames you specify on the command-line that are being sent
-    to the remote host.  See also the [`--files-from`](#opt) option.
+    The default depends on how rsync was built.  You can change it with the
+    [`RSYNC_ICONV`](#) environment variable.  Run "`iconv --list`" to see the
+    names of the character sets.
 
-    Note that rsync does not do any conversion of names in filter files
-    (including include/exclude files).  It is up to you to ensure that you're
-    specifying matching rules that can match on both sides of the transfer.
-    For instance, you can specify extra include/exclude rules if there are
-    filename differences on the two sides that need to be accounted for.
+    With [`--secluded-args`](#opt) (`-s`), rsync also converts the filenames in
+    the remote arguments.  See also [`--files-from`](#opt).
 
-    When you pass an `--iconv` option to an rsync daemon that allows it, the
-    daemon uses the charset specified in its
-    [`charset`](rsyncd.conf.5#charset) configuration parameter regardless
-    of the remote charset you actually pass.  Thus, you may feel free to specify
-    just the local charset for a daemon transfer (e.g. `--iconv=utf8`).
+    Rsync does not convert the names in filter, include and exclude files.  If a
+    name is different on the two sides, add a rule for each form of the name.
+
+    A daemon uses its own [`charset`](rsyncd.conf.5#charset) setting instead of
+    the remote character set that you give.  You only need to give the local one
+    for a daemon that allows this option, such as `--iconv=utf8`.
 
 0.  `--ipv4`, `-4` or `--ipv6`, `-6`
 
-    Tells rsync to prefer IPv4/IPv6 when creating sockets or running ssh.  This
-    affects sockets that rsync has direct control over, such as the outgoing
-    socket when directly contacting an rsync daemon, as well as the forwarding
-    of the `-4` or `-6` option to ssh when rsync can deduce that ssh is being
-    used as the remote shell.  For other remote shells you'll need to specify
-    the "`--rsh SHELL -4`" option directly (or whatever IPv4/IPv6 hint options
-    it uses).
+    Prefer IPv4 or IPv6 when rsync connects to a daemon or runs ssh.  Rsync
+    passes `-4` or `-6` on to the remote shell if it can tell that it is ssh.
+    For another remote shell, put its own option into [`--rsh`](#opt), such as
+    `--rsh='SHELL -4'`.
 
     See also [the daemon version of these options](#dopt--ipv4).
 
