@@ -4716,102 +4716,81 @@ modifiers.
 
 ### PATTERN MATCHING RULES
 
-Most of the rules mentioned above take an argument that specifies what the rule
-should match.  If rsync is recursing through a directory hierarchy, keep in
-mind that each pattern is matched against the name of every directory in the
-descent path as rsync finds the filenames to send.
+Most rules take a pattern.  Rsync compares it with each file and directory as it
+goes down through the tree.  The slashes in a pattern decide which part of the
+path it has to match:
 
-The matching rules for the pattern argument take several forms:
+- A pattern without a slash only has to match the last part of the path.  For
+  example, `foo` matches everything named "foo" in any directory.
+- A pattern with a slash in it has to match the end of the path.  For example,
+  `foo/bar` matches a "bar" in any directory named "foo" that is part of the
+  transfer.  A pattern with "`**`" works the same way because that can match a
+  slash.
+- A pattern that starts with a slash has to match from the top of the transfer.
+  For example, `/foo` only matches a "foo" at the top and not in other
+  directories.  In a per-directory filter file, it has to match from the
+  directory of that file.  See [ANCHORING INCLUDE/EXCLUDE PATTERNS](#).
+- A pattern that ends with a slash only matches directories.  This slash does
+  not count for the other rules.
 
-- If a pattern contains a `/` (not counting a trailing slash) or a "`**`"
-  (which can match a slash), then the pattern is matched against the full
-  pathname, including any leading directories within the transfer.  If the
-  pattern doesn't contain a (non-trailing) `/` or a "`**`", then it is matched
-  only against the final component of the filename or pathname. For example,
-  `foo` means that the final path component must be "foo" while `foo/bar` would
-  match the last 2 elements of the path (as long as both elements are within
-  the transfer).
-- A pattern that ends with a `/` only matches a directory, not a regular file,
-  symlink, or device.
-- A pattern that starts with a `/` is anchored to the start of the transfer
-  path instead of the end.  For example, `/foo/**` or `/foo/bar/**` match only
-  leading elements in the path.  If the rule is read from a per-directory
-  filter file, the transfer path being matched will begin at the level of the
-  filter file instead of the top of the transfer.  See the section on
-  [ANCHORING INCLUDE/EXCLUDE PATTERNS](#) for a full discussion of how to
-  specify a pattern that matches at the root of the transfer.
+A pattern can have these wildcards:
 
-Rsync chooses between doing a simple string match and wildcard matching by
-checking if the pattern contains one of these three wildcard characters: '`*`',
-'`?`', and '`[`' :
+- '`?`' matches any single character except a slash.
+- '`*`' matches any number of characters except slashes.
+- '`**`' matches any number of characters and also slashes.
+- '`[`' starts a character class, such as `[a-z]` or `[[:alpha:]]`, that matches
+  one character.
+- '`/***`' at the end of a pattern matches a directory and everything in it.
+  For example, "`dir_name/***`" does the same as the two patterns "`dir_name/`"
+  and "`dir_name/**`".
 
-- a '`?`' matches any single character except a slash (`/`).
-- a '`*`' matches zero or more non-slash characters.
-- a '`**`' matches zero or more characters, including slashes.
-- a '`[`' introduces a character class, such as `[a-z]` or `[[:alpha:]]`, that
-  must match one character.
-- a trailing `***` in the pattern is a shorthand that allows you to match a
-  directory and all its contents using a single rule.  For example, specifying
-  "`dir_name/***`" will match both the "dir_name" directory (as if "`dir_name/`"
-  had been specified) and everything in the directory (as if "`dir_name/**`"
-  had been specified).
-- a backslash can be used to escape a wildcard character, but it is only
-  interpreted as an escape character if at least one wildcard character is
-  present in the match pattern. For instance, the pattern "`foo\bar`" matches
-  that single backslash literally, while the pattern "`foo\bar*`" would need to
-  be changed to "`foo\\bar*`" to avoid the "`\b`" becoming just "b".
+Put a backslash in front of a wildcard character to match the character itself.
+A backslash only has this meaning if the pattern has a wildcard.  For example,
+"`foo\bar`" matches a name with a backslash in it.  If you add a wildcard, you
+have to write two backslashes, as in "`foo\\bar*`".
 
-Here are some examples of exclude/include matching:
+Some examples:
 
-- Option `-f'- *.o'` would exclude all filenames ending with `.o`
-- Option `-f'- /foo'` would exclude a file (or directory) named foo in the
-  transfer-root directory
-- Option `-f'- foo/'` would exclude any directory named foo
-- Option `-f'- foo/*/bar'` would exclude any file/directory named bar which is at two
-  levels below a directory named foo (if foo is in the transfer)
-- Option `-f'- /foo/**/bar'` would exclude any file/directory named bar that was two
-  or more levels below a top-level directory named foo (note that /foo/bar is
-  **not** excluded by this)
-- Options `-f'+ */' -f'+ *.c' -f'- *'` would include all directories and .c
-  source files but nothing else
-- Options `-f'+ foo/' -f'+ foo/bar.c' -f'- *'` would include only the foo
-  directory and foo/bar.c (the foo directory must be explicitly included or it
-  would be excluded by the "`- *`")
+- `-f'- *.o'` excludes all names that end with `.o`.
+- `-f'- /foo'` excludes a file or directory named foo at the top of the
+  transfer.
+- `-f'- foo/'` excludes every directory named foo.
+- `-f'- foo/*/bar'` excludes everything named bar that is exactly two levels
+  below a directory named foo.
+- `-f'- /foo/**/bar'` excludes everything named bar that is two or more levels
+  below a directory foo at the top of the transfer.  It does **not** exclude
+  /foo/bar.
+- `-f'+ */' -f'+ *.c' -f'- *'` includes all directories and .c files and nothing
+  else.
+- `-f'+ foo/' -f'+ foo/bar.c' -f'- *'` includes only the directory foo and the
+  file foo/bar.c.  Without the first rule, the "`- *`" would exclude the
+  directory.
 
 ### FILTER RULE MODIFIERS
 
-The following modifiers are accepted after an include (+) or exclude (-) rule:
+You can use these modifiers with an include (+) or exclude (-) rule:
 
-- A `/` specifies that the include/exclude rule should be matched against the
-  absolute pathname of the current item.  For example, `-f'-/ /etc/passwd'`
-  would exclude the passwd file any time the transfer was sending files from
-  the "/etc" directory, and "-/ subdir/foo" would always exclude "foo" when it
-  is in a directory named "subdir", even if "foo" is at the root of the current
-  transfer.
-- A `!` specifies that the include/exclude should take effect if the pattern
-  fails to match.  For instance, `-f'-! */'` would exclude all non-directories.
-- A `C` is used to indicate that all the global CVS-exclude rules should be
-  inserted as excludes in place of the "-C".  No argument should follow.
-- An `s` is used to indicate that the rule applies to the sending side.  When a
-  rule affects the sending side, it affects what files are put into the
-  sender's file list.  The default is for a rule to affect both sides unless
-  [`--delete-excluded`](#opt) was specified, in which case default rules become
-  sender-side only.  See also the hide (H) and show (S) rules, which are an
-  alternate way to specify sending-side includes/excludes.
-- An `r` is used to indicate that the rule applies to the receiving side.  When
-  a rule affects the receiving side, it prevents files from being deleted.  See
-  the `s` modifier for more info.  See also the protect (P) and risk (R) rules,
-  which are an alternate way to specify receiver-side includes/excludes.
-- A `p` indicates that a rule is perishable, meaning that it is ignored in
-  directories that are being deleted.  For instance, the
-  [`--cvs-exclude`](#opt) (`-C`) option's default rules that exclude things
-  like "CVS" and "`*.o`" are marked as perishable, and will not prevent a
-  directory that was removed on the source from being deleted on the
-  destination.
-- An `x` indicates that a rule affects xattr names in xattr copy/delete
-  operations (and is thus ignored when matching file/directory names).  If no
-  xattr-matching rules are specified, a default xattr filtering rule is used
-  (see the [`--xattrs`](#opt) option).
+- `/` compares the pattern with the absolute path of a file.  For example,
+  `-f'-/ /etc/passwd'` excludes that file whenever you send files from "/etc".
+  `-f'-/ subdir/foo'` excludes a "foo" in a directory named "subdir" even if
+  "foo" is at the top of the transfer.
+- `!` applies the rule to everything that the pattern does not match.  For
+  example, `-f'-! */'` excludes everything that is not a directory.
+- `C` adds all the global CVS excludes in place of this rule.  It takes no
+  argument.
+- `s` limits the rule to the sending side, where it decides which files go into
+  the file list.  The hide (H) and show (S) rules do the same.
+- `r` limits the rule to the receiving side, where it decides which files are
+  protected from deletion.  The protect (P) and risk (R) rules do the same.
+- `p` makes the rule perishable.  Rsync ignores such a rule in a directory that
+  it is deleting.  For example, the default excludes of [`--cvs-exclude`](#opt)
+  (`-C`), such as "CVS" and "`*.o`", are perishable.  They do not stop rsync
+  from deleting a directory that was removed from the source.
+- `x` applies the rule to the names of extended attributes and not to files.
+  Rsync has default rules for them if you give none (see [`--xattrs`](#opt)).
+
+A rule without `s` or `r` applies to both sides.  With
+[`--delete-excluded`](#opt), it only applies to the sending side.
 
 ### MERGE-FILE FILTER RULES
 
@@ -4957,22 +4936,14 @@ sub-list, so a subdirectory can use this to clear out the parent's rules).
 
 ### ANCHORING INCLUDE/EXCLUDE PATTERNS
 
-As mentioned earlier, global include/exclude patterns are anchored at the "root
-of the transfer" (as opposed to per-directory patterns, which are anchored at
-the merge-file's directory).  If you think of the transfer as a subtree of
-names that are being sent from sender to receiver, the transfer-root is where
-the tree starts to be duplicated in the destination directory.  This root
-governs where patterns that start with a / match.
+A pattern that starts with a slash is anchored.  In a per-directory file, it
+starts at the directory of that file.  Everywhere else, it starts at the root of
+the transfer.  This is the place in the source that rsync copies to the
+destination directory.
 
-Because the matching is relative to the transfer-root, changing the trailing
-slash on a source path or changing your use of the [`--relative`](#opt) option
-affects the path you need to use in your matching (in addition to changing how
-much of the file tree is duplicated on the destination host).  The following
-examples demonstrate this.
-
-Let's say that we want to match two source files, one with an absolute
-path of "/home/me/foo/bar", and one with a path of "/home/you/bar/baz".
-Here is how the various command choices differ for a 2-source transfer:
+A trailing slash on the source and the [`--relative`](#opt) option both move
+this root and change the pattern that you need.  The following examples show
+this for the two files "/home/me/foo/bar" and "/home/you/bar/baz":
 
 > ```plaintext
 > Example cmd: rsync -a /home/me /home/you /dest
@@ -5006,9 +4977,9 @@ Here is how the various command choices differ for a 2-source transfer:
 > Target file: /dest/you/bar/baz
 > ```
 
-The easiest way to see what name you should filter is to just look at the
-output when using [`--verbose`](#opt) and put a / in front of the name (use the
-[`--dry-run`](#opt) option if you're not yet ready to copy any files).
+The easiest way to find the right pattern is to run rsync with
+[`--verbose`](#opt) and put a slash in front of the name that it prints.  Add
+[`--dry-run`](#opt) if you do not want to copy anything yet.
 
 ### PER-DIRECTORY RULES AND DELETE
 
