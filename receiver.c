@@ -1069,7 +1069,8 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 		remember_initial_stats();
 
 		if (!do_xfers) { /* log the transfer */
-			log_item(FCLIENT, file, iflags, NULL);
+			if (!am_server)
+				log_item(FINFO, file, iflags, NULL);
 			if (read_batch)
 				discard_receive_data(f_in, file);
 			continue;
@@ -1079,9 +1080,10 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			hlink_ndx = ndx;
 #endif
 		if (write_batch < 0) {
-			log_item(FCLIENT, file, iflags, NULL);
-			if (!am_server)
+			if (!am_server) {
+				log_item(FINFO, file, iflags, NULL);
 				discard_receive_data(f_in, file);
+			}
 			if (inc_recurse)
 				send_msg_success(fname, ndx);
 			continue;

@@ -3852,6 +3852,9 @@ sign) if you want the local shell to expand it.
     of "%i %n%L".  See the [`--log-file-format`](#opt) option if you wish to
     override this.
 
+    With [`--dry-run`](#opt), the client's log lists what a real run would
+    transfer and delete.  A log on the remote side does not.
+
     The file uses the character encoding of the writing process's
     `LC_CTYPE` locale. Rsync preserves valid characters and escapes
     undecodable bytes using the byte notation described under
