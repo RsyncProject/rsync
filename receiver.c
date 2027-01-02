@@ -1491,8 +1491,7 @@ int recv_files(int f_in, int f_out, char *local_name, int placement_fd)
 			else if (delay_updates && recv_ok) {
 				bitbag_set_bit(delayed_bits, ndx);
 				recv_ok = 2;
-			} else
-				partialptr = NULL;
+			}
 		} else if (!one_inplace)
 			do_unlink_at(fnametmp);
 
