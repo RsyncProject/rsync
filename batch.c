@@ -317,11 +317,15 @@ void write_batch_shell_file(void)
 		if (strncmp(p, "--files-from", 12) == 0
 		 || strncmp(p, "--filter", 8) == 0
 		 || strncmp(p, "--include", 9) == 0
-		 || strncmp(p, "--exclude", 9) == 0) {
+		 || strncmp(p, "--exclude", 9) == 0
+		 || strncmp(p, "--password-file", 15) == 0 /* --read-batch refuses this and the next ones */
+		 || strncmp(p, "--contimeout", 12) == 0) {
 			if (strchr(p, '=') == NULL)
 				i++;
 			continue;
 		}
+		if (strcmp(p, "--remove-source-files") == 0 || strcmp(p, "--remove-sent-files") == 0)
+			continue;
 		if (strcmp(p, "-f") == 0) {
 			i++;
 			continue;

@@ -12,6 +12,8 @@
   3.5.0.
 - Fixed `--acls` removing the owning group's access from the ACL of a new sticky
   directory or of a file which loses its set-id bit.
+- Left `--password-file`, `--contimeout` and `--remove-source-files` out of the
+  script which `--write-batch` creates because `--read-batch` refuses them.
 - Fixed the two sides of a transfer picking different algorithms when
   `RSYNC_CHECKSUM_LIST` or `RSYNC_COMPRESS_LIST` gave them a different order.
   Both use the client's order again. Regression in 3.5.0.
