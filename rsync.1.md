@@ -1381,17 +1381,17 @@ option and the path.  Your shell might not expand the tilde otherwise.
     and so are any symlinks in the source path itself when [`--relative`](#opt)
     is used.
 
-    A symlink is judged unsafe by a lexical test on its value, without resolving
-    it on disk.  An absolute or empty target is always unsafe.  A relative
-    target is unsafe if its ".." components would climb above the top of the
-    transfer; a ".." that appears anywhere other than as a leading prefix (an
-    embedded or trailing "/..") is also treated as unsafe.  The top is set by
-    how the source is specified: a trailing slash on the source (e.g.
-    "/src/subdir/" copied to "/dest/subdir") makes that directory itself the
-    top, so a symlink may not point above it; without the trailing slash (e.g.
-    "/src/subdir" copied to "/dest/") the source's parent ("/src") is the top,
-    so "subdir" is a name inside the transfer and a relative symlink may point
-    to any other name within it.
+    Rsync decides this from the text of the symlink without looking at what it
+    points to.  A symlink is unsafe if its target:
+
+    - is empty or an absolute path
+    - has enough ".." components to climb above the top of the transfer
+    - has a ".." anywhere except at the start
+
+    The top of the transfer depends on how you name the source.  For
+    "/src/subdir/" with a trailing slash, it is "subdir" itself and a symlink in
+    it must not point above that.  For "/src/subdir" without the slash, it is
+    "/src" and a symlink in "subdir" can also point to other names in "/src".
 
     Note that safe symlinks are only copied if [`--links`](#opt) was also
     specified or implied. The `--copy-unsafe-links` option has no extra effect
@@ -1410,11 +1410,10 @@ option and the path.  Your shell might not expand the tilde otherwise.
     operator-supplied paths; those are handled by the default ownership check
     described under [`--insecure-links`](#opt).
 
-    Since this ignoring is happening on the receiving side, it will still be
-    effective even when the sending side has munged symlinks (when it is using
-    [`--munge-links`](#opt)). It also affects deletions, since the file being
-    present in the transfer prevents any matching file on the receiver from
-    being deleted when the symlink is deemed to be unsafe and is skipped.
+    The receiving side makes this decision. It therefore also works when the
+    sending side uses [`--munge-links`](#opt). A symlink that is skipped is
+    still part of the transfer and rsync does not delete an existing file with
+    that name.
 
     This option has no effect unless it is combined with [`--links`](#opt) (or
     an option that implies [`--links`](#opt) such as [`--archive`](#opt)),
@@ -1469,93 +1468,79 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--confine-root=DIR`
 
-    In the default symlink mode this bounds paths used for backups, partial files,
-    alternate-destination lookups, merge files read during the transfer and
-    entries selected from a [`--files-from`](#opt) list. Such a path is refused
-    if it resolves outside DIR, even when its symlinks are owned by root or the
-    running user. Explicit source arguments still select their own transfer roots.
+    Refuse paths that lead outside DIR, even through a symlink that belongs to
+    root or to the user running rsync. DIR must be an absolute path.
+    `--confine-root=/` adds no restriction.
 
-    Files opened locally before the transfer, such as log files, password files,
-    batch files and file lists, are checked for symlink ownership but may reside
-    outside DIR. A local `--files-from` list can therefore live outside DIR even
-    when the paths read from it are confined.
+    The limit applies to:
 
-    DIR must be absolute. `--confine-root=/` adds no restriction.
+    - the directories for backups, partial files and alternate destinations
+    - merge files that are read during the transfer
+    - the entries of a [`--files-from`](#opt) list
 
-    Restricted-shell wrappers such as [`rrsync`](rrsync.1) use this option to
-    constrain paths received over the protocol. `rrsync` sets DIR to its restricted
+    It does not apply to the source arguments or to files that rsync opens
+    before the transfer, such as log files, password files, batch files and the
+    `--files-from` list itself. Those files are still checked for symlinks owned
+    by other users (see [`--insecure-links`](#opt)).
+
+    Scripts for restricted logins such as [`rrsync`](rrsync.1) use this option
+    to limit what a client can reach. `rrsync` sets DIR to its restricted
     directory unless that directory is `/`.
 
-    A daemon ignores this option -- its module directory is already the
-    boundary, and the option arrives in a client-supplied argv, so honouring it
-    could only widen the module.
-
-    [`--insecure-links`](#opt) is refused alongside it.  That opt-out restores
-    the historical open, which skips the walk that enforces the root, so the two
-    together would silently mean no confinement at all.
-
-    Like [`--drop-D`](#opt), it is not forwarded to the remote side: it is meant
-    to be applied to one end of a connection by itself.
+    The option only affects the side that you give it to and is not sent to the
+    remote side. A daemon ignores it because the directory of the module is
+    already the limit. It cannot be combined with [`--insecure-links`](#opt)
+    because that turns off the check that keeps rsync inside DIR.
 
 0.  `--munge-links`
 
-    This option affects just one side of the transfer and tells rsync to munge
-    symlink values when it is receiving files or unmunge symlink values when it
-    is sending files.
-    "Munging" changes the symlink target so that the symlink cannot be followed
-    successfully, but allows the original target of the symlink to be
-    recovered. "Unmunging" reverses this process so that the symlink points to
-    the original target.
+    Store symlinks in a form that cannot be followed and restore them when they
+    are copied back.  When receiving files, rsync puts "/rsyncd-munged/" in
+    front of the target of each symlink ("munging").  When sending files, it
+    removes that again ("unmunging").
 
-    This option can be enabled on the server side without the client's
-    knowledge, such as in an rsync daemon's configuration file or by an option
-    given to the [`rrsync`](rrsync.1) (restricted rsync) script.  When specified
-    on the client side, specify the option normally if it is the client side that
-    has or needs the munged symlinks, or use `-M--munge-links` to give the option
-    to the server when it has or needs the munged symlinks.  Note that on a local
-    transfer, the client is the sender, so specifying the option directly
-    unmunges symlinks while specifying it as a remote option munges symlinks.
+    The option only affects the side that you give it to.  This must be the side
+    that stores the munged symlinks:
 
-    This option has no effect when sent to a daemon via [`--remote-option`](#opt)
-    because the daemon configures whether it wants munged symlinks via its
-    [`munge symlinks`](rsyncd.conf.5#munge_symlinks) parameter.
+    - Use `--munge-links` if that is the local side.
+    - Use `-M--munge-links` if that is the remote side.
 
-    The symlink value is munged or unmunged once it is in the transfer, so any
-    option that transforms symlinks into non-symlinks occurs prior to the
-    munging/unmunging **except** for [`--safe-links`](#opt), which is a choice
-    that the receiver makes, so it bases its decision on the munged/unmunged
-    value.  This does mean that if a receiver has munging enabled, using
-    [`--safe-links`](#opt) will cause all symlinks to be ignored (since munging
-    makes them all absolute).
+    In a local copy, the local side is the sender.  `--munge-links` therefore
+    restores symlinks and `-M--munge-links` munges them.
 
-    The method that rsync uses to munge a symlink is to prefix its
-    value with the string "/rsyncd-munged/".  This prevents the link from
-    being used, provided that the /rsyncd-munged directory does not exist.
-    When this option is
-    enabled, rsync will refuse to run if that path is a directory or a symlink
-    to a directory (though it only checks at startup).  See also the
-    "munge-symlinks" python script in the support directory of the source code
-    for a way to munge/unmunge one or more symlinks in-place.
+    The server side can also turn this on without telling the client, such as
+    with an option of [`rrsync`](rrsync.1).  A daemon ignores this option from a
+    client and uses its own
+    [`munge symlinks`](rsyncd.conf.5#munge_symlinks) setting.
+
+    Do not use [`--safe-links`](#opt) if the receiver munges symlinks.  It looks
+    at the symlinks after they are munged.  They are all absolute then and the
+    receiver ignores every one.  The other options that turn symlinks into files
+    or directories do so before the munging.
+
+    A munged symlink could be followed if the directory /rsyncd-munged existed.
+    Rsync therefore refuses to run if that path is a directory or a symlink to
+    one.  It only checks this at startup.
+
+    The "munge-symlinks" python script in the support directory of the source
+    code can munge and unmunge existing symlinks.
 
 0.  `--copy-dirlinks`, `-k`
 
-    This option causes the sending side to treat a symlink to a directory as
-    though it were a real directory.  This is useful if you don't want symlinks
-    to non-directories to be affected, as they would be using
-    [`--copy-links`](#opt).
+    Treat a symlink to a directory on the sending side as a real directory.
+    Other symlinks stay as they are.  [`--copy-links`](#opt) changes those too.
 
-    Without this option, if the sending side has replaced a directory with a
-    symlink to a directory, the receiving side will delete anything that is in
-    the way of the new symlink, including a directory hierarchy (as long as
-    [`--force`](#opt) or [`--delete`](#opt) is in effect).
+    Without this option, rsync copies the symlink itself.  If the destination
+    has a directory with that name and [`--force`](#opt) or [`--delete`](#opt)
+    is in effect, rsync deletes the directory and everything in it to make room
+    for the symlink.
 
-    See also [`--keep-dirlinks`](#opt) for an analogous option for the
-    receiving side.
+    [`--keep-dirlinks`](#opt) is a similar option for the receiving side.
 
-    `--copy-dirlinks` applies to all symlinks to directories in the source.  If
-    you want to follow only a few specified symlinks, a trick you can use is to
-    pass them as additional source arguments with a trailing slash, using
-    [`--relative`](#opt) to make the paths match up right.  For example:
+    This option applies to every symlink to a directory in the source.  To
+    follow only some of them, name those as extra source arguments with a
+    trailing slash and use [`--relative`](#opt) to keep the paths right.  For
+    example:
 
     >     rsync -r --relative src/./ src/./follow-me/ dest/
 
@@ -1563,41 +1548,35 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--keep-dirlinks`, `-K`
 
-    This option causes the receiving side to treat a symlink to a directory as
-    though it were a real directory, but only if it matches a real directory
-    from the sender.  Without this option, the receiver's symlink would be
-    deleted and replaced with a real directory.
+    Keep a symlink to a directory on the receiving side if the sender has a real
+    directory with that name.  Rsync then writes through the symlink.  Without
+    this option, it replaces the symlink with a real directory.
 
-    When receiver path confinement applies (the default for local and
-    remote-shell transfers), `-K` does not extend the receiving root. A
-    relative link target can contain `..` as long as resolving it stays within
-    that root. Rsync will not follow a link beyond the root even when you own
-    both directories. It also refuses a link with an absolute target, even one
-    inside the root. Either refusal can be reported as "Too many levels of
-    symbolic links" even when there is no loop.
+    For example, you transfer a directory "foo" with a file "file" in it and
+    "foo" is a symlink to the directory "bar" on the receiver. Without
+    `--keep-dirlinks`, the symlink becomes a real directory and the file goes
+    there. With `--keep-dirlinks`, the symlink stays and the file ends up in
+    "bar".
 
-    For example, suppose you transfer a directory "foo" that contains a file
-    "file". On the receiver, "foo" is a symlink to directory "bar" within the
-    receiving root. Without `--keep-dirlinks`, the receiver replaces the symlink
-    with a real directory and receives the file there. With `--keep-dirlinks`,
-    the receiver keeps the symlink and "file" ends up in "bar".
+    In local and remote-shell transfers, the symlink must normally stay inside
+    the destination. It can have `..` in it if it does not lead outside. Rsync
+    refuses all other symlinks, even if you own both directories. It also
+    refuses every absolute symlink. The error can be "Too many levels of
+    symbolic links" even if there is no loop.
 
-    If "foo" leads outside the receiving root, leave out `-K` and use the symlink
-    itself as the destination. Rsync follows it if you or root own it:
+    If "foo" leads outside the destination, leave out `-K` and use the symlink
+    itself as the destination. Rsync follows it if it belongs to you or root:
 
     >     rsync -a foo/ host:dest/foo/
 
-    One note of caution: if you use `--keep-dirlinks`, you must either trust all the
-    symlinks in the copy, or enable the [`--munge-links`](#opt) option on the
-    receiving side!  If it is possible for an untrusted user to create their
-    own symlink to any real directory, the user could then (on a subsequent
-    copy) replace the symlink with a real directory and affect the content of
-    whatever directory the symlink references.  For backup copies, you are
-    better off using something like a bind mount instead of a symlink to modify
-    your receiving hierarchy.
+    CAUTION: only use `--keep-dirlinks` if you trust all the symlinks in the
+    copy or use [`--munge-links`](#opt) on the receiving side.  Otherwise a user
+    can first send a symlink to some directory and later replace it with a real
+    directory in the source.  The next copy then changes the files in the
+    directory that the symlink points to.  For backups it is better to use
+    something like a bind mount instead of a symlink in the destination.
 
-    See also [`--copy-dirlinks`](#opt) for an analogous option for the sending
-    side.
+    [`--copy-dirlinks`](#opt) is a similar option for the sending side.
 
     See the [SYMBOLIC LINKS](#) section for multi-option info.
 
@@ -5486,39 +5465,32 @@ appropriate [`--read-batch`](#opt) command for the batched data.
 
 ## SYMBOLIC LINKS
 
-This section describes symlink entries in the transfer. Symlink components in
-operator-supplied paths are handled separately; see [`--insecure-links`](#opt).
+This section is about symlinks in the files that you copy.  For symlinks in the
+paths that you give to rsync, see [`--insecure-links`](#opt).
 
-Three basic behaviors are possible when rsync encounters a symbolic
-link in the source directory.
+Rsync can do three things with a symlink in the source:
 
-By default, symbolic links are not transferred at all.  The message
-`skipping non-regular file "NAME"` is emitted for any symlinks that exist.
+- By default, it skips the symlink and prints
+  `skipping non-regular file "NAME"`.
+- With [`--links`](#opt), it creates the same symlink in the destination.
+  [`--archive`](#opt) turns this on.
+- With [`--copy-links`](#opt), it copies the file or directory that the symlink
+  points to.
 
-If [`--links`](#opt) is specified, then symlinks are added to the transfer
-(instead of being noisily ignored), and the default handling is to recreate
-them with the same target on the destination.  Note that [`--archive`](#opt)
-implies [`--links`](#opt).
+Rsync can also treat unsafe symlinks in another way.  A symlink is unsafe if its
+target:
 
-If [`--copy-links`](#opt) is specified, then symlinks are "collapsed" by
-copying their referent, rather than the symlink.
+- is empty or an absolute path
+- has enough ".." components to climb above the top of the transfer
+- has a ".." anywhere except at the start
 
-Rsync can also distinguish "safe" and "unsafe" symbolic links.  An example
-where this might be used is a web site mirror that wishes to ensure that the
-rsync module that is copied does not include symbolic links to `/etc/passwd` in
-the public section of the site.  Using [`--copy-unsafe-links`](#opt) will cause
-unsafe links to be copied as the file they point to on the destination.  Using
-[`--safe-links`](#opt) will cause unsafe links to be omitted by the receiver.
-(Note that you must specify or imply [`--links`](#opt) for
-[`--safe-links`](#opt) to have any effect.)
+For example, the mirror of a web site should not get a symlink to `/etc/passwd`.
+With [`--copy-unsafe-links`](#opt), rsync copies the file that an unsafe symlink
+points to.  With [`--safe-links`](#opt), the receiver skips unsafe symlinks.
+This only has an effect together with [`--links`](#opt).
 
-Symbolic links are considered unsafe if they are absolute symlinks (start with
-`/`) or empty, if they contain enough ".." components to ascend from the top of
-the transfer or if they contain a ".." anywhere other than at the start.
-
-Here's a summary of how the symlink options are interpreted.  The list is in
-order of precedence, so if your combination of options isn't mentioned, use the
-first line that is a complete subset of your options:
+This list shows what the symlink options do together.  Use the first line that
+only has options that you use:
 
 0.  `--copy-links` Turn all symlinks into normal files and directories
     (leaving no symlinks in the transfer for any other options to affect).
