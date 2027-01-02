@@ -1119,26 +1119,20 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--backup`, `-b`
 
-    With this option, preexisting destination files are renamed as each file is
-    transferred or deleted (that is, each file to be deleted or overwritten
-    gets renamed instead).  You can control where the backup file goes and
-    what (if any) suffix gets appended using the [`--backup-dir`](#opt) and
-    [`--suffix`](#opt) options.
+    Keep the old version of each destination file that rsync replaces or
+    deletes.  The old file gets a suffix (see [`--suffix`](#opt)) or moves to
+    another directory (see [`--backup-dir`](#opt)).
 
-    If you don't specify [`--backup-dir`](#opt):
+    Without [`--backup-dir`](#opt), this option also:
 
-    1. the [`--omit-dir-times`](#opt) option will be forced on
-    2. the use of [`--delete`](#opt) (without [`--delete-excluded`](#opt)),
-       causes rsync to add a "protect" [filter-rule](#FILTER_RULES) for the
-       backup suffix to the end of all your existing filters that looks like
-       this: `-f "P *~"`.  This rule prevents previously backed-up files from
-       being deleted.
+    1. turns on [`--omit-dir-times`](#opt)
+    2. adds a [filter rule](#FILTER_RULES) like `-f "P *~"` after all your own
+       rules if you use [`--delete`](#opt) without [`--delete-excluded`](#opt).
+       The rule protects earlier backups from being deleted.
 
-    Note that if you are supplying your own filter rules, you may need to
-    manually insert your own exclude/protect rule somewhere higher up in the
-    list so that it has a high enough priority to be effective (e.g. if your
-    rules specify a trailing inclusion/exclusion of `*`, the auto-added rule
-    would never be reached).
+    Rsync uses the first filter rule that matches.  If one of your own rules
+    matches everything, such as an include of `*`, rsync never gets to the rule
+    for the backups.  Put your own protect rule before it in that case.
 
 0.  `--backup-dir=DIR`
 
@@ -1148,16 +1142,16 @@ option and the path.  Your shell might not expand the tilde otherwise.
     using the [`--suffix`](#opt) option (otherwise the files backed up in the
     specified directory will keep their original filenames).
 
-    During deletion, directory backups use the same names as the directories
-    holding their backed-up contents. The suffix applies to non-directory
-    backups. If a suffixed backup and a directory need the same path, rsync
-    reports the conflict without replacing the existing backup. When reusing
-    an owned backup subdirectory, rsync may temporarily grant itself search or
-    write access and restore the directory's mode after the backup operation.
-    This does not change the permissions of DIR. An uncatchable termination or
-    system failure can leave the temporary access in place.
-    A failed file-backup copy can leave an incomplete file at its backup name;
-    a failed transfer does not establish a complete snapshot.
+    Directories do not get the suffix.  If a backup with a suffix needs the same
+    name as a directory, rsync reports the conflict and keeps the existing
+    backup.
+
+    Rsync might have to change the permissions of a directory inside DIR to put
+    a backup there.  It restores them afterwards unless it is killed or the
+    system fails.  It never changes the permissions of DIR itself.
+
+    If a file cannot be copied to its backup, an incomplete backup can be left
+    behind.  Do not expect a complete set of backups from a run that failed.
 
     Note that if you specify a relative path, the backup directory will be
     relative to the destination directory, so you probably want to specify
@@ -3047,36 +3041,26 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--temp-dir=DIR`, `-T`
 
-    This option instructs rsync to use DIR as a scratch directory when creating
-    temporary copies of the files transferred on the receiving side.  The
-    default behavior is to create each temporary file in the same directory as
-    the associated destination file.  The temp-file
-    names inside the specified DIR will not be prefixed with an extra dot,
-    though they will still have a random suffix added.
+    Create the temporary copies of files in DIR on the receiving side.  Without
+    this option, rsync creates each one in the directory of the destination
+    file.  The names in DIR have a random suffix but no leading dot.
 
-    This option is most often used when the receiving disk partition does not
-    have enough free space to hold a copy of the largest file in the transfer.
-    In this case (i.e. when the scratch directory is on a different disk
-    partition), rsync will not be able to rename each received temporary file
-    over the top of the associated destination file, but instead must copy it
-    into place.  Rsync does this by removing the destination file and copying
-    the data into a new one.  The destination file will contain truncated data
-    during this copy.  If another program has the old file open, its disk space
-    is not freed until that program closes it and there might not be enough room
-    for the new version.
+    This is mostly used when the destination does not have enough free space for
+    a second copy of the largest file.  If DIR is on another filesystem, rsync
+    cannot rename a temporary file into place.  It removes the destination file
+    and copies the data into a new one.  The destination file is incomplete
+    until that copy is done.  If another program has the old file open, its
+    space is not freed until that program closes it and there might not be
+    enough room for the new version.
 
-    If you are using this option for reasons other than a shortage of disk
-    space, you may wish to combine it with the [`--delay-updates`](#opt)
-    option, which will ensure that all copied files get put into subdirectories
-    in the destination hierarchy, awaiting the end of the transfer.  If you
-    don't have enough room to duplicate all the arriving files on the
-    destination partition, another way to tell rsync that you aren't overly
-    concerned about disk space is to use the [`--partial-dir`](#opt) option
-    with a relative path; because this tells rsync that it is OK to stash off a
-    copy of a single file in a subdirectory in the destination hierarchy, rsync will
-    use the partial-dir as a staging area to bring over the copied file, and
-    then rename it into place from there. (Specifying a [`--partial-dir`](#opt)
-    with an absolute path does not have this side-effect.)
+    If there is enough room, one of these options avoids the incomplete file.
+    Both first copy the data to a directory on the destination and then rename
+    it:
+
+    - [`--partial-dir`](#opt) with a relative path does this for one file at a
+      time.  An absolute path does not have this effect.
+    - [`--delay-updates`](#opt) renames all the files at the end of the
+      transfer.  It needs room for a second copy of every updated file.
 
     Rsync does not use DIR for files that it updates with [`--inplace`](#opt).  A
     daemon can set its own directory with [`temp dir`](rsyncd.conf.5#temp_dir).
@@ -3999,105 +3983,68 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--partial-dir=DIR`
 
-    This option modifies the behavior of the [`--partial`](#opt) option while
-    also implying that it be enabled.  This enhanced partial-file method puts
-    any partially transferred files into the specified _DIR_ instead of writing
-    the partial file out to the destination file.  On the next transfer, rsync
-    will use a file found in this directory as data to speed up the resumption of the
-    transfer and then delete it after it has served its purpose.
+    Keep partially transferred files in _DIR_ instead of in place of the
+    destination file.  This turns on [`--partial`](#opt).  The next run uses the
+    file in _DIR_ to resume the transfer and then removes it.  With
+    [`--whole-file`](#opt) (the default for a local copy), rsync just removes
+    the partial file and sends the whole file again.
 
-    Note that if [`--whole-file`](#opt) is specified (or implied), any
-    partial-dir files that are found for a file that is being updated will
-    simply be removed (since rsync is sending files without using rsync's
-    delta-transfer algorithm).
+    _DIR_ is usually a relative path, such as `--partial-dir=.rsync-partial`.
+    Rsync then creates it next to each destination file when it is needed and
+    removes it afterwards.  It does not remove a _DIR_ with an absolute path.
+    If _DIR_ has several parts, rsync only creates the last one.
 
-    Rsync will create the _DIR_ if it is missing, but just the last directory -- not
-    the whole path.  This makes it easy to use a relative path (such as
-    "`--partial-dir=.rsync-partial`") to have rsync create the
-    partial-directory in the destination file's directory when it is needed,
-    and then remove it again when the partial file is deleted.  Note that this
-    directory removal is only done for a relative pathname, as it is expected
-    that an absolute path is to a directory that is reserved for partial-dir
-    work.
+    With a relative _DIR_, rsync adds an exclude rule after all your own rules.
+    For the example above it is `-f '-p .rsync-partial/'`.  The rule keeps rsync
+    from sending these directories and from deleting them too early on the
+    receiving side.  It has no effect if one of your own rules matches first.
+    Put your own rule for _DIR_ at the start of the list in that case.
 
-    If the partial-dir value is not an absolute path, rsync will add an exclude
-    rule at the end of all your existing excludes.  This will prevent the
-    sending of any partial-dir files that may exist on the sending side, and
-    will also prevent the untimely deletion of partial-dir items on the
-    receiving side.  An example: the above `--partial-dir` option would add the
-    equivalent of this "perishable" exclude at the end of any other filter
-    rules: `-f '-p .rsync-partial/'`
+    To remove old partial directories, use [`--delete-after`](#opt) and a "risk"
+    filter rule such as `-f 'R .rsync-partial/'`.  Do not use
+    [`--delete-before`](#opt) or [`--delete-during`](#opt) for this because they
+    can delete the partial files before rsync has used them.
 
-    If you are supplying your own exclude rules, you may need to add your own
-    exclude/hide/protect rule for the partial-dir because:
+    IMPORTANT: other users must not be able to write to _DIR_.  That is a
+    security risk.  Never use "/tmp".
 
-    1. the auto-added rule may be ineffective at the end of your other rules, or
-    2. you may wish to override rsync's exclude choice.
+    You can also set the directory with the [`RSYNC_PARTIAL_DIR`](#) environment
+    variable.  The variable alone does not turn on [`--partial`](#opt).  For
+    example, set [`RSYNC_PARTIAL_DIR=.rsync-tmp`](#) and use [`-P`](#opt) when
+    you want to keep partial files.  Rsync ignores the variable if you use
+    [`--inplace`](#opt) or [`--delay-updates`](#opt).
 
-    For instance, if you want to make rsync clean-up any left-over partial-directories
-    that may be lying around, you should specify [`--delete-after`](#opt) and
-    add a "risk" filter rule, e.g.  `-f 'R .rsync-partial/'`. Avoid using
-    [`--delete-before`](#opt) or [`--delete-during`](#opt) unless you don't
-    need rsync to use any of the left-over partial-dir data during the current
-    run.
+    When rsync resumes a file, it updates the partial file directly.  It
+    therefore needs room for two copies of the file and not for three.  This
+    requires version 3.2.0 (June 2020) or newer on both sides.
 
-    IMPORTANT: the partial-dir directory should not be writable by other users or it
-    is a security risk!  E.g. AVOID "/tmp"!
-
-    You can also set the partial-dir value with the [`RSYNC_PARTIAL_DIR`](#)
-    environment variable.  Setting this in the environment does not force
-    [`--partial`](#opt) to be enabled, but rather it affects where partial
-    files go when [`--partial`](#opt) is specified.  For instance, instead of
-    using `--partial-dir=.rsync-tmp` along with [`--progress`](#opt), you could
-    set [`RSYNC_PARTIAL_DIR=.rsync-tmp`](#) in your environment and then use
-    the [`-P`](#opt) option to turn on the use of the .rsync-tmp dir for
-    partial transfers.  The only times that the [`--partial`](#opt) option does
-    not look for this environment value are:
-
-    1. when [`--inplace`](#opt) was specified (since [`--inplace`](#opt)
-       conflicts with `--partial-dir`), and
-    2. when [`--delay-updates`](#opt) was specified (see below).
-
-    When a modern rsync resumes the transfer of a file in the partial-dir, that
-    partial file is now updated in-place instead of creating yet another
-    tmp-file copy (so it maxes out at dest + tmp instead of dest + partial +
-    tmp).  This requires both ends of the transfer to be at least version
-    3.2.0 (June 2020).
-
-    For the purposes of the daemon-config's
-    [`refuse options`](rsyncd.conf.5#refuse_options) setting, `--partial-dir`
-    does _not_ imply [`--partial`](#opt).  This is so that a refusal
-    of the [`--partial`](#opt) option can be used to disallow the overwriting of
-    destination files with a partial transfer, while still allowing the safer
-    idiom provided by `--partial-dir`.
+    A daemon that refuses [`--partial`](#opt) still allows `--partial-dir`
+    because this option does not replace a destination file with partial data
+    (see [`refuse options`](rsyncd.conf.5#refuse_options)).
 
 0.  `--delay-updates`
 
-    This option puts the temporary file from each updated file into a holding
-    directory until the end of the transfer, at which time all the files are
-    renamed into place in rapid succession.  This attempts to make the updating
-    of the files a little closer to atomic.  By default the files are placed into a
-    directory named `.~tmp~` in each file's destination directory, but if
-    you've specified the [`--partial-dir`](#opt) option, that directory will be
-    used instead.  See the comments in the [`--partial-dir`](#opt) section for
-    a discussion of how this `.~tmp~` dir will be excluded from the transfer,
-    and what you can do if you want rsync to cleanup old `.~tmp~` directories that
-    might be lying around.  Conflicts with [`--inplace`](#opt) and
+    Keep all the updated files in a holding directory until the end of the
+    transfer and then quickly rename them into place.  This makes the update
+    closer to atomic.
+
+    The holding directory is `.~tmp~` next to each destination file or the
+    directory from [`--partial-dir`](#opt).  Rsync excludes it from the
+    transfer.  That option also explains how to remove old holding directories.
+
+    The receiving side needs enough free space for a second copy of all the
+    updated files.  It also uses a little more memory (one bit for each file).
+    This option turns on [`--no-inc-recursive`](#opt) because rsync needs the
+    full file list at the end.  It conflicts with [`--inplace`](#opt) and
     [`--append`](#opt).
 
-    This option implies [`--no-inc-recursive`](#opt) since it needs the full
-    file list in memory in order to be able to iterate over it at the end.
+    Only use an absolute path for [`--partial-dir`](#opt) if both of these are
+    true:
 
-    This option uses more memory on the receiving side (one bit per file
-    transferred) and also requires enough free disk space on the receiving side
-    to hold an additional copy of all the updated files.  Note also that you
-    should not use an absolute path to [`--partial-dir`](#opt) unless:
-
-    1. there is no chance of any of the files in the transfer having the same
-       name (since all the updated files will be put into a single directory if
-       the path is absolute), and
-    2. there are no mount points in the hierarchy (since the delayed updates
-       will fail if they can't be renamed into place).
+    - No two files in the transfer have the same name.  They would all go into
+      the same directory.
+    - The destination has no mount points in it.  Rsync cannot rename a file
+      from one filesystem to another.
 
     See also the "atomic-rsync" python script in the "support" subdirectory for an
     update algorithm that is even closer to atomic (it uses [`--link-dest`](#opt)
