@@ -99,37 +99,41 @@ The remainder of this manpage is dedicated to using the rrsync script.
 
 0.  `-log FILE`
 
-    Record server-side transfers and deletions in FILE. A relative FILE is
-    resolved from rrsync's initial working directory. The log must be a regular
-    file outside DIR; the path cannot pass through DIR even when it later
-    leaves by `..` or a symlink. An existing log is appended without changing
-    its permissions. A new log is created with mode 0600, subject to the
-    process umask. The client's [`--log-file`](rsync.1#opt) is refused while
-    `-log` is set.
+    Write the transfers and deletions of the server side to FILE. A relative
+    FILE starts at the directory that rrsync was started in. If FILE exists,
+    rrsync adds to it and keeps its permissions. A new file gets the mode 0600
+    less the umask.
 
-    The transfer is refused if the log cannot be opened securely. A later log
-    write failure makes rsync exit with an error, but files transferred before
-    that failure are not rolled back. Keep hard-link and bind-mount aliases of
-    the log outside the client's reach; path traversal cannot identify every
-    such alias. This option is unavailable when DIR is `/` or the platform
-    lacks the required no-follow directory operations.
+    FILE must be a regular file outside DIR. Its path must not go through DIR
+    either, even if a `..` or a symlink leads out again. Make sure that the
+    client cannot reach FILE through a hard link or a bind mount in DIR.
+    Rrsync cannot detect all of these.
+
+    If rrsync cannot open FILE safely, it refuses the transfer. If rsync cannot
+    write to it later, it exits with an error. Files that were already
+    transferred stay.
+
+    You cannot use this option if DIR is `/` or if the system has no way to open
+    a directory without following symlinks. A client cannot use
+    [`--log-file`](rsync.1#opt) together with it.
 
 0.  `-no-overwrite`
 
-    Enforce [`--ignore-existing`](rsync.1#opt) on the server. Prevents
-    overwriting existing files when the server is the receiver.
+    Do not let a client overwrite existing files in DIR. Rrsync turns on
+    [`--ignore-existing`](rsync.1#opt) on the server for this.
 
-    Because `--ignore-existing` protects only the file being transferred, this
-    also refuses the options that can reach a *different* existing file in the
-    restricted dir: [`--log-file`](rsync.1#opt), [`--partial-dir`](rsync.1#opt),
-    [`--delay-updates`](rsync.1#opt), [`--delay-symlinks`](rsync.1#opt) (which
-    creates its symlinks at the end of the transfer, replacing whatever has
-    appeared at that name since the check), and backup mode
-    ([`-b`](rsync.1#opt), [`--backup-dir`](rsync.1#opt), whose published backup
-    replaces whatever already occupies the backup name). Resumable uploads with
-    an explicit `--partial-dir`, `--delay-updates` and `--delay-symlinks` are
-    therefore unavailable under this option. Administrator-controlled `-log` remains
-    available because its log stays outside the restricted dir.
+    That option only protects the file that is being transferred. Rrsync also
+    refuses these options because they can change *other* existing files:
+
+    - [`--log-file`](rsync.1#opt), [`--partial-dir`](rsync.1#opt) and
+      [`--delay-updates`](rsync.1#opt).
+    - [`--delay-symlinks`](rsync.1#opt) because it creates the symlinks at the
+      end of the transfer. It replaces a file that got the same name since the
+      check.
+    - [`-b`](rsync.1#opt) and [`--backup-dir`](rsync.1#opt) because a backup
+      replaces a file that already has its name.
+
+    You can still use `-log` because its file is outside DIR.
 
 0.  `-help`, `-h`
 
@@ -156,25 +160,26 @@ because it would allow options to be sent to the server-side that the script
 cannot check.  If you want to support `--secluded-args`, use a daemon-over-ssh
 setup.
 
-The rrsync script accepts just a subset of rsync's options that the real rsync
-uses when running the server command.  A few extra convenience options are also
-included to help it to interact with BackupPC and accept some convenient user
-overrides.
+The rrsync script only accepts some of the options that a client sends to the
+server.  These are the ones that rsync normally uses, a few for BackupPC and a
+few that users often add.
 
-The [`--nice`](rsync.1#opt--nice) option is limited to local CPU nice 19, idle
-I/O priority or both.  Other values could raise the server process priority and
-are rejected.
+The [`--nice`](rsync.1#opt--nice) option can only set the CPU nice value 19, the
+idle I/O priority or both.  Other values could give the server process a higher
+priority.
 
-The rrsync script accepts rsync's
-[`--ignore-missing-args`](rsync.1#opt--ignore-missing-args) as a sending server.
-It skips an operand found missing before opening or pinning it;
-a later open or pin failure remains an error. With
-[`--relative`](rsync.1#opt), a missing directory operand ending in `/` or `/.`
-is skipped when its source anchor exists. Without `--relative`, those operands
-remain directory errors. A missing source anchor also causes rrsync to reject
-the whole transfer, while stock rsync would transfer other operands and exit
-with status 23. If all source operands are missing, rrsync refuses the transfer rather than letting rsync
-send `.`; stock rsync would succeed with an empty transfer.
+If a client pulls files with
+[`--ignore-missing-args`](rsync.1#opt--ignore-missing-args), rrsync skips a
+source argument that does not exist.  It is stricter than rsync in these cases
+and refuses the whole transfer:
+
+- All the source arguments are missing.  Rsync would succeed and transfer
+  nothing.
+- The directory that the argument is in does not exist.  With
+  [`--relative`](rsync.1#opt), only the part before a `/./` has to exist.  Rsync
+  would transfer the other arguments and exit with code 23.
+- The argument ends in `/` or `/.` and the client does not use `--relative`.
+- The argument disappears after rrsync has checked it.
 
 The script (or a copy of it) can be manually edited if you want it to customize
 the option handling.
