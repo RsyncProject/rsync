@@ -607,6 +607,11 @@ static BOOL do_parameter(char *parmname, char *parmvalue)
 	return True;
 }
 
+BOOL is_global_section(char *sectionname)
+{
+	return config_name_equal(sectionname, GLOBAL_NAME, COMPARE_CONFIG_SYNTAX);
+}
+
 /* Process a new section (rsync module).
  * Returns True on success, False on failure. */
 static BOOL do_section(char *sectionname)
@@ -631,7 +636,7 @@ static BOOL do_section(char *sectionname)
 		return True;
 	}
 
-	isglobal = config_name_equal(sectionname, GLOBAL_NAME, COMPARE_CONFIG_SYNTAX);
+	isglobal = is_global_section(sectionname);
 
 	/* At the end of the global section, add any --dparam items. */
 	if (bInGlobalSection && !isglobal) {
