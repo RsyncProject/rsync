@@ -1386,6 +1386,7 @@ The following is a practical checklist; the project's `SECURITY.md` describes th
 underlying threat model and the per-platform residuals.
 
 0.  **Confine each module to its path.**
+
     Leave "[use chroot](#)" enabled (the default attempts a chroot) so the
     per-connection worker is jailed inside the module's "[path](#)".  Where chroot
     is unavailable rsync still resolves every transfer path so it cannot escape
@@ -1394,6 +1395,7 @@ underlying threat model and the per-platform residuals.
     /outer/./inner` chroots to `/outer` while serving `/inner` as the module root.
 
 0.  **Drop privileges.**
+
     Give each module a low-privilege "[uid](#)" and "[gid](#)" so a worker never
     serves files as root; only the master process needs root (to chroot and bind
     the port).  Keep modules "[read only](#)" unless they must accept uploads, and
@@ -1401,11 +1403,13 @@ underlying threat model and the per-platform residuals.
     list cannot map files to an unexpected local owner.
 
 0.  **Restrict who can connect.**
+
     Limit reachability with "[hosts allow](#)" / "[hosts deny](#)", bind the
     daemon to a specific "[address](#)", and use a host firewall.  A module
     without "[auth users](#)" is reachable by anyone who can reach the port.
 
 0.  **Authenticate with a strong secret and digest.**
+
     Require login with "[auth users](#)" plus a "[secrets file](#)" that is
     readable only by the daemon user (rsync refuses a too-open file unless
     "[strict modes](#)" is disabled), and use a long, high-entropy secret.  To
@@ -1414,11 +1418,13 @@ underlying threat model and the per-platform residuals.
     [AUTHENTICATION STRENGTH](#) section below.
 
 0.  **Encrypt the connection.**
+
     The daemon protocol authenticates but does **not** encrypt the data stream.
     Do not expose a cleartext daemon to an untrusted network: front it with a TLS
     proxy (see the [SSL/TLS Daemon Setup](#) section below) or run it over ssh.
 
 0.  **Keep symlink handling safe.**
+
     Leave "[munge symlinks](#)" enabled on any writable module (it is the default)
     so an uploaded symlink cannot redirect a later operation outside the module.
     Do **not** set "[insecure links](#) = yes" on a host shared with untrusted
@@ -1428,6 +1434,7 @@ underlying threat model and the per-platform residuals.
     host.
 
 0.  **Refuse options you do not want.**
+
     Use "[refuse options](#)" to reject client options a module should not allow.
 
 ## AUTHENTICATION STRENGTH
