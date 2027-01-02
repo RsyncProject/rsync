@@ -4643,35 +4643,30 @@ This command copies "x" and everything in it except zzz.txt:
 
 ### FILTER RULES WHEN DELETING
 
-By default the include & exclude filter rules affect both the sender
-(as it creates its file list)
-and the receiver (as it creates its file lists for calculating deletions).  If
-no delete option is in effect, the receiver skips creating the delete-related
-file lists.  This two-sided default can be manually overridden so that you are
-only specifying sender rules or receiver rules, as described in the [FILTER
-RULES IN DEPTH](#) section.
+With a delete option, rsync deletes every file on the receiving side that the
+sender does not have.  Filter rules change that because each rule normally
+applies to both sides:
 
-When deleting, an exclude protects a file from being removed on the receiving
-side while an include overrides that protection (putting the file at risk of
-deletion). The default is for a file to be at risk -- its safety depends on it
-matching a corresponding file from the sender.
+- An exclude rule leaves a file out of the transfer on the sending side and
+  protects it from deletion on the receiving side.
+- An include rule does the opposite on both sides.  A file that it matches can
+  be deleted again.
 
-An example of the two-sided exclude effect can be illustrated by the copying of
-a C development directory between 2 systems.  When doing a touch-up copy, you
-might want to skip copying the built executable and the `.o` files (sender
-hide) so that the receiving side can build their own and not lose any object
-files that are already correct (receiver protect).  For instance:
+You can also limit a rule to one side.  See [FILTER RULES IN DEPTH](#).
+
+For example, you copy the source code of a C program to another system.  You do
+not want to copy the program and the `.o` files.  You also do not want to delete
+those that the other system has built for itself.  An exclude rule does both:
 
 >     rsync -ai --del -f'- *.o' -f'- cmd' src host:/dest/
 
-Note that using `-f'-p *.o'` is even better than `-f'- *.o'` if there is a
-chance that the directory structure may have changed.  The "p" modifier is
-discussed in [FILTER RULE MODIFIERS](#).
+Use `-f'-p *.o'` instead of `-f'- *.o'` if a directory might be removed from the
+source.  Rsync can then delete it on the other system even if it still has `.o`
+files in it.  See the `p` modifier in [FILTER RULE MODIFIERS](#).
 
-One final note, if your shell doesn't mind unexpanded wildcards, you could
-simplify the typing of the filter options by using an underscore in place of
-the space and leaving off the quotes.  For instance, `-f -_*.o -f -_cmd` (and
-similar) could be used instead of the filter options above.
+You can write an underscore instead of the space in a rule.  You then do not
+need the quotes if your shell leaves a wildcard alone that matches nothing, as
+in `-f -_*.o -f -_cmd`.
 
 ### FILTER RULES IN DEPTH
 
@@ -4794,20 +4789,17 @@ A rule without `s` or `r` applies to both sides.  With
 
 ### MERGE-FILE FILTER RULES
 
-You can merge whole files into your filter rules by specifying either a merge
-(.) or a dir-merge (:) filter rule (as introduced in the [FILTER RULES](#)
-section above).
+Two kinds of rules read more rules from a file:
 
-There are two kinds of merged files -- single-instance ('.') and per-directory
-(':').  A single-instance merge file is read one time, and its rules are
-incorporated into the filter list in the place of the "." rule.  For
-per-directory merge files, rsync will scan every directory that it traverses
-for the named file, merging its contents when the file exists into the current
-list of inherited rules.  These per-directory rule files must be created on the
-sending side because it is the sending side that is being scanned for the
-available files to transfer.  These rule files may also need to be transferred
-to the receiving side if you want them to affect what files don't get deleted
-(see [PER-DIRECTORY RULES AND DELETE](#) below).
+- A merge (.) rule reads a file once.  The rules in the file take the place of
+  the merge rule.
+- A dir-merge (:) rule looks for a file with that name in every directory that
+  rsync goes through.  The rules in such a file apply to its directory and
+  normally also to the directories below it.
+
+Rsync reads per-directory files on the sending side.  The receiving side needs
+them too if they have to protect files from deletion (see [PER-DIRECTORY RULES
+AND DELETE](#)).
 
 Some examples:
 
@@ -4817,50 +4809,39 @@ Some examples:
 >     dir-merge,n- .non-inherited-per-dir-excludes
 >     :n- .non-inherited-per-dir-excludes
 
-The following modifiers are accepted after a merge or dir-merge rule:
+You can use these modifiers with a merge or dir-merge rule:
 
-- A `-` specifies that the file should consist of only exclude patterns, with
-  no other rule-parsing except for in-file comments.
-- A `+` specifies that the file should consist of only include patterns, with
-  no other rule-parsing except for in-file comments.
-- A `C` is a way to specify that the file should be read in a CVS-compatible
-  manner.  This turns on 'n', 'w', and '-', but also allows the list-clearing
-  token (!) to be specified.  If no filename is provided, ".cvsignore" is
-  assumed.
-- A `e` will exclude the merge-file name from the transfer; e.g.  "dir-merge,e
-  .rules" is like "dir-merge .rules" and "- .rules".
-- An `n` specifies that the rules are not inherited by subdirectories.
-- A `w` specifies that the rules are word-split on whitespace instead of the
-  normal line-splitting.  This also turns off comments.  Note: the space that
-  separates the prefix from the rule is treated specially, so "- foo + bar" is
-  parsed as two rules (assuming that prefix-parsing wasn't also disabled).
-- You may also specify any of the modifiers for the "+" or "-" rules (above) in
-  order to have the rules that are read in from the file default to having that
-  modifier set (except for the `!` modifier, which would not be useful).  For
-  instance, "merge,-/ .excl" would treat the contents of .excl as absolute-path
-  excludes, while "dir-merge,s .filt" and ":sC" would each make all their
-  per-directory rules apply only on the sending side.  If the merge rule
-  specifies sides to affect (via the `s` or `r` modifier or both), then the
-  rules in the file must not specify sides (via a modifier or a rule prefix
-  such as `hide`).
+- `-` takes every line of the file as an exclude pattern.  Only comments are
+  still recognized.
+- `+` takes every line of the file as an include pattern.  Only comments are
+  still recognized.
+- `C` reads the file like CVS does.  It turns on `n`, `w` and `-` but still
+  allows the "!" rule.  The default filename is ".cvsignore".
+- `e` excludes the merge-file itself from the transfer.  "dir-merge,e .rules" is
+  the same as the two rules "dir-merge .rules" and "- .rules".
+- `n` stops the directories below from using the rules too.
+- `w` separates the rules at every space and not only at the end of a line.  It
+  also turns off comments.  The space after a prefix does not count.  For
+  example, "- foo + bar" is two rules unless `-` or `+` turns off prefixes.
+- The modifiers of include and exclude rules, except `!`, apply to every rule in
+  the file.  For example, "merge,-/ .excl" takes the lines of .excl as excludes
+  for absolute paths.  "dir-merge,s .filt" and ":sC" limit the rules in the file
+  to the sending side.  If you use `s` or `r` here, the rules in the file cannot
+  choose a side themselves with a modifier or a rule such as `hide`.
 
-Per-directory rules are inherited in all subdirectories of the directory where
-the merge-file was found unless the 'n' modifier was used.  Each subdirectory's
-rules are prefixed to the inherited per-directory rules from its parents, which
-gives the newest rules a higher priority than the inherited rules.  The entire
-set of dir-merge rules are grouped together in the spot where the merge-file
-was specified, so it is possible to override dir-merge rules via a rule that
-got specified earlier in the list of global rules.  When the list-clearing rule
-("!") is read from a per-directory file, it only clears the inherited rules for
-the current merge file.
+A directory uses its own per-directory rules first and then those of the
+directories above it.  Its own rules win because the first match counts.  A "!"
+in a per-directory file only clears the rules from the directories above for the
+same merge-file.
 
-Another way to prevent a single rule from a dir-merge file from being inherited
-is to anchor it with a leading slash.  Anchored rules in a per-directory
-merge-file are relative to the merge-file's directory, so a pattern "/foo"
-would only match the file "foo" in the directory where the dir-merge filter
-file was found.
+All these rules take the place of the dir-merge rule in the list.  A rule before
+the dir-merge rule wins over them and they win over a rule after it.
 
-Here's an example filter file which you'd specify via `--filter=". file"`:
+To keep a single rule from applying to the directories below, start its pattern
+with a slash.  In a per-directory file, "/foo" only matches the "foo" in the
+directory of that file.
+
+This is an example of a filter file that you use with `--filter=". file"`:
 
 >     merge /home/user/.global-filter
 >     - *.gz
@@ -4869,44 +4850,35 @@ Here's an example filter file which you'd specify via `--filter=". file"`:
 >     - *.o
 >     - foo*
 
-This will merge the contents of the /home/user/.global-filter file at the start
-of the list and also turns the ".rules" filename into a per-directory filter
-file.  All rules read in prior to the start of the directory scan follow the
-global anchoring rules (i.e. a leading slash matches at the root of the
-transfer).
+It reads the rules of /home/user/.global-filter first and uses ".rules" as the
+name of a per-directory filter file.  A pattern with a leading slash in "file"
+or in .global-filter starts at the top of the transfer.
 
-If a per-directory merge-file is specified with a path that is a parent
-directory of the first transfer directory, rsync will scan all the parent directories
-from that starting point to the transfer directory for the indicated
-per-directory file.  For instance, here is a common filter (see [`-F`](#opt)):
+A dir-merge rule can also read the files in the directories above the transfer.
+To do that, give the name with the path of the directory to start from.  This
+common rule (see [`-F`](#opt)) starts at the root:
 
 >     --filter=': /.rsync-filter'
 
-That rule tells rsync to scan for the file .rsync-filter in all directories
-from the root down through the parent directory of the transfer prior to the
-start of the normal directory scan of the file in the directories that are sent
-as a part of the transfer. (Note: for an rsync daemon, the root is always the
-same as the module's [path](rsyncd.conf.5#path).)
+Rsync first looks for .rsync-filter in every directory from the root down to the
+one above the transfer.  It then looks in the directories of the transfer as
+usual.  For an rsync daemon, the root is the [path](rsyncd.conf.5#path) of the
+module.
 
-Some examples of this pre-scanning for per-directory files:
+For example:
 
 >     rsync -avF /src/path/ /dest/dir
 >     rsync -av --filter=': ../../.rsync-filter' /src/path/ /dest/dir
 >     rsync -av --filter=': .rsync-filter' /src/path/ /dest/dir
 
-The first two commands above will look for ".rsync-filter" in "/" and "/src"
-before the normal scan begins looking for the file in "/src/path" and its
-subdirectories.  The last command avoids the parent-directory scan and only looks for
-the ".rsync-filter" files in each directory that is a part of the transfer.
+The first two commands look for ".rsync-filter" in "/" and "/src" and then in
+"/src/path" and the directories below it.  The last command only looks in
+"/src/path" and the directories below it.
 
-If you want to include the contents of a ".cvsignore" in your patterns, you
-should use the rule ":C", which creates a dir-merge of the .cvsignore file, but
-parsed in a CVS-compatible manner.  You can use this to affect where the
-[`--cvs-exclude`](#opt) (`-C`) option's inclusion of the per-directory
-.cvsignore file gets placed into your rules by putting the ":C" wherever you
-like in your filter rules.  Without this, rsync would add the dir-merge rule
-for the .cvsignore file at the end of all your other rules (giving it a lower
-priority than your command-line rules).  For example:
+The rule ":C" reads the .cvsignore file in each directory like CVS does.  With
+[`--cvs-exclude`](#opt) (`-C`), rsync adds this rule after all your own rules.
+Put ":C" into your rules yourself if you want it somewhere else.  These two
+commands do the same:
 
 > ```bash
 > cat <<EOT | rsync -avC --filter='. -' a/ b
@@ -4917,22 +4889,18 @@ priority than your command-line rules).  For example:
 > rsync -avC --include=foo.o -f :C --exclude='*.old' a/ b
 > ```
 
-Both of the above rsync commands are identical.  Each one will merge all the
-per-directory .cvsignore rules in the middle of the list rather than at the
-end.  This allows their directory-specific rules to supersede the rules that follow
-the :C instead of being subservient to all your rules.  To affect the other CVS
-exclude rules (i.e. the default list of exclusions, the contents of
-$HOME/.cvsignore, and the value of $CVSIGNORE) you should omit the `-C`
-command-line option and instead insert a "-C" rule into your filter rules; e.g.
-"`--filter=-C`".
+The rules in the .cvsignore files win over the rules after ":C".  Here that is
+the exclude of "*.old".
+
+":C" only moves the rules from the .cvsignore files.  The other CVS excludes are
+the default list, $HOME/.cvsignore and $CVSIGNORE.  To move those too, leave out
+the option `-C` and add the rule "-C", as in "`--filter=-C`".
 
 ### LIST-CLEARING FILTER RULE
 
-You can clear the current include/exclude list by using the "!" filter rule (as
-introduced in the [FILTER RULES](#) section above).  The "current" list is either
-the global list of rules (if the rule is encountered while parsing the filter
-options) or a set of per-directory rules (which are inherited in their own
-sub-list, so a subdirectory can use this to clear out the parent's rules).
+The rule "!" clears the rules that rsync has read so far.  In an option or a
+merge-file, this is the whole list.  In a per-directory file, these are only the
+rules that the directory gets from the directories above it.
 
 ### ANCHORING INCLUDE/EXCLUDE PATTERNS
 
@@ -4983,43 +4951,36 @@ The easiest way to find the right pattern is to run rsync with
 
 ### PER-DIRECTORY RULES AND DELETE
 
-Without a delete option, per-directory rules are only relevant on the sending
-side, so you can feel free to exclude the merge files themselves without
-affecting the transfer.  To make this easy, the 'e' modifier adds this exclude
-for you, as seen in these two equivalent commands:
+Without a delete option, only the sending side uses per-directory rules.  You
+can then leave the merge-files themselves out of the transfer.  The `e` modifier
+does that for you.  These two commands do the same:
 
 >     rsync -av --filter=': .excl' --exclude=.excl host:src/dir /dest
 >     rsync -av --filter=':e .excl' host:src/dir /dest
 
-However, if you want to do a delete on the receiving side AND you want some
-files to be excluded from being deleted, you'll need to be sure that the
-receiving side knows what files to exclude.  The easiest way is to include the
-per-directory merge files in the transfer and use [`--delete-after`](#opt),
-because this ensures that the receiving side gets all the same exclude rules as
-the sending side before it tries to delete anything:
+With a delete option, the receiving side also needs the rules that protect files
+there.  The easiest way is to copy the merge-files too and to use
+[`--delete-after`](#opt).  The receiving side then has all the rules before it
+deletes anything:
 
 >     rsync -avF --delete-after host:src/dir /dest
 
-However, if the merge files are not a part of the transfer, you'll need to
-either specify some global exclude rules (i.e. specified on the command line),
-or you'll need to maintain your own per-directory merge files on the receiving
-side.  An example of the first is this (assume that the remote .rules files
-exclude themselves):
+If the merge-files are not part of the transfer, there are two other ways.
+
+You can give more rules on the command line.  In this example, the .rules files
+on the remote side exclude themselves and /my/extra.rules protects files on the
+receiving side:
 
 >     rsync -av --filter=': .rules' --filter='. /my/extra.rules' \
 >        --delete host:src/dir /dest
 
-In the above example the extra.rules file can affect both sides of the
-transfer, but (on the sending side) the rules are subservient to the rules
-merged from the .rules files because they were specified after the
-per-directory merge rule.
+The rules in extra.rules apply to both sides.  On the sending side, the .rules
+files win because their rule comes first.
 
-In one final example, the remote side is excluding the .rsync-filter files from
-the transfer, but we want to use our own .rsync-filter files to control what
-gets deleted on the receiving side.  To do this we must specifically exclude
-the per-directory merge files (so that they don't get deleted) and then put
-rules into the local files to control what else should not get deleted.  Like
-one of these commands:
+You can also keep your own merge-files on the receiving side.  In this example,
+the remote side excludes its .rsync-filter files and your local .rsync-filter
+files decide what rsync does not delete.  You have to exclude the local
+.rsync-filter files too or rsync deletes them.  Both of these commands do that:
 
 > ```bash
 > rsync -av --filter=':e /.rsync-filter' --delete \
