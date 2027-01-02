@@ -3036,41 +3036,29 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--copy-as=USER[:GROUP]`
 
-    This option instructs rsync to use the USER and (if specified after a
-    colon) the GROUP for the copy operations.  This only works if the user that
-    is running rsync has the ability to change users.  If the group is not
-    specified then the user's default groups are used.
+    Copy the files as USER and, if you add it after a colon, GROUP.  Without a
+    group, rsync uses the default groups of the user.  This only works if you
+    run rsync as a user that can change to other users, such as root.
 
-    This option can help to reduce the risk in the case where rsync is being
-    run as root, copying into or out of a directory that might have live
-    changes happening to it, and you
-    want to make sure that root-level read or write actions of system files are
-    not possible.  While you could alternatively run all of rsync as the
-    specified user, sometimes you need the root-level host-access credentials
-    to be used, so this allows rsync to drop root for the copying part of the
-    operation after the remote-shell or daemon connection is established.
+    Use this when rsync has to run as root and copies files in a directory that
+    another user can change.  Rsync makes the connection as root and then gives
+    up those rights before it copies anything.  The other user cannot trick it
+    into reading or writing system files that way.
 
-    The option only affects one side of the transfer unless the transfer is
-    local, in which case it affects both sides.  Use the
-    [`--remote-option`](#opt) to affect the remote side, such as
-    `-M--copy-as=joe`.  For a local transfer, the lsh (or lsh.sh) support file
-    provides a local-shell helper script that can be used to allow a
-    "localhost:" or "lh:" host-spec to be specified without needing to setup
-    any remote shells, allowing you to specify remote options that affect the
-    side of the transfer that is using the host-spec (and using hostname "lh"
-    avoids the overriding of the remote directory to the user's home directory).
-
-    For example, the following rsync writes the local files as user "joe":
+    For example, this command writes the local files as the user "joe".  The
+    files belong to "joe" and can only get groups that "joe" is a member of:
 
     >     sudo rsync -aiv --copy-as=joe host1:backups/joe/ /home/joe/
 
-    This makes all files owned by user "joe", limits the groups to those that
-    are available to that user, and makes it impossible for the joe user to do
-    a timed exploit of the path to induce a change to a file that the joe user
-    has no permissions to change.
+    The option only affects the local side.  Use [`--remote-option`](#opt) for
+    the remote side, as in `-M--copy-as=joe`.
 
-    The following command does a local copy into the "dest/" directory as user "joe"
-    (assuming you've installed support/lsh into a directory on your $PATH):
+    In a local copy, the option affects both sides.  To limit it to one of them,
+    use the lsh (or lsh.sh) script from the support directory as the remote
+    shell.  It runs rsync on the same machine for the host names "localhost" and
+    "lh" and you can then use `-M` for the side with that name.  With "lh", a
+    relative path does not start in the home directory.  This command writes to
+    "dest/" as the user "joe" (lsh must be in a directory on your $PATH):
 
     >     sudo rsync -aive lsh -M--copy-as=joe src/ lh:dest/
 
@@ -3613,88 +3601,65 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--numeric-ids`
 
-    With this option rsync will transfer numeric group and user IDs rather than
-    using user and group names and mapping them at both ends.
+    Keep the numeric user and group IDs of the source instead of matching users
+    and groups by name.
 
-    By default rsync will use the username and groupname to determine what
-    ownership to give files.  The special uid 0 and the special group 0 are
-    never mapped via user/group names even if the `--numeric-ids` option is not
-    specified.
+    Without this option, a file goes to the user and group that have the same
+    names on the destination.  Rsync uses the numeric ID if there is no name on
+    the source or no such name on the destination.  The IDs 0 are never matched
+    by name.
 
-    If a user or group has no name on the source system or it has no match on
-    the destination system, then the numeric ID from the source system is used
-    instead.  See also the [`use chroot`](rsyncd.conf.5#use_chroot) setting
-    in the rsyncd.conf manpage for some comments on how the chroot setting
-    affects rsync's ability to look up the names of the users and groups and
-    what you can do about it.
+    A daemon that uses chroot might not be able to look up names; see its
+    [`use chroot`](rsyncd.conf.5#use_chroot) setting.
 
     This option does not turn on [`--owner`](#opt) or [`--group`](#opt).  To map
     IDs to other users or groups, see [`--usermap`](#opt).
 
 0.  `--usermap=STRING`, `--groupmap=STRING`
 
-    These options allow you to specify users and groups that should be mapped
-    to other values by the receiving side.  The **STRING** is one or more
-    **FROM**:**TO** pairs of values separated by commas.  Any matching **FROM**
-    value from the sender is replaced with a **TO** value from the receiver.
-    You may specify usernames or user IDs for the **FROM** and **TO** values,
-    and the **FROM** value may also be a wild-card string, which will be
-    matched against the sender's names (wild-cards do NOT match against ID
-    numbers, though see below for why a '`*`' matches everything).  You may
-    instead specify a range of ID numbers via an inclusive range: LOW-HIGH.
-    For example:
+    Give files to other users or groups on the receiving side.  **STRING** is
+    one or more **FROM**:**TO** pairs separated by commas.  For example:
 
     >     --usermap=0-99:nobody,wayne:admin,*:normal --groupmap=usr:1,1:usr
 
-    The first match in the list is the one that is used.  You should specify
-    all your user mappings using a single `--usermap` option, and/or all your
-    group mappings using a single `--groupmap` option.
+    **FROM** selects users or groups of the sending side.  It can be:
 
-    Use the number 0 to match user 0 or group 0.  Versions before 3.2.3 do not
-    send their names and the receiver then takes them to be "root".  All other
-    **FROM** names match those in use on the sending side.  All **TO** names
-    match those in use on the receiving side.
+    - a name
+    - a wildcard pattern for names.  A "`*`" matches every user or group, even
+      those without a name.  Other patterns never match an ID number.
+    - an ID number or a range of them in the form LOW-HIGH
+    - empty.  This only matches IDs that have no name.
 
-    Any IDs that do not have a name on the sending side are treated as having
-    an empty name for the purpose of matching.  This allows them to be matched
-    via a "`*`" or using an empty name.  For instance:
+    **TO** is a name or an ID number on the receiving side.
+
+    Rsync uses the first pair that matches.  Put all the pairs for users into
+    one `--usermap` option and all the pairs for groups into one `--groupmap`
+    option.  This example maps users without a name and all groups to "nobody":
 
     >     --usermap=:nobody --groupmap=*:nobody
 
-    An empty **FROM** value matches only sender-side IDs that have no name.  It
-    is not a wildcard for named users or groups; use "`*`" when you want to map
-    every sender-side name.
+    Use the number 0 to match user 0 or group 0.  Versions before 3.2.3 do not
+    send their names and the receiver then takes them to be "root".  With
+    [`--numeric-ids`](#opt), the sender does not send any names.  Use numbers
+    for **FROM** in that case.
 
-    When the [`--numeric-ids`](#opt) option is used, the sender does not send any
-    names, so all the IDs are treated as having an empty name.  This means that
-    you will need to specify numeric **FROM** values if you want to map these
-    nameless IDs to different values.
-
-    For the `--usermap` option to work, the receiver will need to be running as
-    a super-user (see also the [`--super`](#opt) and [`--fake-super`](#opt)
-    options).  For the `--groupmap` option to work, the receiver will need to
-    have permissions to set that group.
-
-    The `--usermap` option implies the
-    [`--owner`](#opt) (`-o`) option, and the `--groupmap` option implies the
-    [`--group`](#opt) (`-g`) option (since rsync needs to have those options
-    enabled for the mapping options to work).
+    `--usermap` turns on [`--owner`](#opt) (`-o`) and only works if the receiver
+    runs as a super-user (see also [`--super`](#opt) and
+    [`--fake-super`](#opt)).  `--groupmap` turns on [`--group`](#opt) (`-g`) and
+    only works if the receiver is allowed to set the group.
 
     An older rsync client may need to use [`-s`](#opt) to avoid a complaint
     about wildcard characters, but a modern rsync handles this automatically.
 
 0.  `--chown=USER:GROUP`
 
-    This option forces all files to be owned by USER with group GROUP.  This is
-    a simpler interface than using [`--usermap`](#opt) & [`--groupmap`](#opt)
-    directly, but it is implemented using those options internally, thus they
-    cannot be mixed.  If either the USER or GROUP is empty, no mapping for the
-    omitted user/group will occur.  If GROUP is empty, the trailing colon may
-    be omitted, but if USER is empty, a leading colon must be supplied.
+    Give all files to USER and GROUP.  To change only one of them, use
+    "`--chown=USER`" or "`--chown=:GROUP`".
 
-    If you specify "`--chown=foo:bar`", this is exactly the same as specifying
-    "`--usermap=*:foo --groupmap=*:bar`", only easier (and with the same
-    implied [`--owner`](#opt) and/or [`--group`](#opt) options).
+    This is a shorter way to use [`--usermap`](#opt) and [`--groupmap`](#opt)
+    and cannot be combined with them.  For example, "`--chown=foo:bar`" is the
+    same as "`--usermap=*:foo --groupmap=*:bar`".  It also turns on
+    [`--owner`](#opt) for USER and [`--group`](#opt) for GROUP.
 
     An older rsync client may need to use [`-s`](#opt) to avoid a complaint
     about wildcard characters, but a modern rsync handles this automatically.
