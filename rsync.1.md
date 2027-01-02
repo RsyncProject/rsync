@@ -2300,30 +2300,26 @@ option and the path.  Your shell might not expand the tilde otherwise.
     non-directories) that are a part of the transfer and have been successfully
     duplicated on the receiving side.
 
-    Note that you should only use this option on source files that are
-    quiescent.  If you are using this to move files that show up in a
-    particular directory over to another host, make sure that the finished
-    files get renamed into the source directory, not directly written into it,
-    so that rsync can't possibly transfer a file that is not yet fully written.
-    If you can't first write the files into a different directory, you should
-    use a naming idiom that lets rsync avoid transferring files that are not
-    yet finished (e.g. name the file "foo.new" when it is written, rename it to
-    "foo" when it is done, and then use the option [`--exclude='*.new'`](#opt)
-    for the rsync transfer).
+    Only use this option on files that no longer change.  Otherwise rsync could
+    transfer and remove a file that another program is still writing.  There are
+    two ways to avoid that:
 
-    Rsync will skip the sender-side removal, and output an
-    error, if the file's size or modify time has not stayed unchanged.
+    - Write each file in another directory and rename it into the source
+      directory when it is complete.
+    - Give unfinished files a name that rsync skips.  For example, write to
+      "foo.new", rename it to "foo" when it is complete and use
+      [`--exclude='*.new'`](#opt).
 
-    If the copy is local, rsync will ensure that the sender does
-    not remove a file the receiver just verified, such as when the user
-    accidentally makes the source and destination directory the same path.
+    If the size or modification time of a file changed in the meantime, rsync
+    keeps the source file and outputs an error.
 
-    Rsync checks for this by comparing inodes.  It therefore also keeps a source
-    file that is hard linked to its destination file, such as when
-    [`--link-dest`](#opt) points to the source directory.  It outputs an error
-    for each file it keeps and exits with code 23.  To move files this way,
-    leave out `--remove-source-files` and remove the source files yourself after
-    the copy succeeds.
+    In a local copy, rsync also keeps a source file that is the same file as the
+    one in the destination.  This protects you if you name the same directory as
+    source and destination.  It also happens when the two are hard linked, such
+    as when [`--link-dest`](#opt) points to the source directory.  Rsync outputs
+    an error for each file it keeps and exits with code 23.  To move files this
+    way, leave out `--remove-source-files` and remove the source files yourself
+    after the copy succeeds.
 
     Source directories stay in place even if they end up empty.  This option
     conflicts with [`--delay-symlinks`](#opt), [`--time-only`](#opt) and
@@ -2331,17 +2327,16 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--delete`
 
-    This tells rsync to delete extraneous files from the receiving side (those
-    that don't exist on the sending side), but only for the directories that are
-    being synchronized.  You must have asked rsync to send the whole directory
-    (e.g. "`dir`" or "`dir/`"), rather than asking for all the files in a
-    directory via a wildcard (e.g. "`dir/*`"), since the wildcard is
-    expanded by the shell and
-    rsync thus gets a request to transfer individual files, not the files'
-    parent directory.  Files that are excluded from the transfer are also
-    excluded from being deleted unless you use the [`--delete-excluded`](#opt)
-    option or mark the rules as only matching on the sending side (see the
-    include/exclude modifiers in the [FILTER RULES](#) section).
+    Delete files from the receiving side that are not on the sending side.
+
+    This only happens in directories that rsync copies as a whole.  Name the
+    directory itself ("`dir`" or "`dir/`") and do not use a wildcard
+    ("`dir/*`").  The shell turns a wildcard into a list of files and rsync does
+    not see that you meant the whole directory.
+
+    Rsync does not delete files that are excluded from the transfer.  To delete
+    those too, use [`--delete-excluded`](#opt) or limit the exclude rules to the
+    sending side (see [FILTER RULE MODIFIERS](#)).
 
     This option has no effect unless either [`--recursive`](#opt) or
     [`--dirs`](#opt) (`-d`) is enabled.  In the latter case, deletions only
@@ -2364,12 +2359,11 @@ option and the path.  Your shell might not expand the tilde otherwise.
     already have deleted some files by the time it finds such an error.  Use
     [`--delete-after`](#opt) to avoid that.
 
-    The `--delete` option may be combined with one of the --delete-WHEN options
-    without conflict, as well as [`--delete-excluded`](#opt).  However, if none
-    of the `--delete-WHEN` options are specified, rsync will choose the
-    [`--delete-during`](#opt) algorithm when talking to rsync 3.0.0 or newer,
-    or the [`--delete-before`](#opt) algorithm when talking to an older rsync.
-    See also [`--delete-delay`](#opt) and [`--delete-after`](#opt).
+    You can choose when rsync deletes the files with one of these options:
+    [`--delete-before`](#opt), [`--delete-during`](#opt),
+    [`--delete-delay`](#opt) or [`--delete-after`](#opt).  The default is
+    [`--delete-during`](#opt) or [`--delete-before`](#opt) if the other side is
+    older than 3.0.0.
 
     Use [`--max-delete`](#opt) to limit the number of deletions and
     [`--backup`](#opt) to keep a copy of each deleted file.
@@ -2400,19 +2394,21 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--delete-delay`
 
-    Request that the file-deletions on the receiving side be computed during
-    the transfer (like [`--delete-during`](#opt)), and then removed after the
-    transfer completes.  This is useful when combined with
-    [`--delay-updates`](#opt) and/or [`--fuzzy`](#opt), and is more efficient
-    than using [`--delete-after`](#opt), but can behave differently, since
-    [`--delete-after`](#opt) computes the deletions in a separate pass after
-    all updates are done.  If the number of removed files overflows an
-    internal buffer, a temporary file will be created on the receiving side to
-    hold the names (it is removed while open, so you shouldn't see it during
-    the transfer).  If the creation of the temporary file fails, rsync will try
-    to fall back to using [`--delete-after`](#opt) (which it cannot do if
-    [`--recursive`](#opt) is doing an incremental scan).  See
-    [`--delete`](#opt) (which is implied) for more details on file-deletion.
+    Find the files to delete during the transfer, like
+    [`--delete-during`](#opt), and delete them when the transfer is complete.
+    This is useful with [`--delay-updates`](#opt) or [`--fuzzy`](#opt).
+
+    [`--delete-after`](#opt) looks for the files in a separate pass after all
+    updates are done.  `--delete-delay` is faster and can also delete different
+    files for that reason.
+
+    If there are many files to delete, rsync keeps the names in a temporary file
+    on the receiving side.  If it cannot create that file, it tries to use
+    [`--delete-after`](#opt) instead.  This is not possible during incremental
+    recursion (see [`--inc-recursive`](#opt)).
+
+    See [`--delete`](#opt) (which is implied) for more details on
+    file-deletion.
 
 0.  `--delete-after`
 
@@ -2430,47 +2426,34 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--delete-excluded`
 
-    This option turns any unqualified exclude/include rules into sender-side
-    rules that do not affect the receiver's deletions.
+    Also delete files on the receiving side that are excluded from the transfer.
 
-    By default, an exclude or include has both a sender-side effect (to "hide"
-    and "show" files when building the sender's file list) and a receiver-side
-    effect (to "protect" and "risk" files when deletions are occurring).  Any
-    rule that has no modifier to specify what sides it is executed on will be
-    instead treated as if it were a sender-side rule only, avoiding any
-    "protect" effects of the rules.
+    Normally an exclude rule does two things.  It hides a file on the sending
+    side and protects it from deletion on the receiving side.  With this option,
+    your include and exclude rules only apply to the sending side.
 
-    A rule can still apply to both sides even with this option specified if the
-    rule is given both the sender & receiver modifier letters (e.g., `-f'-sr
-    foo'`).  Receiver-side protect/risk rules can also be explicitly specified
-    to limit the deletions.  This saves you from having to edit a bunch of
-    `-f'- foo'` rules into `-f'-s foo'` (aka `-f'H foo'`) rules (not to mention
-    the corresponding includes).
+    To protect some files anyway, use a protect rule such as `-f'P foo'`.  You
+    can also make an exclude rule apply to both sides again with the modifiers
+    for the sender and the receiver, as in `-f'-sr foo'`.
 
     See the [FILTER RULES](#) section for more information.  See
     [`--delete`](#opt) (which is implied) for more details on deletion.
 
 0.  `--ignore-missing-args`
 
-    When rsync is first processing the explicitly requested source files (e.g.
-    command-line arguments or [`--files-from`](#opt) entries), it is normally
-    an error if the file cannot be found.  This option suppresses that error,
-    and does not try to transfer the file.  This does not affect subsequent
-    vanished-file errors if a file was initially found to be present and later
-    is no longer there.
+    Skip a source argument or a [`--files-from`](#opt) entry that does not exist
+    instead of reporting an error.  A file that exists at the start and vanishes
+    later is still reported.
 
 0.  `--delete-missing-args`
 
-    This option takes the behavior of the (implied)
-    [`--ignore-missing-args`](#opt) option a step farther: each missing argument
-    will become a deletion request of the corresponding destination file on the
-    receiving side (should it exist).  If the destination file is a non-empty
-    directory, it will only be successfully deleted if [`--force`](#opt) or
-    [`--delete`](#opt) are in effect.  Other than that, this option is
-    independent of any other type of delete processing.
+    Like [`--ignore-missing-args`](#opt) (which is implied) but also delete the
+    destination file for each source argument that does not exist.  A directory
+    that is not empty is only deleted if [`--force`](#opt) or [`--delete`](#opt)
+    is in effect.  Apart from that, this option does not depend on the other
+    delete options.
 
-    The missing source files are represented by special file-list entries which
-    display as a "`*missing`" entry in the [`--list-only`](#opt) output.
+    The missing files show as "`*missing`" in the [`--list-only`](#opt) output.
 
 0.  `--ignore-errors`
 
@@ -2486,18 +2469,18 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--max-delete=NUM`
 
-    This tells rsync not to delete more than NUM files or directories (see
-    [`--delete`](#opt)).  If that limit is exceeded, all further deletions are
-    skipped through the end of the transfer.  At the end, rsync outputs a warning
-    (including a count of the skipped deletions) and exits with an error code of 25 (unless some more
-    important error condition also occurred).
+    Do not delete more than NUM files or directories (see [`--delete`](#opt)).
+    Rsync skips all further deletions and continues with the transfer.  At the
+    end it prints a warning with the number of skipped deletions and exits with
+    code 25 unless there was a more important error.
 
-    You may specify `--max-delete=0` to be warned
-    about any extraneous files in the destination without removing any of them.
-    CAUTION: a client rsync older than 3.0.0 treats
-    `--max-delete=0` as unlimited, so use `--max-delete=-1` if the command
-    might be run by such an old rsync.  (A 3.0.0 or newer client protects an
-    older remote by forwarding the option as `--max-delete=-1`.)
+    Use `--max-delete=0` to find out if the destination has extra files without
+    deleting any of them.
+
+    CAUTION: a client that is older than 3.0.0 takes `--max-delete=0` to mean no
+    limit.  Use `--max-delete=-1` if such a client might run the command.  An
+    old remote rsync is not a problem because a newer client sends it the value
+    -1.
 
 0.  `--max-size=SIZE`
 
