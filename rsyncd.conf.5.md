@@ -311,7 +311,7 @@ in the values of parameters.  See that section for details.
     to "true" in rsyncd.conf will always require the chroot to succeed.
 
     It is also possible to specify a dot-dir in the module's "[path](#)" to
-    indicate that you want to chdir to the earlier part of the path and then
+    indicate that you want to chroot to the earlier part of the path and then
     serve files from inside the latter part of the path (with sanitizing and
     default symlink munging).  This can be useful if you need some library dirs
     inside the chroot (typically for uid & gid lookups) but don't want to put
@@ -1515,7 +1515,7 @@ the proxy listen on port 873 as well and let it handle both streams.
 
 ## DAEMON CONFIG EXAMPLES
 
-A simple rsyncd.conf file that allow anonymous rsync to a ftp area at
+A simple rsyncd.conf file that allows anonymous rsync to an ftp area at
 `/home/ftp` would be:
 
 > ```

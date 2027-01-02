@@ -470,11 +470,12 @@ It is sometimes useful to use various features of an rsync daemon (such as
 named modules) without actually allowing any new socket connections into a
 system, other than what is already required to allow remote-shell access.
 Rsync supports connecting to a host using a remote shell and then spawning a
-single-use "daemon" server that expects to read its config file in the home directory
-of the remote user.  This can be useful if you want to encrypt a daemon-style
-transfer's data.  However, since the daemon is started by the remote user,
-you may not be able to use features which require root privilege, such
-as chroot or setting the user ID used by the daemon.
+single-use "daemon" server that reads `rsyncd.conf` from the home directory of
+the remote user or `/etc/rsyncd.conf` if that user is root.  This can be useful
+if you want to encrypt a daemon-style transfer's data.  However, since the
+daemon is started by the remote user, you may not be able to use features which
+require root privilege, such as chroot or setting the user ID used by the
+daemon.
 (For another way to encrypt a daemon transfer, consider using ssh
 to tunnel a local port to a remote machine, and configure a normal rsync daemon
 on that remote host to allow connections only from "localhost".)
@@ -3824,9 +3825,8 @@ sign) if you want the local shell to expand it.
     all your user mappings using a single `--usermap` option, and/or all your
     group mappings using a single `--groupmap` option.
 
-    Note that the sender's name for the 0 user and group are not transmitted to
-    the receiver, so you should either match these values using a 0, or use the
-    names in effect on the receiving side (typically "root").  All other
+    Use the number 0 to match user 0 or group 0.  Versions before 3.2.3 do not
+    send their names and the receiver then takes them to be "root".  All other
     **FROM** names match those in use on the sending side.  All **TO** names
     match those in use on the receiving side.
 
@@ -4204,7 +4204,7 @@ sign) if you want the local shell to expand it.
     three most-significant digits are shown (for example: 3.45M -> 46.7M ->
     523M -> 1.24G -> ...).
     Additionally an `i` is appended in level-3 to indicate the binary base.
-    The same file would output as 1.17Mi in level-3.
+    The same file would output as 1.18Mi in level-3.
     Counts, such as the number of files, never get a unit suffix: in levels 2
     and 3 they are shown as in level 1 (for example: 523,297,101 files to
     consider).
@@ -4637,7 +4637,7 @@ sign) if you want the local shell to expand it.
     Due to the internal buffering of data, the [`--progress`](#opt) option may
     not be an accurate reflection on how fast the data is being sent.  This is
     because some files can show up as being rapidly sent when the data is
-    quickly buffered, while other can show up as very slow when the flushing of
+    quickly buffered, while others can show up as very slow when the flushing of
     the output buffer occurs.  This may be fixed in a future version.
 
     See also [the daemon version of the `--bwlimit` option](#dopt--bwlimit).
