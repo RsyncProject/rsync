@@ -10,6 +10,8 @@
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
+- Fixed a pull with a local `--files-from` ignoring per-directory filter files,
+  such as those of `-F`, and copying the files they exclude.
 - Fixed `--acls` removing the owning group's access from the ACL of a new sticky
   directory or of a file which loses its set-id bit.
 - Fixed the two sides of a transfer picking different algorithms when
