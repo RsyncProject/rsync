@@ -175,43 +175,38 @@ parameters:
 
 0.  `proxy protocol`
 
-    When this parameter is enabled, all incoming connections must start with a
-    V1 or V2 proxy protocol header.  If the header is not found, the connection
-    is closed.  You must also set "[proxy protocol hosts](#)" or every
-    connection is refused.
+    Set this to true if the daemon is behind a proxy that sends a V1 or V2 PROXY
+    header.  Rsync then takes the address of the client from the header.  It
+    uses that address in the log and for "[hosts allow](#)" and "[hosts
+    deny](#)".  It closes every connection that does not start with the header.
+    You must also set "[proxy protocol hosts](#)" or every connection is
+    refused.
 
-    Setting this to `true` requires a proxy server to forward source IP
-    information to rsync, allowing you to log proper IP/host info and make use
-    of client-oriented IP restrictions.  The default of `false` means that the
-    IP information comes directly from the socket's metadata.  If rsync is not
-    behind a proxy, this should be disabled.
+    The default is false.  Rsync then uses the address of the connection itself.
 
-    _CAUTION_: using this option can be dangerous if you do not ensure that
-    only the proxy is allowed to connect to the rsync port.  If any non-proxied
-    connections are allowed through, the client will be able to use a modified
-    rsync to spoof any remote IP address that they desire.  You can lock this
-    down using something like iptables `-uid-owner root` rules (for strict
-    localhost access), various firewall rules, or you can require password
-    authorization so that any spoofing by users will not grant extra access.
+    _CAUTION_: make sure that only the proxy can connect to the rsync port.  Any
+    other client could send a header with a false address.  Use a firewall for
+    that, such as iptables `-uid-owner root` rules if the proxy is on the same
+    host.  You can also require a password so that a false address does not give
+    a client any extra access.
 
-    If you need some modules to require this and not others, then you will need
-    to setup multiple rsync daemon processes on different ports.
+    To use this for only some modules, run several daemons on different ports.
 
 0.  `proxy protocol hosts`
 
-    This parameter lists the socket peer addresses that are allowed
-    to supply a `proxy protocol` header.  The syntax is the same token format
-    used by "[hosts allow](#)".  When `proxy protocol = true`, this list must match
-    the direct peer before rsync trusts the forwarded client address.  The
-    default is an empty list that matches no peer.
+    The addresses that are allowed to send a PROXY header.  These are the
+    addresses of your proxies and not those of the clients.  The list has the
+    same form as "[hosts allow](#)".  It is empty by default and then no address
+    matches.
 
-    PROXY headers require a connected IP stream or a filesystem-named Unix
-    stream socket. For a filesystem-named Unix socket, only `unix:` and `*`
-    match. Restrict access to its containing directory to trusted proxy
-    processes. Any process that can connect can supply a forwarded address.
-    Abstract and unnamed Unix sockets are refused even with `*` configured.
-    This does not change how `unix:` matches in module access rules when the
-    proxy protocol is disabled.
+    The proxy has to connect over IP or over a Unix stream socket that has a
+    name in the filesystem. For such a Unix socket, only `unix:` and `*` match.
+    Every process that can connect to the socket can send any address. Make sure
+    that only the proxy can access the directory of the socket. Rsync refuses
+    abstract and unnamed Unix sockets even with `*`.
+
+    This does not change what `unix:` means in "[hosts allow](#)" and
+    "[hosts deny](#)" when the proxy protocol is off.
 
 The parameters above can only be set globally.  If one is set in a module, rsync
 logs a message and ignores it.
@@ -220,17 +215,16 @@ You may also include any [MODULE PARAMETERS](#) in the global part of the
 config file, in which case the supplied value will override the default for
 that parameter.
 
-You may use references to environment variables in the values of parameters.
-String parameters will have %VAR% references expanded as late as possible (when
-the string is first used in the program), allowing for the use of variables
-that rsync sets at connection time, such as RSYNC_USER_NAME.  Non-string
-parameters (such as true/false settings) are expanded when read from the config
-file.  If a variable does not exist in the environment, or if a sequence of
-characters is not a valid reference (such as an un-paired percent sign), the
-raw characters are passed through unchanged.  This helps with backward
-compatibility and safety (e.g. expanding a non-existent %VAR% to an empty
-string in a path could result in a very unsafe path).  The safest way to insert
-a literal % into a value is to use %%.
+You can use environment variables in a value by writing them as %VAR%:
+
+- In a text value, rsync replaces %VAR% when it first uses the value.  This lets
+  you use variables that rsync sets for a connection, such as RSYNC_USER_NAME.
+- In any other value, such as true or false, rsync replaces %VAR% when it reads
+  the config file.
+
+If the variable does not exist or a percent sign has no partner, rsync leaves
+the text as it is.  This is safer than an empty value, for example in a path.
+Use %% if you want a percent sign in a value.
 
 ## MODULE PARAMETERS
 
@@ -678,93 +672,73 @@ in the values of parameters.  See that section for details.
 
 0.  `auth users`
 
-    This parameter specifies a comma and/or space-separated list of
-    authorization rules.  In its simplest form, you list the usernames that
-    will be allowed to connect to this module. The usernames do not need to
-    exist on the local system. The rules may contain shell wildcard characters
-    that will be matched against the username provided by the client for
-    authentication. If "auth users" is set then the client will be challenged
-    to supply a username and password to connect to the module. A challenge
-    response authentication protocol is used for this exchange. The plain text
-    usernames and passwords are stored in the file specified by the
-    "[secrets file](#)" parameter. The default is for all users to be able to
-    connect without a password (this is called "anonymous rsync").
+    The users that can connect to this module.  A client then has to give a
+    username and a password.  Rsync checks them with a challenge and a response
+    against the "[secrets file](#)", where the passwords are stored as plain
+    text.  By default, everyone can connect without a password ("anonymous
+    rsync").
 
-    In addition to username matching, you can specify groupname matching via a
-    '@' prefix.  When using groupname matching, the authenticating username
-    must be a real user on the system. A name that does not resolve is assumed
-    to have no groups. A name that resolves to a differently spelled system
-    account is refused when a group rule is evaluated, rather than continuing
-    to a later rule. A group lookup failure for a real account also refuses
-    the login. For example, specifying "@rsync" will match the authenticating
-    user if the named user is a member of the rsync group.
+    Put spaces or commas between the entries of the list.  An entry is one of
+    these:
 
-    Finally, options may be specified after a colon (:).  The options allow you
-    to "deny" a user or a group, set the access to "ro" (read-only), or set the
-    access to "rw" (read/write).  Setting an auth-rule-specific ro/rw setting
-    overrides the module's "[read only](#)" setting.
+    - A username.  It can have shell wildcards and does not have to exist on the
+      system.
+    - A "@" and the name of a group, such as "@rsync".  It matches every user of
+      the system that is a member of the group.
 
-    Be sure to put the rules in the order you want them to be matched, because
-    the checking stops at the first matching user or group, and that is the
-    only auth that is checked.  For example:
+    You can add one of these to an entry:
+
+    - `:deny` refuses the user or group.
+    - `:ro` only allows reading.
+    - `:rw` allows reading and writing.
+
+    `:ro` and `:rw` override the "[read only](#)" setting of the module.
+
+    Rsync uses the first entry that matches and does not look at the others.
+    For example:
 
     >     auth users = joe:deny @guest:deny admin:rw @rsync:ro susan joe sam
 
-    In the above rule, user joe will be denied access no matter what.  Any user
-    that is in the group "guest" is also denied access.  The user "admin" gets
-    access in read/write mode, but only if the admin user is not in group
-    "guest" (because the admin user-matching rule would never be reached if the
-    user is in group "guest").  Any other user who is in group "rsync" will get
-    read-only access.  Finally, users susan, joe, and sam get the ro/rw setting
-    of the module, but only if the user didn't match an earlier group-matching
-    rule.
+    - The user joe is always refused.  The second joe has no effect.
+    - Everyone in the group "guest" is refused, even admin, susan and sam.
+    - The user admin can read and write.
+    - Everyone else in the group "rsync" can only read.
+    - The users susan and sam get the "[read only](#)" setting of the module.
 
-    If you need to specify a user or group name with a space in it, start your
-    list with a comma to indicate that the list should only be split on commas
-    (though leading and trailing whitespace will also be removed, and empty
-    entries are just ignored).  For example:
+    If a name has a space in it, put a comma at the start of the list.  Only
+    commas separate the entries then:
 
     >     auth users = , joe:deny, @Some Group:deny, admin:rw, @RO Group:ro
 
-    See the description of the "[secrets file](#)" for how you can have per-user
-    passwords as well as per-group passwords.  It also explains how a user can
-    authenticate using their user password or (when applicable) a group
-    password, depending on what rule is being authenticated.
+    When rsync gets to an entry for a group, it looks up the user on the system.
+    A user that does not exist there has no groups. Rsync refuses the login if
+    the system spells the name differently or if the lookup of the groups fails.
 
-    See also the section entitled [USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL
+    The "[secrets file](#)" can have passwords for users and for groups.  If you
+    reach the daemon through a remote shell and need another username there, see
+    [USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL
     CONNECTION](rsync.1#USING_RSYNC-DAEMON_FEATURES_VIA_A_REMOTE-SHELL_CONNECTION)
-    in **rsync**(1) for information on how to handle an rsyncd.conf-level
-    username that differs from the remote-shell-level username when using a
-    remote shell to connect to an rsync daemon.
+    in **rsync**(1).
 
 0.  `secrets file`
 
-    This parameter specifies the name of a file that contains the
-    username:password and/or @groupname:password pairs used for authenticating
-    this module. This file is only consulted if the "[auth users](#)" parameter is
-    specified.  The file is line-based and contains one name:password pair per
-    line.  Any line that has a hash (#) as the very first character on the line is
-    considered a comment and is skipped.  The passwords can contain any
-    characters.  Some operating systems shorten a long password that is typed at
-    the client's prompt.  Use the client's [`--password-file`](rsync.1#opt)
-    option there.
+    The file with the passwords for "[auth users](#)", such as
+    `/etc/rsyncd.secrets`.  There is no default.
 
-    The use of group-specific lines are only relevant when the module is being
-    authorized using a matching "@groupname" rule.  When that happens, the user
-    can be authorized via either their "username:password" line or the
-    "@groupname:password" line for the group that triggered the authentication.
+    Each line has the form "username:password" or "@groupname:password".  Rsync
+    skips a line that starts with a hash (#).  A password can have any
+    characters in it.  Some operating systems shorten a long password that is
+    typed at the prompt of the client.  Use [`--password-file`](rsync.1#opt) on
+    the client there.
 
-    It is up to you what kind of password entries you want to include, either
-    users, groups, or both.  The use of group rules in "[auth users](#)" does not
-    require that you specify a group password if you do not want to use shared
-    passwords.
+    A user can always log in with their own password.  If an entry for a group
+    in "[auth users](#)" matched, the password of that group works too.  You do
+    not have to give a group a password.
 
-    There is no default for the "secrets file" parameter, you must choose a
-    name (such as `/etc/rsyncd.secrets`).  Unless "[strict modes](#)" is
-    disabled, the file must not be readable or writable by "other", and (when
-    the daemon runs as root) must be owned by root; see "[strict modes](#)" for
-    the exact check.  If the file is not found or is rejected, no logins for an
-    "[auth users](#)" module will be possible.
+    Other users must not be able to read or write the file.  If the daemon runs
+    as root, the file must also belong to root.  See "[strict modes](#)" for the
+    details.  If the file is missing or rsync rejects it, nobody can log in to
+    the module.
 
 0.  `use pam`
 
@@ -788,142 +762,114 @@ in the values of parameters.  See that section for details.
 
 0.  `auth digest`
 
-    This parameter sets the *minimum* message digest that the daemon will accept
-    for the challenge-response authentication of an "[auth users](#)" module.
-    The available digests, strongest first, are `sha512`, `sha256`, `sha1`,
-    `md5`, `md4`.  The daemon selects its own most-preferred digest that also
-    appears in the connecting client's advertised list (and falls back to `md5`,
-    or `md4` below protocol 30, for a client that advertises none), so a client
-    that advertises only weak digests can still force a weak negotiated digest.
-    If it is weaker than the configured
-    name, the connection is refused before the challenge is sent.  The value is a
-    single digest name, for example:
+    The weakest digest that the daemon accepts when a user logs in to the module
+    (see "[auth users](#)").  From the strongest to the weakest, the digests are
+    `sha512`, `sha256`, `sha1`, `md5` and `md4`.  For example:
 
     >     auth digest = sha256
 
-    which requires `sha256` or `sha512` and refuses an `md5` or `md4` exchange.
+    This accepts `sha256` and `sha512`.  If the two sides agree on a weaker one,
+    the daemon refuses the connection before it sends the challenge.
 
-    This guards against an *auth-digest downgrade*.  A peer that sends no digest
-    list (any rsync before 3.2.7 or the openrsync that ships with macOS)
-    makes the daemon fall back to `md5` (or `md4` below protocol 30), and an
-    on-path attacker can rewrite the unauthenticated negotiation to force the same
-    weak choice.  A captured challenge-response is far cheaper to brute-force
-    offline against a weak digest, so a site whose clients are all modern can
-    require a strong one.  See the rsync `SECURITY.md` document for the full
-    threat model.
+    There is **no default** and the daemon accepts any digest.  It uses the one
+    that it prefers among those that the client offers.  If the client offers
+    none, it uses `md5` or, with a protocol below 30, `md4`.  A login with a
+    weak digest is a risk because someone who records it can guess the password
+    much faster.  An attacker in the network can also change the offer of the
+    client to get a weak digest.  The file `SECURITY.md` in the source code
+    describes this in detail.
 
-    There is **no default** -- the floor is off and the daemon accepts whatever
-    digest is negotiated, preserving compatibility with older clients.  Enabling a
-    floor refuses every client that cannot offer at least that digest, notably any
-    rsync older than 3.2.7 (when the SHA digests were added) and the
-    macOS-bundled openrsync, which authenticate only with `md4`/`md5`.  The SHA
-    digests require an rsync built with openssl at both ends; naming a digest this
-    build does not provide refuses all logins to the module (fail-closed).
+    Set this parameter if all your clients can use a strong digest.  Versions
+    before 3.2.7 and the openrsync that comes with macOS only have `md5` and
+    `md4`.  The SHA digests need an rsync that is built with openssl on both
+    sides.  If the daemon does not have the digest that you name, nobody can log
+    in to the module.
 
-    Like the other auth parameters, this may be set per module or, for a default
-    that applies to every module, in the global part of the config file.
+    You can set this for a module or for all modules in the global part of the
+    config file.
 
 0.  `strict modes`
 
-    This parameter determines whether or not the permissions on the secrets
-    file will be checked.  If "strict modes" is true (the default), the secrets
-    file is rejected if it is readable or writable by "other" (i.e. if any of
-    the other-read or other-write permission bits is set), and, when the daemon
-    is running as root, if the file is not owned by root.  Group permissions and
-    the other-execute bit are not consulted, so modes such as 600 or 640 are
-    accepted while 644 (or any other-readable/-writable mode) is rejected.  If
-    "strict modes" is false, no permission check is performed.  This parameter
-    was added to accommodate rsync running on the Windows operating system.
+    Check who can access the "[secrets file](#)".  The default is true.  Rsync
+    then rejects the file in these cases:
+
+    - Others can read or write it.
+    - The daemon runs as root and the file does not belong to root.
+
+    Rsync does not check the permissions of the group.  For example, the modes
+    600 and 640 are fine and 644 is not.
+
+    Set this to false to turn off the check.  This parameter was added for rsync
+    on Windows.
 
 0.  `hosts allow`
 
-    This parameter allows you to specify a list of comma- and/or
-    whitespace-separated patterns that are matched against a connecting
-    client's hostname and IP address.  If none of the patterns match, then the
-    connection is rejected.
+    The hosts that can connect.  Put spaces or commas between the entries.  The
+    result also depends on "[hosts deny](#)":
 
-    Each pattern can be in one of these forms:
+    - If you set neither, every host can connect.  This is the default.
+    - If you only set "hosts allow", only the hosts that match it can connect.
+    - If you only set "hosts deny", all hosts except those that match it can
+      connect.
+    - If you set both, a host that matches "hosts allow" can always connect.  A
+      host that only matches "hosts deny" is refused.  A host that matches
+      neither can connect.
 
-    - a dotted decimal IPv4 address of the form a.b.c.d, or an IPv6 address of
-      the form a:b:c::d:e:f. In this case the incoming machine's IP address
-      must match exactly.
-    - an address/mask in the form ipaddr/n where ipaddr is the IP address and n
-      is the number of one bits in the netmask.  All IP addresses which match
-      the masked IP address will be allowed in.
-    - an address/mask in the form ipaddr/maskaddr where ipaddr is the IP
-      address and maskaddr is the netmask in dotted decimal notation for IPv4,
-      or similar for IPv6, e.g. ffff:ffff:ffff:ffff:: instead of /64. All IP
-      addresses which match the masked IP address will be allowed in.
-    - a hostname pattern using wildcards. If the hostname of the connecting IP
-      (as determined by a reverse lookup) matches the wildcarded name (using
-      the same rules as normal Unix filename matching), the client is allowed
-      in.  This only works if "[reverse lookup](#)" is enabled (the default).
-    - a hostname. A plain hostname is matched against the reverse DNS of the
-      connecting IP (if "[reverse lookup](#)" is enabled), and/or the IP of the
-      given hostname is matched against the connecting IP (if "[forward lookup](#)"
-      is enabled, as it is by default).  Any match will be allowed in.
-    - an '@' followed by a netgroup name, which will match if the reverse DNS
-      of the connecting IP is in the specified netgroup.
-    - `unix:`, which matches a direct connection accepted on a named Unix
-      domain socket passed to the daemon on standard input. This rule
-      applies to the transport, not the client's user or group. It does not
-      match a client forwarded through the PROXY protocol or replace the
-      module's authentication checks.
+    Each entry is one of these:
 
-    If rsync was built with IDN support (look for "IDN" in `rsync --version`),
-    a hostname pattern may contain non-ASCII characters: this file is read as
-    UTF-8, and each non-ASCII label is converted to its IDNA A-label
-    ("Punycode") form before matching, since the name the daemon has for a
-    client always reaches it from DNS as ASCII.  A pattern written with
-    combining characters is normalized on the way, so it matches the same as
-    its precomposed spelling.  Only those labels change, so an address, a
-    mask, an already-punycoded name, and the wildcard characters are all
-    matched exactly as written.  A pattern that cannot be converted that way
-    is matched as it stands, and thus matches nothing.  That includes a
-    pattern whose conversion would have introduced a character it was not
-    written with, such as the U+FF0A FULLWIDTH ASTERISK that the IDNA mapping
-    turns into a "*".
+    - An IPv4 address such as a.b.c.d or an IPv6 address such as a:b:c::d:e:f.
+      It has to be exactly the address of the client.
+    - A network in the form ipaddr/n, where n is the number of bits in the
+      netmask.
+    - A network in the form ipaddr/maskaddr, where maskaddr is the full netmask.
+      For IPv6 this is for example ffff:ffff:ffff:ffff:: instead of /64.
+    - A hostname with wildcards as in a shell.  Rsync compares it with the name
+      that it looks up for the address of the client.  This needs "[reverse
+      lookup](#)".  It is on by default.
+    - A hostname without wildcards.  Rsync compares it with the name of the
+      client if "[reverse lookup](#)" is on.  It also compares the address of
+      this hostname with that of the client if "[forward lookup](#)" is on.
+      Both are on by default and one match is enough.
+    - A '@' and the name of a netgroup.  The name that rsync looks up for the
+      address of the client has to be in the netgroup.
+    - `unix:` for a direct connection over a named Unix domain socket that the
+      daemon got on standard input.  This does not check the user or group of
+      the client and does not replace a login to the module.  It does not match
+      a client that comes through the PROXY protocol.
 
-    Note IPv6 link-local addresses can have a scope in the address
-    specification:
+    An IPv6 link-local address can have a scope:
 
     >     fe80::1%link1
     >     fe80::%link1/64
     >     fe80::%link1/ffff:ffff:ffff:ffff::
 
-    You can also combine "hosts allow" with "[hosts deny](#)" as a way to add
-    exceptions to your deny list.  When both parameters are specified, the
-    "hosts allow" parameter is checked first and a match results in the client
-    being able to connect.  A non-allowed host is then matched against the
-    "[hosts deny](#)" list to see if it should be rejected.  A host that does not
-    match either list is allowed to connect.
+    A hostname can have non-ASCII characters in it if rsync has IDN support
+    (look for "IDN" in `rsync --version`).  Save this file as UTF-8 then.  Rsync
+    converts each part of the name with such a character to the ASCII form that
+    DNS uses ("Punycode").  It does not matter if an accented letter is written
+    as one character or with a combining character.  Everything else in the
+    entry stays as you wrote it.
 
-    The default is no "hosts allow" parameter, which means all hosts can
-    connect.
+    A name that rsync cannot convert matches nothing.  This is also the case if
+    the conversion would add a character that you did not write.  For example, a
+    fullwidth asterisk (U+FF0A) would turn into a "*".
 
 0.  `hosts deny`
 
-    This parameter allows you to specify a list of comma- and/or
-    whitespace-separated patterns that are matched against a connecting clients
-    hostname and IP address. If the pattern matches then the connection is
-    rejected. See the "[hosts allow](#)" parameter for more information.
-
-    The default is no "hosts deny" parameter, which means all hosts can
-    connect.
+    The hosts that cannot connect.  The list has the same form as "[hosts
+    allow](#)".  That parameter also explains how the two work together.  The
+    default is an empty list.
 
 0.  `reverse lookup`
 
-    Controls whether the daemon performs a reverse lookup on the client's IP
-    address to determine its hostname, which is used for "[hosts allow](#)" &
-    "[hosts deny](#)" checks and the "%h" log escape.  This is enabled by default,
-    but you may wish to disable it to save time if you know the lookup will not
-    return a useful result, in which case the daemon will use the name
-    "UNDETERMINED" instead.
+    Look up the hostname for the IP address of a client.  Rsync uses the name
+    for "[hosts allow](#)", "[hosts deny](#)" and the "%h" escape of "[log
+    format](#)".  The default is true.  Turn it off to save time if the lookup
+    does not give you a useful name.  Rsync then uses the name "UNDETERMINED".
 
-    If this parameter is enabled globally (even by default), rsync performs the
-    lookup as soon as a client connects, so disabling it for a module will not
-    avoid the lookup.  Thus, you probably want to disable it globally and then
-    enable it for modules that need the information.
+    If this is on globally, rsync looks up the name as soon as a client
+    connects.  It does not help to turn it off for a module then.  Turn it off
+    globally and on for the modules that need it.
 
 0.  `forward lookup`
 
@@ -1315,58 +1261,49 @@ modules without any global-value cross-talk).
 
 ## SECURITY
 
-An rsync daemon exposes part of your filesystem to network clients, and its
-master process usually runs as root, so it should be configured defensively.
-The following is a practical checklist; the project's `SECURITY.md` describes the
-underlying threat model and the per-platform residuals.
+An rsync daemon gives clients on the network access to a part of your filesystem
+and its main process usually runs as root.  Use this list to set it up safely.
+The file `SECURITY.md` in the source code describes the threats in detail.
 
 0.  **Confine each module to its path.**
 
-    Leave "[use chroot](#)" enabled (the default attempts a chroot) so the
-    per-connection worker is jailed inside the module's "[path](#)".  Where chroot
-    is unavailable rsync still resolves every transfer path so it cannot escape
-    the module through a symlinked parent, but a chroot is the stronger boundary
-    -- keep it on unless you have a specific reason not to.  A `path =
-    /outer/./inner` chroots to `/outer` while serving `/inner` as the module root.
+    Leave "[use chroot](#)" on.  By default, rsync tries to chroot to the
+    "[path](#)" of the module.  Without a chroot, rsync still does not leave the
+    module through a symlink but a chroot is the stronger protection.
 
 0.  **Drop privileges.**
 
-    Give each module a low-privilege "[uid](#)" and "[gid](#)" so a worker never
-    serves files as root; only the master process needs root (to chroot and bind
-    the port).  Keep modules "[read only](#)" unless they must accept uploads, and
-    prefer "[numeric ids](#)" (or a "[name converter](#)") so a malicious file
-    list cannot map files to an unexpected local owner.
+    Give each module a "[uid](#)" and "[gid](#)" with few privileges.  Only the
+    main process needs root to chroot and to use its port.  Keep a module "[read
+    only](#)" unless clients have to upload files.  Use "[numeric ids](#)" or a
+    "[name converter](#)" so that a malicious client cannot give files to an
+    unexpected local user.
 
 0.  **Restrict who can connect.**
 
-    Limit reachability with "[hosts allow](#)" / "[hosts deny](#)", bind the
-    daemon to a specific "[address](#)", and use a host firewall.  A module
-    without "[auth users](#)" is reachable by anyone who can reach the port.
+    Use "[hosts allow](#)" and "[hosts deny](#)", set the "[address](#)" of the
+    daemon and use a firewall.  Everyone who can reach the port can use a module
+    without "[auth users](#)".
 
 0.  **Authenticate with a strong secret and digest.**
 
-    Require login with "[auth users](#)" plus a "[secrets file](#)" that is
-    readable only by the daemon user (rsync refuses a too-open file unless
-    "[strict modes](#)" is disabled), and use a long, high-entropy secret.  To
-    refuse the weak MD4/MD5 challenge digests that old clients can negotiate, set
-    a floor with "[auth digest](#)" (for example `auth digest = sha512`); see the
-    [AUTHENTICATION STRENGTH](#) section below.
+    Use "[auth users](#)" and long random passwords.  Only the user of the
+    daemon should be able to read the "[secrets file](#)".  Set "[auth
+    digest](#)" to refuse the weak digests of old clients, as in
+    `auth digest = sha512`.  See [AUTHENTICATION STRENGTH](#).
 
 0.  **Encrypt the connection.**
 
-    The daemon protocol authenticates but does **not** encrypt the data stream.
-    Do not expose a cleartext daemon to an untrusted network: front it with a TLS
-    proxy (see the [SSL/TLS Daemon Setup](#) section below) or run it over ssh.
+    The daemon does **not** encrypt the data.  On a network that you do not
+    trust, put it behind a TLS proxy (see [SSL/TLS Daemon Setup](#)) or use it
+    over ssh.
 
 0.  **Keep symlink handling safe.**
 
-    Leave "[munge symlinks](#)" enabled on any writable module (it is the default)
-    so an uploaded symlink cannot redirect a later operation outside the module.
-    Do **not** set "[insecure links](#) = yes" on a host shared with untrusted
-    local users: it disables the daemon's symlink-escape protections (re-opening
-    the symlink TOCTOU/escape vulnerabilities, including CVE-2026-53797 and
-    CVE-2026-53801) and is appropriate only on a single-tenant, fully isolated
-    host.
+    Do not turn off "[munge symlinks](#)" for a writable module.  An uploaded
+    symlink could then lead a later transfer outside the module.  Do **not** set
+    "[insecure links](#) = yes" on a host with untrusted local users.  It brings
+    back vulnerabilities such as CVE-2026-53797 and CVE-2026-53801.
 
 0.  **Refuse options you do not want.**
 
@@ -1374,23 +1311,23 @@ underlying threat model and the per-platform residuals.
 
 ## AUTHENTICATION STRENGTH
 
-Daemon authentication is a challenge-response system in which the client
-returns a digest of the shared secret and a server-chosen challenge.  Modern
-rsync (3.2.7 and later, built with openssl) negotiates the strongest digest both
-sides support -- `sha512` by default -- but for backward compatibility it falls
-back to `md5` (or `md4` below protocol 30) for a client that advertises no digest
-list, and the digest negotiation is itself unauthenticated.  A daemon that wants
-to require a strong digest can set "[auth digest](#)".  For the best protection,
-run rsync over ssh or a verified TLS transport ([`rsync-ssl`](rsync-ssl.1)), which
-protects the exchange at the transport layer, and use a high-entropy shared
-secret (which is infeasible to brute-force regardless of the digest).
+When a user logs in to a module, the daemon sends a challenge.  The client
+answers with a digest of the password and the challenge.  The password itself is
+never sent.
 
-Also note that the rsync daemon protocol does not currently provide any
-encryption of the data that is transferred over the connection. Only
-authentication is provided. Use ssh as the transport if you want encryption.
+The strength of the login depends on the digest.  Rsync 3.2.7 or newer uses
+`sha512` by default if both sides are built with openssl.  A client that does
+not offer a list of digests gets `md5` or, with a protocol below 30, `md4`.  The
+choice of the digest is not protected from an attacker in the network.  Set
+"[auth digest](#)" to refuse the weak ones.
 
-You can also make use of SSL/TLS encryption if you put rsync behind an
-SSL proxy.
+Use a long random password.  It cannot be guessed in practice, whatever the
+digest is.
+
+The rsync daemon protocol does not encrypt the data that it transfers.  For the
+best protection, use rsync over ssh or over a TLS connection that checks the
+certificate (see [`rsync-ssl`](rsync-ssl.1)).  Both protect the login and the
+data.  A daemon needs an SSL proxy in front of it for TLS.
 
 ## SSL/TLS Daemon Setup
 
