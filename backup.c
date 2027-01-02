@@ -445,10 +445,12 @@ static BOOL copy_valid_path(const char *fname, const char *suffix)
 				}
 # endif
 # ifdef SUPPORT_XATTRS
-				if (preserve_xattrs) {
-					get_xattr(rel, bfd, &sx);
-					cache_tmp_xattr(file, &sx);
-					free_xattr(&sx);
+				if (preserve_xattrs && !dry_run) {
+					int backup_fd = backup_source_fd(backup_dir_buf);
+					if (!backup_metadata_hardened() || backup_fd >= 0)
+						reconcile_backup_xattrs(rel, bfd, backup_dir_buf, backup_fd);
+					if (backup_fd >= 0)
+						close(backup_fd);
 				}
 # endif
 			}
@@ -472,9 +474,6 @@ static BOOL copy_valid_path(const char *fname, const char *suffix)
 
 #ifdef SUPPORT_ACLS
 	uncache_tmp_acls();
-#endif
-#ifdef SUPPORT_XATTRS
-	uncache_tmp_xattrs();
 #endif
 
 	return ret;
