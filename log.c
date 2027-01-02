@@ -580,7 +580,7 @@ void rwrite(enum logcode code, const char *buf, int len, int is_utf8)
 		code = FERROR;
 	else if (code == FERROR_UTF8) {
 		is_utf8 = 1;
-		code = FERROR;
+		code = FERROR_XFER;
 	}
 
 	if (code == FCLIENT)

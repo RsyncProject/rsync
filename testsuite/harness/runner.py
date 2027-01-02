@@ -172,7 +172,7 @@ def run_one_test(testscript, testbase, scratchdir, base_env, timeout,
     if show_log:
         output_parts.append(f'----- {testbase} log follows')
         try:
-            with open(logfile) as f:
+            with open(logfile, errors='backslashreplace') as f:
                 output_parts.append(f.read().rstrip())
         except FileNotFoundError:
             pass
@@ -180,7 +180,7 @@ def run_one_test(testscript, testbase, scratchdir, base_env, timeout,
         rsyncd_log = os.path.join(scratchdir, 'rsyncd.log')
         if os.path.isfile(rsyncd_log):
             output_parts.append(f'----- {testbase} rsyncd.log follows')
-            with open(rsyncd_log) as f:
+            with open(rsyncd_log, errors='backslashreplace') as f:
                 output_parts.append(f.read().rstrip())
             output_parts.append(f'----- {testbase} rsyncd.log ends')
 
