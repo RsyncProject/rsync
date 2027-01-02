@@ -469,19 +469,16 @@ in the values of parameters.  See that section for details.
 
 0.  `max verbosity`
 
-    This parameter allows you to control the maximum amount of verbose
-    information that you'll allow the daemon to generate (since the information
-    goes into the log file). The default is 1, which allows the client to
-    request one level of verbosity.
+    The highest verbosity level that a client can turn on in the daemon.  The
+    level is the number of `-v` options.  A client can ask for more but the
+    daemon stays at this level.  The messages also go into the log file of the
+    daemon.  The default is 1.
 
-    This also affects the user's ability to request higher levels of
-    [`--info`](rsync.1#opt) and [`--debug`](rsync.1#opt) logging.  If the max
-    value is 2, then no info and/or debug value that is higher than what would be
-    set by `-vv` will be honored by the daemon in its logging.  To see how high
-    of a verbosity level you need to accept for a particular info/debug level,
-    refer to `rsync --info=help` and
-    `rsync --debug=help`.  For instance, it takes max-verbosity 4 to be able to
-    output debug TIME2 and FLIST3.
+    This also limits [`--info`](rsync.1#opt) and [`--debug`](rsync.1#opt).  For
+    example, with a value of 2 the daemon does not use a level that is higher
+    than `-vv` would set.  Run `rsync --info=help` and `rsync --debug=help` to
+    see which number of `-v` options each level needs.  For example, debug TIME2
+    and FLIST3 need a value of 4.
 
 0.  `lock file`
 
@@ -528,14 +525,14 @@ in the values of parameters.  See that section for details.
 
 0.  `list`
 
-    This parameter determines whether this module is listed when the client
-    asks for a listing of available modules.  In addition, if this is false,
-    the daemon will pretend the module does not exist when a client denied by
-    "[hosts allow](#)" or "[hosts deny](#)" attempts to access it.  Realize that if
-    "[reverse lookup](#)" is disabled globally but enabled for the module, the
-    resulting reverse lookup to a potentially client-controlled DNS server may
-    still reveal to the client that it hit an existing module.  The default is
-    for modules to be listable.
+    Show this module when a client asks for the list of modules.  The default is
+    true.
+
+    If this is false and "[hosts allow](#)" or "[hosts deny](#)" refuses a
+    client, the daemon tells the client that the module does not exist.  The
+    client can still find out that it exists if "[reverse lookup](#)" is off
+    globally but on for the module.  The daemon then sends a DNS lookup and the
+    client might control the DNS server that gets it.
 
 0.  `uid`
 
@@ -574,49 +571,44 @@ in the values of parameters.  See that section for details.
 
 0.  `filter`
 
-    The daemon has its own filter chain that determines what files it will let
-    the client access.  This chain is not sent to the client and is independent
-    of any filters the client may have specified.  Files excluded by the daemon
-    filter chain (`daemon-excluded` files) are treated as non-existent if the
-    client tries to pull them, are skipped with an error message if the client
-    tries to push them (triggering exit code 23), and are never deleted from
-    the module.  You can use daemon filters to prevent clients from downloading
-    or tampering with private administrative files, such as files you may add
-    to support uid/gid name translations.
+    Rules that decide which files of the module a client can access.  The client
+    does not get to see these rules and its own rules do not change them.  If a
+    rule excludes a file:
 
-    The daemon filter chain is built from the "filter", "[include from](#)",
-    "[include](#)", "[exclude from](#)", and "[exclude](#)" parameters, in that order of
-    priority.  Anchored patterns are anchored at the root of the module.  To
-    prevent access to an entire subtree, for example, "`/secret`", you **must**
-    exclude everything in the subtree; the easiest way to do this is with a
-    triple-star pattern like "`/secret/***`".  None of these parameters are set
-    by default.
+    - A client that pulls the file finds that it does not exist.
+    - A client that pushes the file gets an error for it and exits with code 23.
+    - Rsync never deletes the file from the module.
 
-    The filter chain matches the **logical name** of each item relative to the
-    module root, not the physical file it resolves to.  It is a visibility and
-    tamper filter, **not** a security boundary against symlinks: a symlink inside
-    the module whose own name is not excluded can still be followed to an excluded
-    target (the name the filter sees -- e.g. "`link`" -- is not the excluded name
-    -- e.g. "`secret`").  What protects a writable module from symlink trickery is
-    the "[munge symlinks](#)" parameter (enabled by default for a writable,
-    non-chrooted module), **not** this filter; do not rely on `exclude`/`filter` to
-    confine a peer who can introduce or traverse a symlink.
+    Use this to protect private files in the module, such as those that you add
+    for the lookup of users and groups.
 
-    Filter rules are sensitive to case and Unicode normalization even when the
-    filesystem is not. On macOS, the daemon also checks the name stored on disk
-    if the item exists.
+    The rules come from five parameters.  Rsync checks them in this order:
+    "filter", "[include from](#)", "[include](#)", "[exclude from](#)" and
+    "[exclude](#)".  None of them is set by default.  A pattern that starts with
+    a slash starts at the top of the module.  To prevent access to a directory,
+    you **must** exclude everything in it too.  The easiest way is a pattern
+    with three stars, such as "`/secret/***`".
 
-    The "filter" parameter takes a space-separated list of daemon filter rules,
-    though it is smart enough to know not to split a token at an internal space
-    in a rule (e.g. "`- /foo  - /bar`" is parsed as two rules).  You may specify
-    one or more merge-file rules using the [normal
-    syntax](rsync.1#MERGE-FILE_FILTER_RULES).  Only one "filter"
-    parameter can apply to a given module in the config file, so put all the
-    rules you want in a single parameter.  Note that per-directory merge-file
-    rules do not provide as much protection as global rules, but they can be
-    used to make [`--delete`](rsync.1#opt) work better during a client download
-    operation if the per-dir merge files are included in the transfer and the
-    client requests that they be used.
+    These rules are **not** a protection against symlinks.  Rsync compares a
+    rule with the name of an item in the module and not with the file that a
+    symlink leads to.  For example, if you exclude "`secret`", a client can
+    still get to it through a symlink with the name "`link`".  Use "[munge
+    symlinks](#)" to protect a writable module from symlinks.  It is on by
+    default without a chroot.
+
+    Upper and lower case are different in a rule, even if the filesystem ignores
+    case. The same is true for the Unicode normalization of a name. On macOS,
+    the daemon also checks the name that is stored on the disk if the item
+    exists.
+
+    Put spaces between the rules.  Rsync knows that the space inside a rule does
+    not end it.  For example, "`- /foo  - /bar`" is two rules.  A module only
+    uses one "filter" parameter.  Put all its rules there.
+
+    You can also use [merge-file rules](rsync.1#MERGE-FILE_FILTER_RULES).
+    Per-directory files do not protect as well as the other rules.  They can
+    help a client that uses [`--delete`](rsync.1#opt) if the files are part of
+    the transfer and the client uses them too.
 
 0.  `exclude`
 
@@ -650,25 +642,24 @@ in the values of parameters.  See that section for details.
 
 0.  `incoming chmod`
 
-    This parameter allows you to specify a set of comma-separated chmod strings
-    that will affect the permissions of all incoming files (files that are
-    being received by the daemon).  These changes happen after all other
-    permission calculations, and this will even override destination-default
-    and/or existing permissions when the client does not specify
-    [`--perms`](rsync.1#opt).  See the description of the
-    [`--chmod`](rsync.1#opt) rsync option and the **chmod**(1) manpage for
-    information on the format of this string.  The default is to change nothing.
+    Change the permissions of all files that the daemon receives.  The value has
+    the same form as in the [`--chmod`](rsync.1#opt) option.  The default is to
+    change nothing.
+
+    Rsync makes these changes last.  They apply even if the client does not use
+    [`--perms`](rsync.1#opt).  In that case they also change the default
+    permissions of new files and the permissions of existing files.
 
 0.  `outgoing chmod`
 
-    This parameter allows you to specify a set of comma-separated chmod strings
-    that will affect the permissions of all outgoing files (files that are
-    being sent out from the daemon).  These changes happen first, making the
-    sent permissions appear to be different than those stored in the filesystem
-    itself.  For instance, you could disable group write permissions on the
-    server while having it appear to be on to the clients.  See the description
-    of the [`--chmod`](rsync.1#opt) rsync option and the **chmod**(1) manpage for
-    information on the format of this string.  The default is to change nothing.
+    Change the permissions of all files that the daemon sends.  The value has
+    the same form as in the [`--chmod`](rsync.1#opt) option.  The default is to
+    change nothing.
+
+    Rsync makes these changes first.  Clients see the new permissions but the
+    files of the daemon stay as they are.  For example, clients can get files
+    that the group can write to while the group cannot write to them on the
+    server.
 
 0.  `auth users`
 
@@ -960,96 +951,72 @@ in the values of parameters.  See that section for details.
 
 0.  `timeout`
 
-    This parameter allows you to limit the client's choice for I/O timeout
-    (see [`--timeout`](rsync.1#opt)) for this module. It applies if the client
-    sets no timeout or a longer one. A client can still choose a shorter timeout.
-    Using this parameter you can ensure that rsync won't wait on a dead client forever. The timeout is
-    specified in seconds. A value of zero means no limit and is the default. A
-    good choice for anonymous rsync daemons may be 600 (giving a 10 minute
-    timeout).
+    The longest I/O timeout in seconds that a client can have (see
+    [`--timeout`](rsync.1#opt)). Rsync uses it if the client sets no timeout or
+    a longer one. A client can still choose a shorter one. This keeps the daemon
+    from waiting forever for a client that is gone. The default of 0 means no
+    limit. A good choice for an anonymous daemon is 600 (10 minutes).
 
 0.  `refuse options`
 
-    This parameter allows you to specify a space-separated list of rsync
-    command-line options that will be refused by your rsync daemon.  You may
-    specify the full option name, its one-letter abbreviation, or a wild-card
-    string that matches multiple options. Beginning in 3.2.0, you can also
-    negate a match term by starting it with a "!".
-
-    When an option is refused, the daemon prints an error message and exits.
-
-    For example, this would refuse [`--checksum`](rsync.1#opt) (`-c`) and all the
-    various delete options:
+    The options that the daemon refuses, with spaces between them.  If a client
+    uses one of them, the daemon prints an error and exits.  You can give the
+    full name of an option, its letter or a wildcard.  For example, this refuses
+    [`--checksum`](rsync.1#opt) (`-c`) and all the delete options:
 
     >     refuse options = c delete
 
-    The reason the above refuses all delete options is that the options imply
-    [`--delete`](rsync.1#opt), and implied options are refused just like explicit
-    options.
+    Every delete option turns on [`--delete`](rsync.1#opt).  Rsync refuses them
+    all because it also refuses an option that another option turns on.
 
-    The use of a negated match allows you to fine-tune your refusals after a
-    wild-card, such as this:
+    A "!" in front of an entry accepts an option that an earlier entry refuses
+    (since 3.2.0).  For example, this refuses all the options that start with
+    "delete-" except [`--delete-during`](rsync.1#opt):
 
     >     refuse options = delete-* !delete-during
 
-    Negated matching can also turn your list of refused options into a list of
-    accepted options. To do this, begin the list with a "`*`" (to refuse all
-    options) and then specify one or more negated matches to accept.  For
-    example:
+    To accept only some options, refuse all of them first:
 
     >     refuse options = * !a !v !compress*
 
-    Don't worry that the "`*`" will refuse certain vital options such as
-    `--dry-run`, `--server`, `--no-iconv`, `--secluded-args`, etc. These
-    important options are not matched by wild-card, so they must be overridden
-    by their exact name.  For instance, if you're forcing iconv transfers you
-    could use something like this:
+    A wildcard never matches some important options, such as `--server` and
+    `--dry-run`.  The full list is below.  Use the exact name if you want to
+    refuse one of them.  For example, this makes every client use
+    [`--iconv`](rsync.1#opt):
 
     >     refuse options = * no-iconv !a !v
 
-    As an additional aid (beginning in 3.2.0), refusing (or "`!refusing`") the
-    "a" or "archive"  option also affects all the options that the
-    [`--archive`](rsync.1#opt) option implies (`-rdlptgoD`), but only if
-    the option is matched explicitly (not using a wildcard). If you want to do
-    something tricky, you can use "`archive*`" to avoid this side-effect, but
-    keep in mind that no normal rsync client ever sends the actual archive
-    option to the server.
+    Some entries do more than their name says:
 
-    As an additional safety feature, the refusal of "delete" also refuses
-    `remove-source-files` when the daemon is the sender; if you want the latter
-    without the former, instead refuse "`delete-*`" as that refuses all the
-    delete modes without affecting [`--remove-source-files`](rsync.1#opt). (Keep
-    in mind that the client's `--delete` option typically results in
-    [`--delete-during`](rsync.1#opt).)
+    - "a" and "archive" stand for all the options that
+      [`--archive`](rsync.1#opt) turns on (`-rdlptgoD`).  This also works with a
+      "!" (since 3.2.0).  Clients send those options and not `--archive` itself.
+      A wildcard such as "`archive*`" does not have this effect.
+    - "delete" also refuses [`--remove-source-files`](rsync.1#opt) when a client
+      pulls files.  Use "`delete-*`" to refuse the delete options without that.
+      A client that uses `--delete` normally sends
+      [`--delete-during`](rsync.1#opt).
 
-    When un-refusing delete options, you should either specify "`!delete*`" (to
-    accept all delete options) or specify a limited set that includes "delete",
-    such as:
+    To accept delete options again, use "`!delete*`" for all of them or name
+    "delete" and the ones that you want:
 
     >     refuse options = * !a !delete !delete-during
 
-    ... whereas this accepts any delete option except
-    [`--delete-after`](rsync.1#opt):
+    This accepts all of them except [`--delete-after`](rsync.1#opt):
 
     >     refuse options = * !a !delete* delete-after
 
-    A note on refusing "compress": it may be better to set the "[dont compress](#)"
-    daemon parameter to "`*`" and ensure that
-    [`RSYNC_COMPRESS_LIST=zlib`](rsync.1#RSYNC_COMPRESS_LIST) is set in the
-    environment of the daemon in order to disable compression silently
-    instead of returning an error that forces the client to remove the `-z`
-    option.
+    If you refuse "compress", a client with `-z` gets an error.  To turn off
+    compression without an error, set "[dont compress](#)" to "`*`" and set
+    [`RSYNC_COMPRESS_LIST=zlib`](rsync.1#RSYNC_COMPRESS_LIST) in the environment
+    of the daemon.  To accept compression after a "`*`", use "`!compress*`" if
+    you also want to accept [`--compress-level`](rsync.1#opt).
 
-    If you are un-refusing the compress option, you may want to match
-    "`!compress*`" if you also want to allow the
-    [`--compress-level`](rsync.1#opt) option.
+    The daemon refuses "copy-devices" and "write-devices" by default.  Use
+    "`!copy-devices`" and "`!write-devices`" to accept them.  It always refuses
+    "log-file", "log-file-format" and "insecure-links".
 
-    Note that the "copy-devices" & "write-devices" options are refused by
-    default, but they can be explicitly accepted with "`!copy-devices`" and/or
-    "`!write-devices`".  The options "log-file", "log-file-format" and
-    "insecure-links" are forcibly refused and cannot be accepted.
-
-    Here are all the options that are not matched by wild-cards:
+    A wildcard does not match these options:
 
     - `--server`: Required for rsync to even work.
     - [`--rsh`](rsync.1#opt), `-e`: Required to convey compatibility flags to the
@@ -1072,29 +1039,20 @@ in the values of parameters.  See that section for details.
 
 0.  `dont compress`
 
-    **NOTE:** This parameter currently has no effect except in one instance: if
-    it is set to "`*`" then it minimizes or disables compression for all files
-    (for those that don't want to refuse the [`--compress`](rsync.1#opt) option
-    completely).
+    **NOTE:** this parameter currently only has an effect if you set it to
+    "`*`".  Rsync then compresses all files as little as possible or not at all.
+    Use this if you do not want to refuse [`--compress`](rsync.1#opt).
 
-    This parameter allows you to select filenames based on wildcard patterns
-    that should not be compressed when pulling files from the daemon (no
-    analogous parameter exists to govern the pushing of files to a daemon).
-    Compression can be expensive in terms of CPU usage, so it is usually good
-    to not try to compress files that won't compress well, such as already
-    compressed files.
+    The files that rsync does not compress when a client pulls them.  There is
+    no such parameter for files that a client pushes.  Compression needs a lot
+    of CPU time and does not help with files that are already compressed.
 
-    The "dont compress" parameter takes a space-separated list of
-    case-insensitive wildcard patterns. Any source filename matching one of the
-    patterns will be compressed as little as possible during the transfer.  If
-    the compression algorithm has an "off" level, then no compression occurs
-    for those files.  If an algorithm has the ability to change the level in
-    mid-stream, it will be minimized to reduce the CPU usage as much as
-    possible.
+    The value is a list of wildcard patterns with spaces between them.  Upper
+    and lower case mean the same.  Rsync compresses a file that matches as
+    little as the compression method allows.
 
-    See the [`--skip-compress`](rsync.1#opt) parameter in the **rsync**(1)
-    manpage for the list of file suffixes that are skipped by default if this
-    parameter is not set.
+    See [`--skip-compress`](rsync.1#opt) in the **rsync**(1) manpage for the
+    default list.
 
 0.  `early exec`, `pre-xfer exec`, `post-xfer exec`
 
