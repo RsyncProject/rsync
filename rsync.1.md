@@ -1587,37 +1587,24 @@ option and the path.  Your shell might not expand the tilde otherwise.
     hard-linked files in the source are treated as though they were separate
     files.
 
-    This option does NOT necessarily ensure that the pattern of hard links on
-    the destination exactly matches that on the source.  Cases in which the
-    destination may end up with extra hard links include the following:
+    The destination can still end up with more hard links than the source:
 
-    - If the destination contains extraneous hard-links (more linking than what
-      is present in the source file list), the copying algorithm will not break
-      them explicitly.  However, if one or more of the paths have content
-      differences, the normal file-update process will break those extra links
-      (unless you are using the [`--inplace`](#opt) option).
-    - If you specify a [`--link-dest`](#opt) directory that contains hard
-      links, the linking of the destination files against the
-      [`--link-dest`](#opt) files can cause some paths in the destination to
-      become linked together due to the [`--link-dest`](#opt) associations.
+    - Rsync does not look for extra hard links that the destination already has.
+      It only breaks one when it updates a file and does not use
+      [`--inplace`](#opt).
+    - If files in a [`--link-dest`](#opt) directory are hard linked to each
+      other, the files that rsync links to them in the destination are too.
 
-    Note that rsync can only detect hard links between files that are inside
-    the transfer set.  If rsync updates a file that has extra hard-link
-    connections to files outside the transfer, that linkage will be broken.  If
-    you are tempted to use the [`--inplace`](#opt) option to avoid this breakage, be
-    very careful that you know how your files are being updated so that you are
-    certain that no unintended changes happen due to lingering hard links (and
-    see the [`--inplace`](#opt) option for more caveats).
+    Rsync only finds hard links between files that are part of the transfer.  If
+    it updates a file that is also linked to a file outside the transfer, that
+    link is broken.  [`--inplace`](#opt) keeps the link but then the file
+    outside the transfer changes too.  Read the warnings under that option
+    first.
 
-    If incremental recursion is active (see [`--inc-recursive`](#opt)), rsync
-    may transfer a missing hard-linked file before it finds that another link
-    for that contents exists elsewhere in the hierarchy.  This does not affect
-    the accuracy of the transfer (i.e. which files are hard-linked together),
-    just its efficiency (i.e. copying the data for a new, early copy of a
-    hard-linked file that could have been found later in the transfer in
-    another member of the hard-linked set of files).  One way to avoid this
-    inefficiency is to disable incremental recursion using the
-    [`--no-inc-recursive`](#opt) option.
+    With incremental recursion (see [`--inc-recursive`](#opt)), rsync might send
+    the data of a missing file before it finds that the destination already has
+    another link to the same file.  The result is still correct and only some
+    data is sent for nothing.  Use [`--no-inc-recursive`](#opt) to avoid that.
 
     This option conflicts with [`--delay-symlinks`](#opt) and
     [`--time-only`](#opt).
@@ -1634,39 +1621,38 @@ option and the path.  Your shell might not expand the tilde otherwise.
     - Existing files (including updated files) retain their existing
       permissions, though the [`--executability`](#opt) option might change
       just the execute permission for the file.
-    - New files get their "normal" permission bits set to the source file's
-      permissions masked with the receiving directory's default permissions
-      (either the receiving process's umask, or the permissions specified via
-      the destination directory's default ACL), and their special permission
-      bits disabled except in the case where a new directory inherits a setgid
-      bit from its parent directory.
+    - New files get the permissions of the source file without the bits that the
+      umask of the receiving process or the default ACL of the directory masks.
+      They do not get special permission bits.  The one exception is a new
+      directory that inherits the setgid bit from its parent directory.
 
     Thus, when `--perms` and [`--executability`](#opt) are both disabled, rsync's
     behavior is the same as that of other file-copy utilities, such as **cp**(1)
     and **tar**(1).
 
-    If a filesystem refuses to apply an inferred mode to an already-open
-    destination, rsync may leave that mode unchanged. Path lookup failures and
-    refusals to apply requested modes are still reported as errors.
+    Some filesystems refuse the permissions that rsync works out this way.
+    Rsync can then leave them as they are without an error.  It still reports an
+    error if it cannot set permissions that you asked for.
 
-    In summary: to give destination files (both old and new) the source
-    permissions, use `--perms`.  To give new files the destination-default
-    permissions (while leaving existing files unchanged), make sure that the
-    `--perms` option is off and use [`--chmod=ugo=rwX`](#opt) (which ensures
-    that all non-masked bits get enabled).  If you'd care to make this latter
-    behavior easier to type, you could define a popt alias for it, such as
-    putting this line in the file `~/.popt` (the following defines the `-Z`
-    option, and includes `--no-g` to use the default group of the destination
-    directory):
+    In summary:
+
+    - To give all destination files the permissions of the source, use
+      `--perms`.
+    - To give new files the default permissions of the destination and leave
+      existing files alone, turn off `--perms` and use
+      [`--chmod=ugo=rwX`](#opt).  This turns on all the bits that are not
+      masked.
+
+    You can make an alias for the second case in the file `~/.popt`.  This line
+    defines the option `-Z`.  It includes `--no-g` to use the default group of
+    the destination directory:
 
     >      rsync alias -Z --no-p --no-g --chmod=ugo=rwX
 
-    You could then use this new option in a command such as this one:
+    Put `-Z` after `-a` on the command line because `-a` turns the two options
+    back on:
 
     >      rsync -avZ src/ dest/
-
-    (Caveat: make sure that `-a` does not follow `-Z`, or it will re-enable the
-    two `--no-*` options mentioned above.)
 
 0.  `--executability`, `-E`
 
@@ -1714,22 +1700,18 @@ option and the path.  Your shell might not expand the tilde otherwise.
     On other systems such as macOS and FreeBSD, rsync treats every attribute it
     copies as `user.*`.
 
-    These namespace rules can be overridden by using one or more filter
-    options with the **x** modifier.  When you specify an xattr-affecting
-    filter rule, rsync requires that you do your own system/user filtering, as
-    well as any additional filtering for what xattr names are copied and what
-    names are allowed to be deleted.  For example, to skip the system
-    namespace, you could specify:
+    You can also choose the attributes yourself with filter rules that have the
+    **x** modifier.  As soon as you use one, the rules above no longer apply and
+    your own rules decide which names are copied and which can be deleted.  For
+    example, this skips the system namespace:
 
     >     --filter='-x system.*'
 
-    To skip all namespaces except the user namespace, you could specify a
-    negated-user match:
+    This skips everything except the user namespace:
 
     >     --filter='-x! user.*'
 
-    To prevent any attributes from being deleted, you could specify a
-    receiver-only rule that excludes all names:
+    This is a receiver-only rule that keeps any attribute from being deleted:
 
     >     --filter='-xr *'
 
@@ -1773,38 +1755,33 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--chmod=CHMOD`
 
-    This option tells rsync to apply one or more comma-separated "chmod" modes
-    to the permission of the files in the transfer.  The resulting value is
-    treated as though it were the permissions that the sending side supplied
-    for the file, which means that this option can seem to have no effect on
-    existing files if [`--perms`](#opt) is not enabled.
+    Change the permissions of the files in the transfer.  Rsync treats the
+    result as the permissions that came from the sender.  Existing files
+    therefore do not change unless you also use [`--perms`](#opt).
 
-    In addition to the normal parsing rules specified in the **chmod**(1)
-    manpage, you can specify an item that should only apply to a directory by
-    prefixing it with a 'D', or specify an item that should only apply to a
-    file by prefixing it with a 'F'.  For example, the following will ensure
-    that all directories get marked set-gid, that no files are other-writable,
-    that both are user-writable and group-writable, and that both have
-    consistent executability across all bits:
+    CHMOD is one or more modes as in **chmod**(1) with commas between them.  Put
+    a `D` in front of a mode to use it only for directories or an `F` to use it
+    only for files.  For example:
 
     >     --chmod=Dg+s,ug+w,Fo-w,+X
 
-    Using octal mode numbers is also allowed:
+    - `Dg+s` sets the setgid bit on directories.
+    - `ug+w` lets the user and group write to both.
+    - `Fo-w` stops others from writing to files.
+    - `+X` lets everyone that the umask allows enter directories and execute
+      files that somebody can already execute.
+
+    You can also use octal numbers:
 
     >     --chmod=D2775,F664
 
-    Symbolic permission-copy modes are also allowed, such as `g=u`, `o=g` or
-    `g-o`.  A permission-copy item may copy from one class only (`u`, `g` or
-    `o`) and cannot be combined with `rwxXst` permission letters in the same
-    item.  Use comma-separated items when you need both behaviours, such as
-    `g=o,o=`.
+    A mode can copy the permissions of one class (`u`, `g` or `o`) to another,
+    such as `g=u`, `o=g` or `g-o`.  It cannot also have the letters `rwxXst`.
+    Use two modes for that, such as `g=o,o=`.  As with GNU **chmod**, copying
+    with `=` also clears the special bit of the class that it changes: setuid
+    for `u`, setgid for `g` and sticky for `o`.
 
-    A permission-copy `=` item also clears the special bit for each destination
-    class it updates (`u` clears setuid, `g` clears setgid, and `o` clears
-    sticky), matching GNU **chmod** behaviour.
-
-    It is also legal to specify multiple `--chmod` options, as each additional
-    option is just appended to the list of changes to make.
+    If you use this option more than once, rsync makes all the changes in order.
 
     See the [`--perms`](#opt) and [`--executability`](#opt) options for how the
     resulting permission value can be applied to the files in the transfer.
@@ -1815,12 +1792,13 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--chmod-dest=CHMOD`
 
-    Apply a [`--chmod`](#opt) expression to the physical permissions of
-    backup files and directories. The stored permissions still describe
-    the permissions to restore. As with [`--fake-super`](#opt), rsync keeps
-    owner read and write access and owner search access on directories.
-    Setuid, setgid and sticky bits are not applied to the backup. Symlinks
-    and special files are not affected by this option.
+    Change the real permissions of the files and directories in a backup made
+    with [`--fake-super`](#opt). The permissions of the source are still stored
+    and can be restored later. CHMOD has the same form as in [`--chmod`](#opt).
+
+    The owner always keeps read and write access and can always enter
+    directories. Setuid, setgid and sticky bits are not set. The option does not
+    affect symlinks and special files.
 
     Enable this option with [`--fake-super`](#opt) and [`--perms`](#opt) on the
     receiver. For a remote-shell push, pass both receiver options with
@@ -1897,33 +1875,21 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--drop-D`
 
-    This tells the receiving rsync to refuse to create device files and
-    special files, whatever the transfer requested.  Entries for them are
-    skipped exactly as if [`-D`](#opt) had not been used, with the usual
-    "non-regular file" warning.
+    Do not create device files and special files on the receiving side, even if
+    the transfer includes them.  Rsync skips them with the usual "non-regular
+    file" warning, as if [`-D`](#opt) had not been used.  Existing ones are left
+    alone.
 
-    This differs from `--no-D` in that it changes only what is created, not
-    how the file list is encoded.  `--no-D` also turns off the rdev fields
-    that devices and special files carry on the wire, so applying it to one
-    end of a connection alone leaves the two ends disagreeing about the
-    encoding and the transfer fails.  `--drop-D` can therefore be added on the
-    receiving side by itself, which is what it exists for -- the `rrsync`
-    wrapper uses it to stop a restricted directory's clients creating device
-    and special files in it.  Nodes already present there are left alone.
+    Use this instead of `--no-D` when you only control the receiving side.
+    `--no-D` also changes the format of the file list and the transfer fails if
+    just one side uses it.  For example, [`rrsync`](rrsync.1) uses `--drop-D` to
+    stop clients from creating such files in the restricted directory.
 
-    Because it only withholds creation, it has no effect on a sending rsync.
-
-    This option is not forwarded to the remote side, since its whole purpose
-    is to be applied to one end of a connection by itself.  It therefore
-    affects the rsync process you give it to and no other: on a local copy, or
-    on the receiving end of a `--server` invocation such as the one rrsync
-    builds.  To set it on a remote receiver from the command line, send it
-    explicitly with [`--remote-option`](#opt) (`-M`):
+    The option is not sent to the remote side and does nothing on a sender.  To
+    use it when you push files, give it to the remote side with
+    [`--remote-option`](#opt) (`-M`):
 
     >     rsync -av -M--drop-D src/ host:dest/
-
-    Passing a plain `--drop-D` to a push affects only the local sender, where
-    it does nothing.
 
 0.  `--copy-devices`
 
@@ -2021,13 +1987,12 @@ option and the path.  Your shell might not expand the tilde otherwise.
     This tells rsync to set the modification times of the destination files
     (including directories, symlinks, devices, etc.) to be the same as the
     source files.
-    Note that if this option is not used,
-    the optimization that excludes files that have not been modified cannot be
-    effective; in other words, a missing `-t` (or [`-a`](#opt)) will cause the
-    next transfer to behave as if it used [`--ignore-times`](#opt) (`-I`),
-    causing all files to be updated. (Although rsync's delta-transfer algorithm
-    will make the update fairly efficient if the files haven't actually
-    changed, you're much better off using `-t`.)
+
+    Without this option, files get the time of the transfer.  The next run then
+    finds different times and updates every file again, as if you had used
+    [`--ignore-times`](#opt) (`-I`).  The delta-transfer algorithm keeps the
+    amount of data small but you are much better off using `-t` or
+    [`-a`](#opt).
 
     Rsync copies times with their fraction of a second but only compares whole
     seconds by default. A file that is otherwise unchanged keeps its time if
@@ -2043,10 +2008,9 @@ option and the path.  Your shell might not expand the tilde otherwise.
     This tells rsync to set the access (use) times of the destination files to
     the same value as the source files.
 
-    If repeated, it also sets the [`--open-noatime`](#opt) option, which can help you
-    to make the sending and receiving systems have the same access times on the
-    transferred files without needing to run rsync an extra time after a file
-    is transferred.
+    If repeated, it also turns on [`--open-noatime`](#opt).  Reading the source
+    files for the transfer then does not change their access times and both
+    sides end up with the same ones after one run.
 
 0.  `--open-noatime`
 
@@ -2086,32 +2050,32 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--super`
 
-    This tells the receiving side to attempt super-user activities even if the
-    receiving rsync wasn't run by the super-user.  These activities include:
-    preserving users via the [`--owner`](#opt) option, preserving all groups
-    (not just the current user's groups) via the [`--group`](#opt) option, and
-    copying devices via the [`--devices`](#opt) option.  This is useful for
-    systems that allow such activities without being the super-user, and also
-    for ensuring that you will get errors if the receiving side isn't being run
-    as the super-user.  To turn off super-user activities, the super-user can
-    use `--no-super`.
+    Try to do what normally only the super-user can do, even if the receiving
+    rsync does not run as the super-user:
+
+    - set the owner of files ([`--owner`](#opt))
+    - set groups that the user is not a member of ([`--group`](#opt))
+    - create devices ([`--devices`](#opt))
+
+    This is useful on systems that allow other users to do this.  It also gives
+    you an error if one of these fails.  Without the option, rsync does not try.
+    The super-user can use `--no-super` to turn these activities off.
 
 0.  `--fake-super`
 
-    When this option is enabled, rsync simulates super-user activities by
-    saving/restoring the privileged attributes via special extended attributes
-    that are attached to each file (as needed).  This includes the file's owner
-    and group (if it is not the default), the file's device info (device &
-    special files are created as empty text files), and any permission bits
-    that we won't allow to be set on the real file (e.g. the real file gets
-    u-s,g-s,o-t for safety) or that would limit the owner's access (since the
-    real super-user can always access/change a file, the files we create can
-    always be accessed/changed by the creating user).  This option also handles
-    ACLs (if [`--acls`](#opt) was specified) and non-user extended attributes
-    (if [`--xattrs`](#opt) was specified).
+    Save the attributes that only the super-user can set in special extended
+    attributes of each file and restore them from there.  This is a good way to
+    back up data without a super-user and to store ACLs from incompatible
+    systems.  Rsync saves:
 
-    This is a good way to backup data without using a super-user, and to store
-    ACLs from incompatible systems.
+    - the owner and group if they are not the default
+    - the details of devices.  Devices and special files become empty text
+      files.
+    - permission bits that rsync does not set on the real file.  These are the
+      setuid, setgid and sticky bits and a mode that would keep the owner from
+      reading or changing the file.
+    - ACLs with [`--acls`](#opt) and non-user extended attributes with
+      [`--xattrs`](#opt)
 
     The `--fake-super` option only affects the side where the option is used.
     To affect the remote side of a remote-shell connection, use the
