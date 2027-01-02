@@ -13,6 +13,8 @@
 - Fixed the two sides of a transfer picking different algorithms when
   `RSYNC_CHECKSUM_LIST` or `RSYNC_COMPRESS_LIST` gave them a different order.
   Both use the client's order again. Regression in 3.5.0.
+- Fixed `--backup-dir` with `--xattrs` creating directories without their extended
+  attributes.
 - Applied daemon filter rules on macOS to the name stored on disk as well as the
   requested name. On a filesystem which ignores case or Unicode form, another
   spelling of an excluded name could bypass the rule. Other platforms still
