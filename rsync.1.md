@@ -547,7 +547,7 @@ has its own detailed description later in this manpage.
 --no-motd                suppress daemon-mode MOTD
 --ignore-times, -I       don't skip files that match size and time
 --size-only              skip files that match in size
---time-only              skip existing regular files that match in mod-time
+--time-only              skip files that match in mod-time
 --modify-window=NUM, -@  set the accuracy for mod-time comparisons
 --checksum, -c           skip based on checksum, not mod-time & size
 --archive, -a            archive mode is -rlptgoD (no -A,-X,-U,-N,-H)
@@ -574,17 +574,17 @@ has its own detailed description later in this manpage.
 --copy-links, -L         copy the referents of symlinks
 --copy-unsafe-links      copy the referents of unsafe symlinks
 --safe-links             ignore symlinks that point outside the tree
---insecure-links         follow symlinks without ownership or location checks
+--insecure-links         follow symlinks without any safety checks
 --confine-root=DIR       refuse operator paths resolving outside DIR
 --munge-links            munge symlinks to make them safe & unusable
 --copy-dirlinks, -k      copy symlinks to directories as directories
---keep-dirlinks, -K      treat symlinked directory on receiver as directory
+--keep-dirlinks, -K      keep symlinks to directories on the receiver
 --hard-links, -H         preserve hard links
 --perms, -p              preserve permissions
 --executability, -E      preserve executability
 --acls, -A               preserve ACLs (implies --perms)
---xattrs, -X             preserve extended attributes (only user.* if not root)
---preserve-nodump        preserve the FreeBSD nodump flag in local transfers
+--xattrs, -X             preserve xattrs (only user.* if not root)
+--preserve-nodump        preserve the FreeBSD nodump flag (local only)
 --chmod=CHMOD            affect file and/or directory permissions
 --chmod-dest=CHMOD       set backup permissions with --fake-super
 --owner, -o              preserve owner (super-user only)
@@ -617,16 +617,16 @@ has its own detailed description later in this manpage.
 --ignore-non-existing    skip creating new files on receiver
 --ignore-non-existing-directory  skip new destination directories
 --ignore-existing        skip updating files that exist on receiver
---remove-source-files    sender removes synchronized files (non-directory)
+--remove-source-files    sender removes synchronized files
 --del                    an alias for --delete-during
 --delete                 delete extraneous files from dest directories
 --delete-before          receiver deletes before xfer, not during
 --delete-during          receiver deletes during the transfer
 --delete-delay           find deletions during, delete after
 --delete-after           receiver deletes after transfer, not during
---delete-excluded        also delete excluded files from dest directories
+--delete-excluded        also delete excluded files from destination
 --ignore-missing-args    ignore missing source arguments without error
---delete-missing-args    delete missing source arguments from destination
+--delete-missing-args    delete missing source args from destination
 --ignore-errors          delete even if there are I/O errors
 --force                  force deletion of directories even if not empty
 --max-delete=NUM         don't delete more than NUM files
@@ -654,18 +654,18 @@ has its own detailed description later in this manpage.
 --copy-as=USER[:GROUP]   specify user & optional group for the copy
 --temp-dir=DIR, -T       create temporary files in directory DIR
 --fuzzy, -y              find similar file for basis if no dest file
---fuzzy-tree             look elsewhere in the destination for a delta basis
+--fuzzy-tree             find a basis elsewhere in the destination
 --compare-dest=DIR       also compare destination files relative to DIR
 --copy-dest=DIR          ... and include copies of unchanged files
---compare-dest-per-dir=DIR  compare missing files against a per-directory basis
---copy-dest-per-dir=DIR  ... and include independent copies of unchanged files
+--compare-dest-per-dir=DIR  also compare with DIR relative to each file
+--copy-dest-per-dir=DIR  ... and include copies of unchanged files
 --link-dest=DIR          hardlink to files in DIR when unchanged
 --compress, -z           compress file data during the transfer
 --compress-choice=STR    choose the compression algorithm (aka --zc)
 --compress-level=NUM     explicitly set compression level (aka --zl)
 --compress-threads=NUM   explicitly set compression threads (aka --zt)
 --skip-compress=LIST     skip compressing files with suffix in LIST
---skip-dir-with=FILE     skip source directories containing a marker file
+--skip-dir-with=FILE     skip source directories that contain FILE
 --numeric-ids            don't map uid/gid values by user/group name
 --usermap=STRING         custom username mapping
 --groupmap=STRING        custom groupname mapping
@@ -691,13 +691,13 @@ has its own detailed description later in this manpage.
 --prune-empty-dirs, -m   prune empty directory chains from file-list
 --progress               show progress during transfer
 -P                       same as --partial --progress
---placement-log=FILE    record verified files reaching their final names
+--placement-log=FILE     record verified files at their final names
 --password-file=FILE     read daemon-access password from FILE
 --early-input=FILE       use FILE for daemon's early exec input
 --list-only              list the files instead of copying them
 --bwlimit=RATE           limit socket I/O bandwidth
---stop-after=MINS        Stop rsync after MINS minutes have elapsed
---stop-at=y-m-dTh:m      Stop rsync at the specified point in time
+--stop-after=MINS        stop rsync after MINS minutes have elapsed
+--stop-at=y-m-dTh:m      stop rsync at the specified point in time
 --fsync                  fsync every written file
 --write-batch=FILE       write a batched update to FILE
 --only-write-batch=FILE  like --write-batch but w/o updating dest
