@@ -28,6 +28,7 @@ extern int blocking_io;
 extern int filesfrom_fd;
 extern int munge_symlinks;
 extern char *logfile_name;
+extern char *stdout_format;
 extern int remote_option_cnt;
 extern const char **remote_options;
 extern struct chmod_mode_struct *chmod_modes;
@@ -139,6 +140,8 @@ pid_t local_child(int argc, char **argv, int *f_in, int *f_out,
 		if (logfile_name) {
 			logfile_name = NULL;
 			logfile_close();
+			if (!stdout_format) /* The same hint that server_options() sends */
+				stdout_format = "X";
 		}
 
 		if (remote_option_cnt) {

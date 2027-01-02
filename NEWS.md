@@ -25,6 +25,8 @@
   written under the wrong option name, a regression in 3.2.4, and
   `RSYNC_SSL_KEY` was ignored.
 - Fixed `--log-file` leaving out the transferred and deleted files on a dry run.
+- Fixed `--log-file` leaving out deletions on a push or a local copy without
+  `-v`, `-i` or `--info=del`. Regression in 3.2.8 and 3.5.2.
 - Fixed `--dry-run` with `--delete` listing directories which a real run cannot
   delete and leaving out directories whose time `--delete-before` changes.
 
