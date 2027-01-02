@@ -7,6 +7,8 @@
   is up to two seconds newer than the source. Regression in 3.2.0.
 - Fixed the message about a file which failed verification. It said that the
   update was discarded when `--partial` or `--partial-dir` had kept it.
+- Fixed `--read-batch` hanging when the destination needs a file which the batch
+  has no update for. Regression in 3.1.0.
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
