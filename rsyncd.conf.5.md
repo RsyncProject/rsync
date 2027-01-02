@@ -154,14 +154,12 @@ parameters:
 
 0.  `daemon chroot`
 
-    This parameter specifies a path to which the daemon will chroot before
-    beginning communication with clients. Module paths (and any "[use chroot](#)"
-    settings) will then be related to this one. This lets you choose if you
-    want the whole daemon to be chrooted (with this setting), just the
-    transfers to be chrooted (with "[use chroot](#)"), or both.  Keep in mind that
-    the "daemon chroot" area may need various OS/lib/etc files installed to
-    allow the daemon to function.  By default the daemon runs without any
-    chrooting.
+    The daemon chroots to this directory before it talks to a client. The
+    "[path](#)" and "[use chroot](#)" settings of the modules then apply inside
+    it. Use this parameter to chroot the whole daemon, "[use chroot](#)" to
+    chroot only the transfers or both. The directory can need some files of the
+    system, such as libraries, for the daemon to work. By default the daemon
+    does not chroot.
 
 0.  `daemon uid`
 
@@ -236,20 +234,16 @@ a literal % into a value is to use %%.
 
 ## MODULE PARAMETERS
 
-After the global parameters you should define a number of modules, each module
-exports a directory tree as a symbolic name. Modules are exported by specifying
-a module name in square brackets [module] followed by the parameters for that
-module.  The module name cannot contain a slash or a closing square bracket.
-If the name contains whitespace, each internal sequence of whitespace will be
-changed into a single space, while leading or trailing whitespace will be
-discarded.
+The modules come after the global parameters.  Each module makes a directory
+tree available under a name.  It starts with its name in square brackets, such
+as [module].  Its parameters follow.  The name cannot contain a slash or a
+closing square bracket.  Rsync removes whitespace at the start and end of the
+name and changes any other whitespace in it to a single space.
 
-There is also a special module name of "[global]" that does not define a module
-but instead switches back to the global settings context where default
-parameters can be specified.  Because each defined module gets its full set of
-parameters as a combination of the default values that are set at that position
-in the config file plus its own parameter list, the use of a "[global]" section
-can help to maintain shared config values for multiple modules.
+The name "[global]" is special.  It does not start a module but goes back to the
+global settings.  You can change the defaults there and they then apply to the
+modules that come after it in the file.  This is useful if several modules share
+the same settings.
 
 As with [GLOBAL PARAMETERS](#), you may use references to environment variables
 in the values of parameters.  See that section for details.
@@ -262,203 +256,151 @@ in the values of parameters.  See that section for details.
 
 0.  `path`
 
-    This parameter specifies the directory in the daemon's filesystem to make
-    available in this module.  You must specify this parameter for each module
-    in `rsyncd.conf`.
+    The directory that the module makes available.  Every module needs this
+    parameter.
 
-    If the value contains a "/./" element then the path will be divided at that
-    point into a chroot dir and an inner-chroot subdir.  If [`use chroot`](#)
-    is set to false, though, the extraneous dot dir is just cleaned out of the
-    path.  An example of this idiom is:
+    A "/./" in the path splits it into two parts.  For example:
 
     >     path = /var/rsync/./module1
 
-    This will (when chrooting) chroot to "/var/rsync" and set the inside-chroot
-    path to "/module1".
+    With "[use chroot](#)", rsync chroots to "/var/rsync" and serves the
+    directory "/module1" inside it.  Without a chroot, rsync just removes the
+    "/./" from the path.
 
-    You may base the path's value off of an environment variable by surrounding
-    the variable name with percent signs.  You can even reference a variable
-    that is set by rsync when the user connects.  For example, this would use
-    the authorizing user's name in the path:
+    You can use an environment variable in the path, even one that rsync sets
+    when a user connects.  This example uses the name of the user who logged in:
 
     >     path = /home/%RSYNC_USER_NAME%
 
-    It is fine if the path includes internal spaces -- they will be retained
-    verbatim (which means that you shouldn't try to escape them).  If your
-    final directory has a trailing space (and this is somehow not something you
-    wish to fix), append a trailing slash to the path to avoid losing the
-    trailing whitespace.
+    The path can have spaces in it.  Do not escape them.  If the name of the
+    directory ends with a space, add a slash after it to keep the space.
 
 0.  `use chroot`
 
-    If "use chroot" is true, the rsync daemon will chroot to the "[path](#)" before
-    starting the file transfer with the client.  This has the advantage of
-    extra protection against possible implementation security holes, but it has
-    the disadvantages of requiring super-user privileges, of not being able to
-    follow symbolic links that are either absolute or outside of the new root
-    path, and of complicating the preservation of users and groups by name (see
-    below).
+    Chroot to the "[path](#)" of the module before the transfer starts.  This is
+    an extra protection against security holes in rsync.  It also has some
+    disadvantages:
 
-    If `use chroot` is not set, it defaults to trying to enable a chroot but
-    allows the daemon to continue (after logging a warning) if it fails. The
-    one exception to this is when a module's [`path`](#) has a "/./" chroot
-    divider in it -- this causes an unset value to be treated as true for that
-    module.
+    - The daemon needs super-user privileges.
+    - Rsync cannot follow a symlink that is absolute or leads out of the new
+      root.
+    - It is harder to keep users and groups by name (see below).
 
-    Prior to rsync 3.2.7, the default value was "true".  The new "unset"
-    default makes it easier to setup an rsync daemon as a non-root user or to
-    run a daemon on a system where chroot fails.  Explicitly setting the value
-    to "true" in rsyncd.conf will always require the chroot to succeed.
+    If you do not set this parameter, rsync tries to chroot.  If that fails, it
+    logs a warning and continues without one.  There are two cases where the
+    chroot has to succeed:
 
-    It is also possible to specify a dot-dir in the module's "[path](#)" to
-    indicate that you want to chroot to the earlier part of the path and then
-    serve files from inside the latter part of the path (with sanitizing and
-    default symlink munging).  This can be useful if you need some library dirs
-    inside the chroot (typically for uid & gid lookups) but don't want to put
-    the lib dir into the top of the served path (even though they can be hidden
-    with an [`exclude`](#) directive).  However, a better choice for a modern
-    rsync setup is to use a [`name converter`](#) and try to avoid inner lib
-    dirs altogether.  See also the [`daemon chroot`](#) parameter, which causes
-    rsync to chroot into its own chroot area before doing any path-related
-    chrooting.
+    - You set the parameter to true.  This was the default before 3.2.7.
+    - The "[path](#)" has a "/./" in it and you did not set the parameter.
 
-    If the daemon is serving the "/" dir (either directly or due to being
-    chrooted to the module's path), rsync does not do any path sanitizing or
-    (default) munging.
+    With a "/./" in the "[path](#)", rsync chroots to the first part and serves
+    the second part.  You can then put libraries for the lookup of users and
+    groups into the chroot without showing them to clients.  It is usually
+    better to use a "[name converter](#)" and no such libraries.  If you also
+    set "[daemon chroot](#)", that chroot happens first.
 
-    When it has to limit access to a particular subdir (either due to chroot
-    being disabled or having an inside-chroot path set), rsync will munge
-    symlinks (by default) and sanitize paths.  Those that dislike munged
-    symlinks can disable the symlink munging via the "[munge symlinks](#)"
-    parameter; incoming symlink values are then sanitized instead (see that
-    parameter).
+    Rsync has to keep clients inside the module itself if there is no chroot or
+    if the "[path](#)" has a "/./" in it.  It then does the following:
 
-    When rsync is sanitizing paths, it resolves away the ".." path elements that
-    would take an arg above the module hierarchy.  For an operator-supplied
-    option path such as [`--backup-dir`](rsync.1#opt) &
-    [`--compare-dest`](rsync.1#opt), a leading slash is also substituted with
-    the module's path (so an absolute path is interpreted as rooted in the
-    module's "[path](#)" dir); for the transfer's own source args a leading slash
-    is simply dropped.
+    - It removes each ".." that would lead above the module from a path.
+    - It takes an absolute path in an option such as
+      [`--backup-dir`](rsync.1#opt) or [`--compare-dest`](rsync.1#opt) to start
+      at the top of the module.  It removes a slash at the start of a source
+      path.
+    - It munges symlinks unless you turn that off with "[munge symlinks](#)".
 
-    When a chroot is in effect *and* the "[name converter](#)" parameter is
-    *not* set, the "[numeric ids](#)" parameter will default to being enabled
-    (disabling name lookups).  This means that if you manually setup
-    name-lookup libraries in your chroot (instead of using a name converter)
-    that you need to explicitly set `numeric ids = false` for rsync to do name
-    lookups.
-
-    If you copy library resources into the module's chroot area, you should
-    protect them through your OS's normal user/group or ACL settings (to
-    prevent the rsync module's user from being able to change them), and then
-    hide them from the user's view via "[exclude](#)" (see how in the discussion of
-    that parameter).  However, it's easier and safer to setup a name converter.
+    With a chroot, "[numeric ids](#)" is on by default unless you set a "[name
+    converter](#)".  Rsync does not look up names then.  If you put the
+    libraries for that into the chroot yourself, also set `numeric ids = false`.
+    Make sure that the user of the module cannot change these files and hide
+    them with "[exclude](#)".  A name converter is easier and safer.
 
 0.  `name converter`
 
-    This parameter lets you specify a program that will be run by the rsync
-    daemon to do user & group conversions between names & ids.  This script
-    is started prior to any chroot being setup, and runs as the daemon user
-    (not the transfer user).  You can specify a fully qualified pathname or
-    a program name that is on the $PATH.  The default is to run no program.
+    A program that converts between the names and IDs of users and groups.  Give
+    its full path or the name of a program on the $PATH.  The default is to run
+    no program.
 
-    The program can be used to do normal user & group lookups without having to
-    put any extra files into the chroot area of the module *or* you can do
-    customized conversions.
+    The program can do the normal lookups without any extra files in the chroot
+    of the module.  It can also do conversions of your own.  The daemon starts
+    it before the chroot and runs it as the user of the daemon and not as the
+    user of the transfer.
 
-    The nameconvert program has access to all of the environment variables that
-    are described in the section on [`pre-xfer exec`](#).  This is useful if you
-    want to customize the conversion using information about the module and/or
-    the copy request.
+    The program gets all the environment variables that are described under
+    [`pre-xfer exec`](#).  It can use them to treat modules or requests
+    differently.
 
-    There is a sample python script in the support dir named "nameconvert" that
-    implements the normal user & group lookups.  Feel free to customize it or
-    just use it as documentation to implement your own.
+    The python script "nameconvert" in the support directory does the normal
+    lookups.  You can change it or use it as an example for your own program.
 
 0.  `numeric ids`
 
-    Enabling this parameter disables the mapping of users and groups by name
-    for the current daemon module.  This prevents the daemon from trying to
-    load any user/group-related files or libraries.  This enabling makes the
-    transfer behave as if the client had passed the
-    [`--numeric-ids`](rsync.1#opt) command-line option.  By default, this
-    parameter is enabled for chroot modules and disabled for non-chroot modules.
-    Also keep in mind that uid/gid preservation requires the module to be running
-    as root (see "[uid](#)") or for "[fake super](#)" to be configured.
+    Do not match users and groups by name in this module.  The daemon then does
+    not read any files or libraries for users and groups.  The transfer works as
+    if the client had used [`--numeric-ids`](rsync.1#opt).
 
-    A chroot-enabled module should not have this parameter set to false unless
-    you're using a "[name converter](#)" program *or* you've taken steps to ensure
-    that the module has the necessary resources it needs to translate names and
-    that it is not possible for a user to change those resources.
+    This is on by default for a module with a chroot and no "[name
+    converter](#)".  It is off for all other modules.  Only turn it off in a
+    chroot if you have put the files for the lookup there and no user can change
+    them.
+
+    Rsync can only keep the owner and group of files if the module runs as root
+    (see "[uid](#)") or uses "[fake super](#)".
 
 0.  `munge symlinks`
 
-    This parameter tells rsync to modify all incoming symlinks the same way as
-    the (non-daemon-affecting) [`--munge-links`](rsync.1#opt) command-line
-    option: it prefixes each stored symlink's value with the string
-    "/rsyncd-munged/".  Because that directory does not normally exist, a munged
-    symlink cannot be followed, so an uploaded symlink cannot be used to read or
-    write a file through it.  On the way back out the prefix is stripped, so
-    clients see the original symlink values.  When this parameter is enabled,
-    rsync refuses to run a module if "/rsyncd-munged/" already exists in it as a
-    directory or a symlink to a directory.  The default depends on chroot.  For a plain chrooted module --
-    "[use chroot](#)" on and "[path](#)" with no "/./" split, so the daemon
-    chroots straight into the module and serves it as the chroot root -- munging
-    is disabled by default, since the chroot itself already stops a symlink from
-    escaping.  In every other case it is enabled: any non-chroot module, or a
-    chroot module whose "[path](#)" uses a "/./" split to serve an inner subdir
-    below the chroot root.
+    Store the symlinks that clients upload in a form that cannot be followed.
+    No client can then use such a symlink to read or write another file.
 
-    When this parameter is disabled on a writable module whose access is limited
-    to a subdir (i.e. "[use chroot](#)" is off, or the inside-chroot path is not
-    "/"), an incoming symlink is not prefixed but is still sanitized as it is
-    stored: a leading slash is dropped and any leading ".." components that would
-    take the value above the module are removed, so a stored symlink's value
-    cannot name a path outside the module (it can still point to another name
-    inside the module).
+    Rsync puts "/rsyncd-munged/" in front of the target of each symlink.  This
+    directory does not normally exist.  Rsync removes the prefix when it sends
+    the symlink and clients see the original target.  The
+    [`--munge-links`](rsync.1#opt) option does the same but has no effect on a
+    daemon.
 
-    Munging changes only the symlink VALUES that are stored.  Whether the daemon
-    follows a *pre-existing* in-module symlink when it resolves a transfer path
-    is a separate matter, governed by the secure path resolver that is on by
-    default; see the "[insecure links](#)" parameter for the exact rule and how
-    to opt out of it.
+    The default depends on the chroot:
 
-    When using the "munge symlinks" parameter in a chroot area that has an
-    inside-chroot path of "/", you should add "/rsyncd-munged/" to the
-    "[exclude](#)" setting for the module so that a user can't try to create it.
+    - It is off if rsync chroots to the module itself.  A symlink cannot lead
+      out of the module then.
+    - It is on without a chroot and if the "[path](#)" has a "/./" in it.
 
-    To add or remove the "/rsyncd-munged/" prefix on symlinks yourself (for
-    instance on links you create locally inside a module), there is a python
-    script in the support directory of the source code named "munge-symlinks".
+    Rsync refuses to run a module if "/rsyncd-munged/" exists in it as a
+    directory or a symlink to one.  If you turn this parameter on for a module
+    that is the root of its chroot, add "/rsyncd-munged/" to "[exclude](#)".  No
+    user can create it then.
+
+    If you turn this parameter off where it is on by default, a writable module
+    still changes incoming symlinks.  Rsync removes a slash at the start of the
+    target and each ".." that would lead above the module.  The symlink can then
+    only point to something inside the module.
+
+    This parameter only changes how symlinks are stored.  The "[insecure
+    links](#)" parameter decides if rsync follows a symlink that already exists
+    in the module.
+
+    The python script "munge-symlinks" in the support directory of the source
+    code adds or removes the prefix for symlinks that you create in the module
+    yourself.
 
 0.  `insecure links`
 
-    This parameter (defaulting to "false") controls whether the daemon resolves
-    its symlink-bearing paths with the normal symlink-race defences or with the
-    legacy follow-any-symlink behaviour.
+    Follow **any** symlink in the paths of this module.  The default is false.
 
-    When false (the default), the daemon refuses to follow a symlink it did not
-    create -- the directory enumeration and file-content opens of the served
-    module, and the operator-supplied paths ([`--backup-dir`](rsync.1#opt),
-    [`--temp-dir`](rsync.1#opt), [`--partial-dir`](rsync.1#opt), the alt-dest
-    basis dirs, and so on) are all resolved with a
-    walk that follows a symlink component only when it is owned by uid&nbsp;0 or
-    by the uid the module runs as, refusing one planted by any other user.  A
-    client can never relax this: a client that sends
-    [`--insecure-links`](rsync.1#opt) to the daemon has its request refused.
+    Normally the daemon only follows a symlink if it belongs to root or to the
+    user that the module runs as.  It refuses a symlink of any other user.  This
+    applies to the files and directories of the module and to the paths in
+    options such as [`--backup-dir`](rsync.1#opt), [`--temp-dir`](rsync.1#opt),
+    [`--partial-dir`](rsync.1#opt) and [`--compare-dest`](rsync.1#opt).
 
-    Setting this parameter to "true" restores the pre-hardening behaviour for
-    **this module only**: the daemon follows **any** symlink in those paths.
+    A client cannot change this.  The daemon refuses a client that uses
+    [`--insecure-links`](rsync.1#opt).
 
-    > **WARNING:** enabling "insecure links" re-opens the symlink-escape /
-    > TOCTOU vulnerabilities that the default closes (including CVE-2026-53797
-    > and CVE-2026-53801): an attacker who can create a symlink inside the module
-    > -- or who shares the host with the served tree -- can redirect the daemon's
-    > reads and writes to files **outside** the module.  Enable it **only** on a
-    > single-tenant, fully-isolated, or otherwise trusted host where no untrusted
-    > local user can plant a symlink in the served tree.  It is the daemon
-    > analogue of the client's `--insecure-links` and exists for the same narrow
-    > "I accept the risk in my isolated environment" case.
+    > **WARNING:** if you set this to true, anyone who can create a symlink in the
+    > module can make the daemon read and write files **outside** the module.  This
+    > includes other users of the same host.  It brings back the vulnerabilities
+    > that the default prevents, such as CVE-2026-53797 and CVE-2026-53801.  Only
+    > use it on an isolated host where no untrusted user can create a symlink in
+    > the module.
 
 0.  `charset`
 
@@ -603,38 +545,31 @@ in the values of parameters.  See that section for details.
 
 0.  `uid`
 
-    This parameter specifies the user name or user ID that file transfers to
-    and from that module should take place as when the daemon was run as root.
-    In combination with the "[gid](#)" parameter this determines what file
-    permissions are available. The default when run by a super-user is to
-    switch to the system's "nobody" user.  The default for a non-super-user is
-    to not try to change the user.  See also the "[gid](#)" parameter.
+    The name or ID of the user that the transfers of this module run as.  This
+    user and the "[gid](#)" decide which files the module can access.  By
+    default, a daemon that runs as root uses the user "nobody".  Any other
+    daemon does not change the user.
 
-    The RSYNC_USER_NAME environment variable may be used to request that rsync
-    run as the authorizing user.  For example, if you want a rsync to run as
-    the same user that was received for the rsync authentication, this setup is
-    useful:
+    Use the RSYNC_USER_NAME environment variable to run as the user who logged
+    in to the module:
 
     >     uid = %RSYNC_USER_NAME%
     >     gid = *
 
 0.  `gid`
 
-    This parameter specifies one or more group names/IDs that will be used when
-    accessing the module.  The first one will be the default group, and any
-    extra ones will be set as supplemental groups.  You may also specify a "`*`" as
-    the first gid in the list, which will be replaced by all the normal groups
-    for the transfer's user (see "[uid](#)").  The default when run by a super-user
-    is to switch to your OS's "nobody" (or perhaps "nogroup") group with no
-    other supplementary groups.  The default for a non-super-user is to not
-    change any group attributes (and indeed, your OS may not allow a
-    non-super-user to try to change their group settings).
+    The names or IDs of one or more groups that the module uses.  The first one
+    is the default group and the others are supplementary groups.  A "`*`" at
+    the start of the list stands for all the normal groups of the user (see
+    "[uid](#)").
 
-    The specified list is normally split into tokens based on spaces and
-    commas.  However, if the list starts with a comma, then the list is only
-    split on commas, which allows a group name to contain a space.  In either
-    case any leading and/or trailing whitespace is removed from the tokens and
-    empty tokens are ignored.
+    By default, a daemon that runs as root uses the group "nobody" (or
+    "nogroup") and no supplementary groups.  Any other daemon does not change
+    its groups.  The system might not allow that anyway.
+
+    Separate the groups with spaces or commas.  If a name has a space in it, put
+    a comma at the start of the list.  Only commas separate the groups then.
+    Rsync ignores empty entries and whitespace around a name.
 
 0.  `fake super`
 
