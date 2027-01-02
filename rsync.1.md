@@ -2165,14 +2165,17 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--checksum-choice=STR`, `--cc=STR`
 
-    This option overrides the checksum algorithms.  If one algorithm name is
-    specified, it is used for both the transfer checksums and the pre-transfer
-    checksums (note that the pre-transfer checksum is only performed if
-    [`--checksum`](#opt) is specified).  If two
-    comma-separated names are supplied, the first name affects the transfer
-    checksums, and the second name affects the pre-transfer checksums.
+    Choose the checksum algorithm.  Rsync uses checksums in two places:
 
-    The checksum options that you may be able to use are:
+    - The transfer checksum verifies each file that rsync transfers.
+    - The pre-transfer checksum finds the files that need a transfer.  Rsync
+      only uses it with [`--checksum`](#opt).
+
+    If you give one name, rsync uses it for both.  If you give two names with a
+    comma between them, the first is for the transfer checksum and the second
+    for the pre-transfer checksum.
+
+    The names that you might be able to use are:
 
     - `auto` (the default automatic choice)
     - `xxh128`
@@ -2187,40 +2190,31 @@ option and the path.  Your shell might not expand the tilde otherwise.
     - `sha1`
     - `none`
 
-    The `sha3-*` and `sha256` choices require an rsync built with OpenSSL
-    support and a libcrypto that provides the chosen digest. They are not
-    offered during default negotiation. Use `--checksum-choice` or include the
-    chosen digest in both peers' [`RSYNC_CHECKSUM_LIST`](#).
+    Run `rsync --version` to see which of them your build has.
 
-    Run `rsync --version` to see the checksum choices available in your build.
+    The `sha3-*` and `sha256` algorithms need an rsync that is built with
+    OpenSSL and a libcrypto that provides them. Rsync never chooses them by
+    itself. Use this option or add them to [`RSYNC_CHECKSUM_LIST`](#) on both
+    sides.
 
-    If "none" is specified for the first (or only) name, the [`--whole-file`](#opt)
-    option is forced on and no checksum verification is performed on the
-    transferred data.  If "none" is specified for the second (or only) name,
-    the [`--checksum`](#opt) option cannot be used.
+    With `none` as the transfer checksum, rsync always sends whole files
+    ([`--whole-file`](#opt)) and does not verify them.  With `none` as the
+    pre-transfer checksum, you cannot use [`--checksum`](#opt).
 
-    The "auto" option is the default, where rsync bases its algorithm choice on
-    a negotiation between the client and the server as follows:
+    The default is `auto`.  The client and the server then agree on an
+    algorithm.  Rsync uses the first one in the list of the client that is also
+    in the list of the server and exits with an error if there is none.  If one
+    side is older than 3.2.0 (June 2020), the protocol version decides between
+    MD5 and variants of MD4.
 
-    When both sides of the transfer are at least 3.2.0 (released June 2020),
-    rsync chooses the first algorithm in the client's list of choices that is
-    also in the server's list of choices.  If no common checksum choice is
-    found, rsync exits with an error.
-    If the remote rsync is too old to support checksum negotiation,
-    a value is chosen based on the protocol version (which chooses between MD5
-    and various flavors of MD4 based on protocol age).
+    Set the environment variable [`RSYNC_CHECKSUM_LIST`](#) to change the order
+    or to leave out algorithms.  It holds checksum names separated by spaces.
+    To give the client and the server different lists, put a "`&`" between the
+    two.  An empty list stands for the default list.
 
-    The default order can be customized by setting the environment variable
-    [`RSYNC_CHECKSUM_LIST`](#) to a space-separated list of acceptable checksum
-    names.  If the string contains a "`&`" character, it is separated into the
-    "client string & server string", otherwise the same string applies to both.
-    If the string (or string portion) contains no non-whitespace characters,
-    the default checksum list is used.  This method does not allow you to
-    specify the transfer checksum separately from the pre-transfer checksum,
-    and it discards "auto" and all unknown checksum names.  A list with only
-    invalid names results in a failed negotiation.
-
-    The use of the `--checksum-choice` option overrides this environment list.
+    Rsync ignores "auto" and names that it does not know.  If no valid name is
+    left, the negotiation fails.  The list applies to both the transfer checksum
+    and the pre-transfer checksum.  The `--checksum-choice` option overrides it.
 
 0.  `--one-file-system`, `-x`
 
@@ -3301,14 +3295,11 @@ option and the path.  Your shell might not expand the tilde otherwise.
     If the remote rsync is too old to support compression negotiation,
     its list is assumed to be "zlib".
 
-    The default order can be customized by setting the environment variable
-    [`RSYNC_COMPRESS_LIST`](#) to a space-separated list of acceptable
-    compression names.  If the string contains a "`&`" character, it is
-    separated into the "client string & server string", otherwise the same
-    string applies to both.  If the string (or string portion) contains no
-    non-whitespace characters, the default compress list is used.  Any unknown
-    compression names are discarded from the list, but a list with only invalid
-    names results in a failed negotiation.
+    Set the environment variable [`RSYNC_COMPRESS_LIST`](#) to change the order
+    or to leave out methods.  It holds compression names separated by spaces.
+    To give the client and the server different lists, put a "`&`" between the
+    two.  An empty list stands for the default list.  Rsync ignores names that
+    it does not know.  If no valid name is left, the negotiation fails.
 
     There are some older rsync versions that were configured to reject a `-z`
     option and require the use of `-zz` because their compression library was
@@ -3334,45 +3325,39 @@ option and the path.  Your shell might not expand the tilde otherwise.
     Run `rsync --version` to see the default compress list compiled into your
     version (which may differ from the list above).
 
-    Note that if you see an error about an option named `--old-compress` or
-    `--new-compress`, this is rsync trying to send the `--compress-choice=zlib`
-    or `--compress-choice=zlibx` option in a backward-compatible manner that
-    more rsync versions understand.  This error indicates that the older rsync
-    version on the server will not allow you to force the compression type.
+    The server can report an error about an option named `--old-compress` or
+    `--new-compress`.  Rsync sends these older names for `zlib` and `zlibx`
+    because more versions understand them.  The error means that the rsync on
+    the server is too old to let you choose the compression.
 
-    Note that the "zlibx" compression algorithm is just the "zlib" algorithm
-    with matched data excluded from the compression stream (to try to make it
-    more compatible with an external zlib implementation).
+    `zlibx` is the same as `zlib` except that the data that already exists on
+    the receiving side is left out of the compression.  This makes it work
+    better with an external zlib library.
 
 0.  `--compress-level=NUM`, `--zl=NUM`
 
-    Explicitly set the compression level to use (see [`--compress`](#opt),
-    `-z`) instead of using the default.  The [`--compress`](#opt) option is
-    implied as long as the level chosen is not a "don't compress" level for the
-    compression algorithm that is in effect (e.g. zlib compression treats level
-    0 as "off").
+    Set the compression level instead of using the default.  This also turns on
+    [`--compress`](#opt) unless the level means "do not compress", such as 0 for
+    zlib.
 
-    The level values vary depending on the compression algorithm in effect.
-    Because rsync will negotiate a compression choice by default (when the
-    remote rsync is new enough), it can be good to combine this option with a
-    [`--compress-choice`](#opt) (`--zc`) option unless you're sure of the
-    choice in effect.  For example:
+    The levels depend on the compression method.  Rsync normally negotiates the
+    method with the remote side.  Choose it yourself with
+    [`--compress-choice`](#opt) (`--zc`) if you want to be sure what a level
+    means.  For example:
 
     >     rsync -aiv --zc=zstd --zl=22 host:src/ dest/
 
-    For zlib & zlibx compression the valid values are from 1 to 9 with 6 being
-    the default.  Specifying `--zl=0` turns compression off, and specifying
-    `--zl=-1` chooses the default level of 6.
+    The valid levels are:
 
-    For zstd compression the valid values are from -131072 to 22 with 3 being
-    the default. Specifying 0 chooses the default of 3.
+    - `zlib` and `zlibx`: 1 to 9 with a default of 6.  A level of 0 turns
+      compression off and -1 stands for the default.
+    - `zstd`: -131072 to 22 with a default of 3.  A level of 0 stands for the
+      default.
+    - `lz4`: always 0 because it has no levels.
 
-    For lz4 compression there are no levels, so the value is always 0.
-
-    If you specify a too-large or too-small value, the number is silently
-    limited to a valid value.  This allows you to specify something like
-    `--zl=999999999` and be assured that you'll end up with the maximum
-    compression level no matter what algorithm was chosen.
+    If the value is too large or too small, rsync uses the nearest valid level
+    without telling you.  This means that `--zl=999999999` gives you the highest
+    level of any method.
 
     If you want to know the compression level that is in effect, specify
     [`--debug=nstr`](#opt) to see the "negotiated string" results.  This will
@@ -4413,14 +4398,10 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--checksum-seed=NUM`
 
-    Set the checksum seed to the integer NUM.  This 4 byte checksum seed is
-    included in each block and MD4 file checksum calculation (the more modern
-    file checksums don't use a seed).  By default the checksum seed is
-    generated by the server and defaults to the current **time**().  This
-    option is used to set a specific checksum seed, which is useful for
-    applications that want repeatable block checksums, or in the case where the
-    user wants a more random checksum seed.  Setting NUM to 0 causes rsync to
-    use the default of **time**() for checksum seed.
+    Set the 4 byte seed for the checksums of blocks and for MD4 file checksums
+    to the integer NUM.  Newer file checksums do not use a seed.  The default is
+    0 and the server then uses the current **time**().  Set it yourself if you
+    need the same block checksums on every run or want a more random seed.
 
 0.  `--nice=SETTINGS`
 
