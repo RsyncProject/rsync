@@ -3263,47 +3263,42 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--compare-dest=DIR`
 
-    This option instructs rsync to use _DIR_ on the destination machine as an
-    additional hierarchy to compare destination files against when doing transfers
-    (if the files are missing in the destination directory).  If a file is
-    found in _DIR_ that is identical to the sender's file, the file will NOT be
-    transferred to the destination directory.  This is useful for creating a
-    sparse backup of just files that have changed from an earlier backup.  This
-    option is typically used to copy into an empty (or newly created)
+    Also compare the files of the sender with those in _DIR_ on the destination
+    machine.  Rsync does not create a file in the destination if _DIR_ has an
+    identical one.  Use this to make a backup that only has the files that
+    changed since an earlier backup.  The destination is usually an empty or new
     directory.
 
-    Multiple `--compare-dest` directories may be
-    provided, which will cause rsync to search the list in the order specified
-    for an exact match.  If a match is found that differs only in attributes, a
-    local copy is made and the attributes updated.  If a match is not found, a
-    basis file from one of the _DIRs_ will be selected to try to speed up the
-    transfer.
+    You can use this option more than once.  Rsync searches the directories in
+    the order that you give them:
 
-    Basis directories and their aliases should remain stable during the
-    transfer. Rsync can continue using an opened directory after its name or
-    alias changes.
+    - If it finds an identical file, it does nothing.
+    - If it finds a file that only differs in its attributes, it makes a local
+      copy and updates the attributes.
+    - Otherwise it uses a file from one of the directories as the basis to speed
+      up the transfer.
+
+    Do not rename or replace these directories during the transfer. Rsync can go
+    on using a directory that it already opened.
 
     If _DIR_ is a relative path, it is relative to the destination directory.
     See also [`--copy-dest`](#opt), [`--link-dest`](#opt) and
     [`--compare-dest-per-dir`](#opt).
 
-    NOTE: rsync will remove a file from a
-    non-empty destination hierarchy if an exact match is found in one of the
-    compare-dest hierarchies, making the end result more closely match a fresh
-    copy.
+    NOTE: if the destination already has a file and _DIR_ has an identical copy
+    of the sender's version, rsync removes the file from the destination.  The
+    result is then the same as with an empty destination.
 
 0.  `--copy-dest=DIR`
 
-    This option behaves like [`--compare-dest`](#opt), but rsync will also copy
-    unchanged files found in _DIR_ to the destination directory using a local
-    copy.  This is useful for doing transfers to a new destination while
-    leaving existing files intact, and then doing a flash-cutover when all
-    files have been successfully transferred.
+    Like [`--compare-dest`](#opt) but also copy the unchanged files from _DIR_
+    to the destination.  This lets you build a complete new copy next to the old
+    one and switch to it when all the files have been transferred.
 
-    Multiple `--copy-dest` directories may be provided, which will cause rsync
-    to search the list in the order specified for an unchanged file.  If a
-    match is not found, a basis file from one of the _DIRs_ will be selected to
-    try to speed up the transfer.
+    You can use this option more than once.  Rsync searches the directories in
+    the order that you give them for an unchanged file.  If it does not find
+    one, it uses a file from one of the directories as the basis to speed up the
+    transfer.
 
     If _DIR_ is a relative path, it is relative to the destination directory.
     See also [`--compare-dest`](#opt), [`--link-dest`](#opt) and
@@ -3358,10 +3353,9 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--copy-dest-per-dir=DIR`
 
-    Behaves like [`--compare-dest-per-dir`](#opt) but also makes an independent
-    local copy when the candidate's contents and preserved attributes match.
-    There is no per-directory hard-link mode. The rooted
-    [`--link-dest`](#opt) option is unchanged.
+    Like [`--compare-dest-per-dir`](#opt) but also copy the unchanged files that
+    rsync finds to the destination. There is no option like this that makes hard
+    links.
 
 0.  `--link-dest=DIR`
 
@@ -3378,41 +3372,33 @@ option and the path.  Your shell might not expand the tilde otherwise.
     with generic ownership (such as OS X's "Ignore ownership on this volume"
     option).
 
-    Multiple `--link-dest` directories may be
-    provided, which will cause rsync to search the list in the order specified
-    for an exact match (there is a limit of 20 such directories).  If a match
-    is found that differs only in attributes, a local copy is made and the
-    attributes updated.  If a match is not found, a basis file from one of the
-    _DIRs_ will be selected to try to speed up the transfer.
+    You can use this option up to 20 times.  Rsync searches the directories in
+    the order that you give them:
 
-    Not every filesystem can hard-link a symlink, a device node, a FIFO or a
-    socket, and the destination need not agree with the one rsync was built on
-    -- macOS builds on APFS, which can, and may write to HFS+, which cannot.
-    Where the destination refuses to link such an entry, it is copied instead
-    and the transfer carries on, so only that entry loses the space saving.
-    This applies to any refusal, because the error alone does not identify one:
-    link(2) reports `EPERM` both for a filesystem without hard links and for an
-    ordinary permission refusal.  Regular files have always behaved this way.
+    - If it finds an identical file, it makes a hard link.
+    - If it finds a file that only differs in its attributes, it makes a local
+      copy and updates the attributes.
+    - Otherwise it uses a file from one of the directories as the basis to speed
+      up the transfer.
 
-    One case is not covered.  With [`--hard-links`](#opt) (`-H`), a group of
-    such entries hard-linked to *each other* in the source needs a second link,
-    from the first member to the rest, inside the destination itself.  Where
-    that link is refused too -- a destination that cannot hard-link the type at
-    all -- the members after the first are not created and the transfer fails.
-    A `--link-dest` on another filesystem is fine: only the link to _DIR_ is
-    impossible there, and the ones within the destination still succeed.
+    If rsync cannot make a hard link, it copies the file instead.  This happens
+    when _DIR_ is on another filesystem.  Some filesystems also cannot link
+    symlinks, device nodes, FIFOs or sockets.
 
-    This option works best when copying into an empty destination hierarchy, as
-    existing files may get their attributes tweaked, and that can affect
-    alternate destination files via hard-links.  Also, itemizing of changes can
-    get a bit muddled.  Note that prior to version 3.1.0 (September 2013), an
-    alternate-directory exact match would never be found (nor linked into the
-    destination) when a destination file already exists.
+    There is one exception.  With [`--hard-links`](#opt) (`-H`), symlinks and
+    special files that are hard linked to each other in the source need the same
+    links in the destination.  If its filesystem cannot make them, rsync only
+    creates the first file of each group and the transfer fails.
 
-    Note that if you combine this option with [`--ignore-times`](#opt), rsync will not
-    link any files together because it only links identical files together as a
-    substitute for transferring the file, never as an additional check after
-    the file is updated.
+    This option works best with an empty destination.  If a file already exists
+    there, rsync can change its attributes.  This also changes the older backup
+    if the file is hard linked to it.  The itemized output can also be confusing
+    in that case.  Versions before 3.1.0 (September 2013) never link a file that
+    already exists in the destination.
+
+    Rsync does not link any files if you also use [`--ignore-times`](#opt).  It
+    links a file instead of transferring it and that option transfers every
+    file.
 
     If _DIR_ is a relative path, it is relative to the destination directory.
     See also [`--compare-dest`](#opt) and [`--copy-dest`](#opt).  To continue a
