@@ -497,7 +497,7 @@ same command again to send only what changed:
 
 >     rsync -av --progress photos/ host:photos/
 
-Back up a whole system disk to another disk, with hard links, ACLs and extended
+Back up the root filesystem to another disk, with hard links, ACLs and extended
 attributes.  Run this as root:
 
 >     rsync -aHAXx / /mnt/backup/
@@ -1670,7 +1670,7 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
     The source and destination systems must have compatible ACL entries for
     this option to work properly.  See the [`--fake-super`](#opt) option for a
-    way to backup and restore ACLs that are not compatible.
+    way to back up and restore ACLs that are not compatible.
 
 0.  `--xattrs`, `-X`
 
@@ -1813,8 +1813,8 @@ option and the path.  Your shell might not expand the tilde otherwise.
     object (file, directory, etc.) to be the
     same as the source object, but only if the receiving rsync is being run as
     the super-user (see also the [`--super`](#opt) and [`--fake-super`](#opt)
-    options).  Without this option, the owner of new and/or transferred files
-    are set to the invoking user on the receiving side.
+    options).  Without this option, new and transferred files belong to the
+    invoking user on the receiving side.
 
     The preservation of ownership will associate matching names by default, but
     may fall back to using the ID number in some circumstances (see also the
@@ -2365,7 +2365,7 @@ option and the path.  Your shell might not expand the tilde otherwise.
     Deleting before the transfer is helpful if the filesystem is tight for
     space and removing extraneous files would help to make the transfer
     possible.  However, it does introduce a delay before the start of the
-    transfer, and this delay might cause the transfer to timeout (if
+    transfer, and this delay might cause the transfer to time out (if
     [`--timeout`](#opt) was specified).  It also forces rsync to use the old,
     non-incremental recursion algorithm that requires rsync to scan all the
     files in the transfer into memory at once (see [`--recursive`](#opt)).
@@ -2950,7 +2950,7 @@ option and the path.  Your shell might not expand the tilde otherwise.
     - Using [`--read-batch`](#opt) disables both checks since the batch file's
       contents will have been verified when it was created.
 
-    This option may help an under-powered client server if the extra pattern
+    This option may help an under-powered client if the extra pattern
     matching is slowing things down on a huge transfer.  It could also be used
     for a transfer from a trusted sender as a workaround if there appeared to
     be a bug in the verification logic.
@@ -3830,7 +3830,7 @@ option and the path.  Your shell might not expand the tilde otherwise.
     - `Total file size` is the total sum of all file sizes in the transfer.
       This does not count any size for directories or special files, but does
       include the size of symlinks.
-    - `Total transferred file size` is the total sum of all files sizes for
+    - `Total transferred file size` is the total sum of the file sizes for
       just the transferred files.
     - `Literal data` is how much unmatched file-update data the sender had to send to
       the receiver for it to recreate the updated files.

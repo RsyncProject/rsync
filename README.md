@@ -78,7 +78,7 @@ RSYNC DAEMONS
 
 Rsync can also talk to "rsync daemons" which can provide anonymous or
 authenticated rsync.  See the rsyncd.conf(5) manpage for details on how
-to setup an rsync daemon.  See the rsync(1) manpage for info on how to
+to set up an rsync daemon.  See the rsync(1) manpage for info on how to
 connect to an rsync daemon.
 
 

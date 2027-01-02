@@ -1,6 +1,6 @@
 ## NAME
 
-rrsync - a script to setup restricted rsync users via ssh logins
+rrsync - a script to set up restricted rsync users via ssh logins
 
 ## SYNOPSIS
 

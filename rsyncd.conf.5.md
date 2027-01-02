@@ -116,7 +116,7 @@ parameters:
 0.  `pid file`
 
     This parameter tells the rsync daemon to write its process ID to that file.
-    The rsync keeps the file locked so that it can know when it is safe to
+    The daemon keeps the file locked so that it can know when it is safe to
     overwrite an existing file.  The default is to write no such file.
 
     The filename can be overridden by the
@@ -874,7 +874,7 @@ in the values of parameters.  See that section for details.
     deciding whether to run the delete phase of the transfer. Normally rsync
     skips the [`--delete`](rsync.1#opt) step if any I/O errors have occurred in
     order to prevent disastrous deletion due to a temporary resource shortage or
-    other I/O error. In some cases this test is counter productive so you can use
+    other I/O error. In some cases this test is counterproductive so you can use
     this parameter to turn off this behavior. The default is false.  Clients can
     do the same with [`--ignore-errors`](rsync.1#opt).
 
