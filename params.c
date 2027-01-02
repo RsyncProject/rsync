@@ -516,7 +516,7 @@ static int Parse( FILE *InFile,
    *                    See Parameter().
    *
    *  Output: 1 if the file was successfully scanned, 2 if the file was
-   *  scanned until a section header with no section function, else 0.
+   *  scanned until a module header with no section function, else 0.
    *
    *  Notes:  The input can be viewed in terms of 'lines'.  There are four
    *          types of lines:
@@ -547,8 +547,11 @@ static int Parse( FILE *InFile,
 
       case '[':                         /* Section Header. */
         if (!sfunc)
-          return 2;
-        if( !Section( InFile, sfunc ) )
+          {
+          if( !Section( InFile, is_global_section ) )
+            return 2;
+          }
+        else if( !Section( InFile, sfunc ) )
           return 0;
         c = EatWhitespace( InFile );
         break;
