@@ -1090,7 +1090,7 @@ static mode_t change_sacl_perms(SMB_ACL_T sacl, rsync_acl *racl, mode_t old_mode
 {
 	SMB_ACL_ENTRY_T entry;
 	const char *errfun;
-	int rc;
+	int rc, group_perms = (mode >> 3) & 7;
 
 	if (S_ISDIR(mode)) {
 		/* If the sticky bit is going on, it's not safe to allow all
@@ -1110,6 +1110,13 @@ static mode_t change_sacl_perms(SMB_ACL_T sacl, rsync_acl *racl, mode_t old_mode
 #endif
 	}
 
+	/* With a mask the later chmod() changes only the mask, so the group needs
+	 * its final access now. The empty mask holds it back until then */
+#ifndef HAVE_SOLARIS_ACLS
+	if (racl->mask_obj == NO_ENTRY)
+#endif
+		group_perms = (mode >> 3) & 7;
+
 	errfun = "sys_acl_get_entry";
 	for (rc = sys_acl_get_entry(sacl, SMB_ACL_FIRST_ENTRY, &entry);
 	     rc == 1;
@@ -1127,7 +1134,7 @@ static mode_t change_sacl_perms(SMB_ACL_T sacl, rsync_acl *racl, mode_t old_mode
 			/* group is only empty when identical to group perms. */
 			if (racl->group_obj != NO_ENTRY)
 				break;
-			COE2( store_access_in_entry,((mode >> 3) & 7, entry) );
+			COE2( store_access_in_entry,(group_perms, entry) );
 			break;
 		case SMB_ACL_MASK:
 #ifndef HAVE_SOLARIS_ACLS
