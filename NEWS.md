@@ -8,6 +8,8 @@
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
+- Fixed `--acls` removing the owning group's access from the ACL of a new sticky
+  directory or of a file which loses its set-id bit.
 - Fixed the two sides of a transfer picking different algorithms when
   `RSYNC_CHECKSUM_LIST` or `RSYNC_COMPRESS_LIST` gave them a different order.
   Both use the client's order again. Regression in 3.5.0.
