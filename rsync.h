@@ -94,6 +94,7 @@
 #define FLAG_MOD_NSEC (1<<12)	/* sender/receiver/generator */
 #define FLAG_GOT_DIR_FLIST (1<<13)/* sender/receiver/generator - dir_flist only */
 #define FLAG_HLINK_WAIT (1<<14) /* generator (w/FLAG_HLINKED): counted in in_progress, pending hard-link processing */
+#define FLAG_DIR_DELETED_IN (1<<14) /* generator: a dry run would delete something from this directory */
 #define FLAG_DIR_WRITE_TWEAKED (1<<15) /* generator: temporary directory owner-write bit */
 #define FLAG_HLINK_IN_FLIGHT (1<<15) /* generator (w/FLAG_HLINKED): counted in hlinks_in_flight */
 
