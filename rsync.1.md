@@ -62,32 +62,25 @@ Some of the additional features of rsync are:
 Rsync copies files either to or from a remote host, or locally on the current
 host.  It does not support copying files between two different remote hosts.
 
-There are two different ways for rsync to contact a remote system: using a
-remote-shell program as the transport (usually ssh), or by contacting an
-rsync daemon directly via TCP.  The remote-shell transport is used whenever the
-source or destination path contains a single colon (:) separator after a host
-specification.  In this case, the local rsync process uses the remote
-shell program to start an rsync process on the remote system.  The two
-rsync processes then communicate via the remote shell program to
-accomplish the desired transfers.  In this case, the files that are
-accessible on the remote system are those accessible to the user ID
-under which the remote shell starts the remote rsync process.
+There are two ways for rsync to contact a remote system:
 
-Contacting an rsync daemon directly happens when the source or
-destination path contains a double colon (::) separator after a host
-specification, OR when an rsync:// URL is specified.
-In this case, the remote rsync daemon process will
-provide access only to specific sets of files, called modules,
-according to its configuration.
-It is also possible to contact an rsync daemon via a remote-shell
-transport; see the [USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL
-CONNECTION](#) section for details.
+- **Through a remote shell**, usually ssh.  Rsync does this when there is a
+  single colon (:) after the host name.  The local rsync uses the remote shell
+  to start another rsync on the remote system and the two talk through that
+  connection.  You can reach the files that your user can reach on the remote
+  system.
+- **Directly to an rsync daemon** over TCP.  Rsync does this when there is a
+  double colon (::) after the host name or when you use an rsync:// URL.  The
+  daemon only gives access to the sets of files, called modules, that are in its
+  configuration.
 
-As a special case, if a single source argument is specified without a destination,
-the files are listed in an output format similar to "`ls -l`".
+You can also use the features of a daemon through a remote shell; see the [USING
+RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL CONNECTION](#) section for details.
 
-If neither the source or destination path specify a remote host,
-the copy occurs locally (see also the [`--list-only`](#opt) option).
+If neither the source nor the destination names a remote host, the copy is
+local.  If you give one source and no destination, rsync lists the files in a
+format similar to "`ls -l`" instead of copying them (see also
+[`--list-only`](#opt)).
 
 A path only counts as remote if it has a colon before its first slash. To use a
 local file or directory with a colon in its name, put `./` in front of it or
@@ -147,13 +140,11 @@ the transfer.
 
 >     rsync -avz foo:src/bar/ /data/tmp
 
-A trailing slash on the source changes this behavior to avoid creating an
-additional directory level at the destination.  You can think of a trailing /
-on a source as meaning "copy the contents of this directory" as opposed to
-"copy the directory by name", but in both cases the attributes of the
-containing directory are transferred to the containing directory on the
-destination.  In other words, each of the following commands copies the files
-in the same way, including their setting of the attributes of /dest/foo:
+With a trailing slash on the source, rsync copies what is in the directory and
+does not create the directory "bar" at the destination.  Without the slash, it
+copies the directory itself.  Rsync copies the attributes of the directory in
+both cases.  These two commands therefore do the same and both set the
+attributes of /dest/foo:
 
 >     rsync -av /src/foo /dest
 >     rsync -av /src/foo/ /dest/foo
@@ -189,58 +180,46 @@ directory you like:
 
 >     rsync -ai foo/ bar/
 
-Rsync also has the ability to copy a single file to a
-destination file with a different name.  The rules for this are:
-
-- The transfer list must consist of a single item (either a file or an empty
-  directory)
-- The final element of the destination path must not exist as a directory
-- The destination path must not have been specified with a trailing slash
-
-Under those circumstances, rsync will use the specified destination
-path as the filename of the destination (rather than constructing a
-filename using the last element of the source path).  It is best
-to use this idiom only when copying a file, and to use the above trailing-slash
-idiom when copying a directory.
-
-The following example copies the `foo.c` file as `bar.c` in the `save` directory
-(assuming that `bar.c` isn't a directory):
+Rsync can also copy a single file to a different name.  This example copies the
+file `foo.c` to the name `bar.c` in the directory `save`:
 
 >     rsync -ai src/foo.c save/bar.c
 
-The single-item copy rule can give unexpected results if a wildcard
-pattern for the source yields a single item, and the destination,
-though specified without a trailing slash, is intended to be a
-directory, but that directory does not exist.
-For example, if `src/*.c` matches one file and `save/dir`
-doesn't exist, this will perhaps confusingly name the destination file
-`save/dir`:
+Rsync uses the last part of the destination path as the new name if all of these
+are true:
+
+- The transfer has only one item.  This can be a file or an empty directory.
+- The destination is not an existing directory.
+- The destination path has no trailing slash.
+
+Only use this for a file.  For a directory, use a trailing slash on the source
+as shown above.
+
+This rule can surprise you if you use a wildcard.  If `src/*.c` matches only one
+file and the directory `save/dir` does not exist, this command creates a file
+with the name `save/dir`:
 
 >     rsync -ai src/*.c save/dir
 
-To prevent such an accident, either make sure the destination directory exists or
-specify the destination path with a trailing slash:
+To prevent that, create the directory first or add a trailing slash to the
+destination:
 
 >     rsync -ai src/*.c save/dir/
 
 ## SORTED TRANSFER ORDER
 
-Rsync always sorts the specified filenames into its internal transfer list.
-This handles the merging together of the contents of identically named
-directories and makes it easy to remove duplicate filenames. It can, however,
-result in files being transferred in a different order from that
-specified on the command-line.
+Rsync always sorts the list of files to transfer.  This lets it merge
+directories with the same name and remove duplicate names.  It also means that
+files can be transferred in another order than on the command line.
 
 If two source arguments would put a file at the same place in the destination,
 such as `b/file` and `c/file`, rsync uses the one from the first argument.  It
 does not warn about the other one unless you specify [`--debug=DUP`](#opt).
 
-If you need a particular file to be transferred prior to another, the
-only way to be guaranteed of that is to separate the files into
-different rsync calls.  If it is sufficient for the destination files to
-appear at almost the same time, consider using
-[`--delay-updates`](#opt), which doesn't affect the sorted transfer order, but
-does make the final file-updating phase happen much more rapidly.
+If one file has to be transferred before another, run rsync once for each of
+them.  If it is enough that the files appear at almost the same time, use
+[`--delay-updates`](#opt).  It does not change the order but puts all the files
+into place quickly at the end.
 
 ## SECURITY
 
@@ -290,20 +269,15 @@ See the [`--trust-sender`](#opt) option for additional details.
 
 ### Copying between case-preserving and case-insensitive filesystems
 
-Copying from case-preserving to case-insensitive filesystems requires
-caution, because it is possible for the name of a symbolic link to
-overlap with the name of a file or directory once the case
-distinctions are removed, which can cause potentially dangerous
-results such as files being written outside the destination directory
-hierarchy.
-If you must perform
-such a copy, either disable symlinks via [`--no-links`](#opt--links) or enable
-the munging of symlinks via [`--munge-links`](#opt) (and make sure you use the
-right local or remote option).
+Be careful when you copy to a filesystem that ignores case.  A symlink and a
+directory whose names differ only in case get the same name there.  Rsync could
+then follow the symlink and write files outside the destination directory.  To
+prevent that, leave out symlinks with [`--no-links`](#opt--links) or make them
+unusable with [`--munge-links`](#opt) on the receiving side.
 
-This does not, however, ensure that you get a full copy of all the files.  Two
-names that differ only in case, such as `FILE` and `file`, end up as one file
-on such a filesystem.  Rsync does not notice this or warn about it.  To avoid
+You might still not get a full copy of all the files.  Two names that differ
+only in case, such as `FILE` and `file`, end up as one file on such a
+filesystem.  Rsync does not notice this or warn about it.  To avoid
 that, rename one of them or build a safe list of filenames and pass it to
 [`--files-from`](#opt).
 
@@ -332,26 +306,25 @@ the sender and every directory along those paths are trusted. The limits set by
 
 ### Use strong checksums
 
-Rsync auto-negotiates the strongest checksum that both ends support, so keeping
-both local and remote rsync versions reasonably current is usually all
-that is needed.  You can
-pin the choice with [`--checksum-choice`](#opt) (`--cc`, e.g. `--cc=sha1` or one
-of the xxHash variants) or constrain negotiation with the
-[`RSYNC_CHECKSUM_LIST`](#) environment variable; only very old peers fall back to
-MD4/MD5.  This pre-transfer "does this file need updating?" checksum is separate
-from the whole-file checksum rsync normally computes to verify each transferred
-file afterward (verification is off when `--checksum-choice=none` is forced).
+Rsync uses checksums to verify each transferred file and, with
+[`--checksum`](#opt), to decide which files need a transfer.  The two sides
+agree on a checksum that both support.  It is usually enough to run a current
+rsync on both sides because only very old versions fall back to MD4 or MD5.
+
+To choose the checksum yourself, use [`--checksum-choice`](#opt) (`--cc`), such
+as `--cc=sha1` or one of the xxHash variants.  To limit what the two sides can
+agree on, set the [`RSYNC_CHECKSUM_LIST`](#) environment variable.  Do not use
+`--checksum-choice=none` because rsync does not verify the files then.
 
 ### Protocol version
 
-The client and server automatically negotiate the newest protocol they both
-support, so a current pair is already using the most recent version;
-[`--protocol`](#opt) only *forces an older* version for compatibility and should
-not be used to downgrade a connection.  Avoiding old protocols is therefore a
-matter of running a current rsync on both ends (a protocol below 30 also forces
-the weak MD4 authentication digest on a daemon connection -- see the
-[AUTHENTICATION STRENGTH](rsyncd.conf.5#AUTHENTICATION_STRENGTH) section of
-[**rsyncd.conf**(5)](rsyncd.conf.5)).
+The client and server use the newest protocol that both support.  Run a current
+rsync on both sides to avoid old protocols.  [`--protocol`](#opt) can only
+choose an older version and is meant for compatibility.
+
+A protocol below 30 also forces the weak MD4 digest for the password of a
+daemon; see the [AUTHENTICATION STRENGTH](rsyncd.conf.5#AUTHENTICATION_STRENGTH)
+section of [**rsyncd.conf**(5)](rsyncd.conf.5).
 
 ## ADVANCED USAGE
 
@@ -466,52 +439,41 @@ the default shell of the **system()** call.
 
 ## USING RSYNC-DAEMON FEATURES VIA A REMOTE-SHELL CONNECTION
 
-It is sometimes useful to use various features of an rsync daemon (such as
-named modules) without actually allowing any new socket connections into a
-system, other than what is already required to allow remote-shell access.
-Rsync supports connecting to a host using a remote shell and then spawning a
-single-use "daemon" server that reads `rsyncd.conf` from the home directory of
-the remote user or `/etc/rsyncd.conf` if that user is root.  This can be useful
-if you want to encrypt a daemon-style transfer's data.  However, since the
-daemon is started by the remote user, you may not be able to use features which
-require root privilege, such as chroot or setting the user ID used by the
-daemon.
-(For another way to encrypt a daemon transfer, consider using ssh
-to tunnel a local port to a remote machine, and configure a normal rsync daemon
-on that remote host to allow connections only from "localhost".)
+You can use the features of an rsync daemon, such as named modules, without
+opening a port for it.  Rsync connects to the host with a remote shell and
+starts a daemon there that serves just this one connection.  The transfer is
+also encrypted if the remote shell is ssh.
 
-From the user's perspective, a daemon transfer via a remote-shell connection
-uses nearly the same command-line syntax as a normal rsync-daemon transfer,
-with the only difference being that you must explicitly set the remote shell
-program on the command-line with the [`--rsh=COMMAND`](#opt) option. (Setting the
-[`RSYNC_RSH`](#) in the environment will not turn on this functionality.) For example:
+The daemon runs as the remote user and reads `rsyncd.conf` from the home
+directory of that user or `/etc/rsyncd.conf` if the user is root.  Features that
+need root, such as chroot or setting the user ID of the daemon, might not be
+available.
+
+(Another way to encrypt a daemon transfer is to use ssh to tunnel a local port
+to the remote machine and to configure a normal rsync daemon there that only
+allows connections from "localhost".)
+
+The command looks like a normal daemon transfer except that you must also name
+the remote shell with the [`--rsh=COMMAND`](#opt) option.  Setting
+[`RSYNC_RSH`](#) in the environment is not enough.  For example:
 
 >     rsync -av --rsh=ssh host::module /dest
 
-A "user@" prefix in front of the host serves two purposes at once in this mode:
-it is the rsync-user value (used to log in to a module that requires user-based
-authentication) and, by default, it is also passed to the remote shell as the
-login user.  So the simple form
+A user name in front of the host is used twice: to log in to the remote shell
+and to log in to the module.  This command runs `ssh -l user host` and then
+gives "user" to the module:
 
 >     rsync -av --rsh=ssh user@host::module /dest
 
-runs `ssh -l user host` and offers "user" as the rsync-user to the module; the
-two are forced to be the same name.
-
-If you need the remote-shell (ssh) login to use a different name than the
-rsync-user, give an explicit '-l' option to ssh in the remote-shell command.
-When ssh is already told which user to log in as, rsync does not add its own
-'-l', so the "user@" prefix is then used only as the rsync-user.  For example,
-using the short version of the [`--rsh`](#opt) option:
+To use two different names, give ssh its own `-l` option.  Rsync then uses the
+name in front of the host only for the module:
 
 >     rsync -av -e "ssh -l ssh-user" rsync-user@host::module /dest
 
-Here "ssh-user" is used at the ssh level while "rsync-user" is used to log in to
-the "module".
-
-In this setup, the daemon is started by the ssh command that is accessing the
-system (which can be forced via the `~/.ssh/authorized_keys` file, if desired).
-However, when accessing a daemon directly, it needs to be started beforehand.
+You do not have to start a daemon beforehand because the remote shell does that.
+If you want to limit what the user can run, force the command in the
+`~/.ssh/authorized_keys` file on the remote host (see
+[**rrsync**(1)](rrsync.1)).
 
 ## STARTING AN RSYNC DAEMON TO ACCEPT CONNECTIONS
 
@@ -782,17 +744,13 @@ options.  The full list of the available options are described below.  If an
 option can be specified in more than one way, the choices are comma-separated.
 Some options only have a long variant, not a short.
 
-If the option takes a parameter, the parameter is only listed after the long
-variant, even though it must also be specified for the short.  When specifying
-a parameter, you can either use the form `--option=param`, `--option param`,
-`-o=param`, `-o param`, or `-oparam` (the latter choices assume that your
-option has a short variant).
+If an option takes a parameter, this manpage only shows it after the long form.
+The short form needs it too.  You can write it as `--option=param`,
+`--option param`, `-o=param`, `-o param` or `-oparam`.
 
-The parameter may need to be quoted in some manner for it to survive the
-shell's command-line parsing.  Also keep in mind that a leading tilde (`~`) in
-a pathname is substituted by your shell, so make sure that you separate the
-option name from the pathname using a space (rather than an equal
-sign) if you want the local shell to expand it.
+Quote the parameter if it has characters that are special to your shell.  If a
+path starts with a tilde (`~`), put a space and not an equal sign between the
+option and the path.  Your shell might not expand the tilde otherwise.
 
 [comment]: # (Some markup below uses a literal non-breakable space when a backtick string)
 [comment]: # (needs to contain a space since markdown strips spaces from the start/end)
