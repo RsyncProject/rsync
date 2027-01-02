@@ -56,7 +56,7 @@ def rsync_argv_for(command: str, binary, *args: str) -> list:
 def run_rsync(command: str, *args: str, check: bool = True,
               capture_output: bool = False) -> subprocess.CompletedProcess:
     argv = rsync_argv(command, *args)
-    result = subprocess.run(argv, capture_output=capture_output, text=capture_output)
+    result = subprocess.run(argv, capture_output=capture_output, text=capture_output, errors='backslashreplace')
     if check and result.returncode != 0:
         test_fail(f"rsync exited {result.returncode}: {' '.join(argv)}")
     return result
