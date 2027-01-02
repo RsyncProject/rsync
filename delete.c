@@ -237,12 +237,19 @@ static enum delret delete_dir_contents(char *fname, uint16 flags, BOOL back_up_d
 					restore_directory_backup_mode(fname, &st);
 				continue;
 			}
+			/* At the limit delete_item_with_stat() still has to count it */
+			if (max_delete < 0 || stats.deleted_files < max_delete)
+				continue;
 		}
 		if (delete_item_with_stat(fname, fp->mode, flags, back_up ? &st : NULL) != DR_SUCCESS) {
 			if (restore_mode)
 				restore_directory_backup_mode(fname, &st);
 			ret = DR_NOT_EMPTY;
 		}
+		/* A real run leaves the backup in this directory */
+		if (dry_run && make_backups > 0 && !backup_dir && !S_ISDIR(fp->mode)
+		 && !(flags & DEL_FOR_BACKUP) && !is_backup_file(fname))
+			ret = DR_NOT_EMPTY;
 	}
 
 	if (del_dirfd >= 0)

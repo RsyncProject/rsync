@@ -412,8 +412,8 @@ static void delete_in_dir(char *fbuf, struct file_struct *file, dev_t fs_dev)
 			if (delete_during == 2) {
 				if (!remember_delete(fp, delbuf, flags))
 					break;
-			} else
-				delete_item(delbuf, fp->mode, flags);
+			} else if (delete_item(delbuf, fp->mode, flags) == DR_SUCCESS && dry_run)
+				file->flags |= FLAG_DIR_DELETED_IN;
 		}
 	}
 
@@ -2150,6 +2150,8 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 #endif
 		statret = gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir);
 		stat_errno = errno;
+		if (statret == 0 && is_dir && file->flags & FLAG_DIR_DELETED_IN)
+			sx.st.st_mtime = time(NULL); /* as the deletion would have set it */
 	}
 
 	if (missing_args == 2 && file->mode == 0) {
