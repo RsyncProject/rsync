@@ -825,14 +825,14 @@ static int gen_wants_ndx(int desired_ndx, int flist_num)
 	if (got_eof)
 		return 0;
 
-	/* TODO: integrate gen-reading I/O into perform_io() so this is not needed? */
-	io_flush(FULL_FLUSH);
-
 	while (next_ndx < desired_ndx) {
 		if (inc_recurse && flist_num <= done_cnt)
 			return 0;
 		if (next_ndx >= 0)
 			no_batched_update(next_ndx, False);
+		/* The generator may need our messages before it can write more.
+		 * TODO: integrate gen-reading I/O into perform_io() so this is not needed? */
+		io_flush(FULL_FLUSH);
 		if ((next_ndx = read_int(batch_gen_fd)) < 0) {
 			if (inc_recurse) {
 				done_cnt++;
