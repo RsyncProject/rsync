@@ -2529,43 +2529,22 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--max-alloc=SIZE`
 
-    By default rsync limits an individual malloc/realloc to about 1GB in size.
-    For most people this limit works just fine and prevents a protocol error
-    causing rsync to request massive amounts of memory.  However, if you have
-    many millions of files in a transfer, a large amount of server memory, and
-    you don't want to split up your transfer into multiple parts, you can
-    increase the per-allocation limit to something larger, allowing rsync to
-    consume more memory.
+    Limit how much memory rsync can request at once.  The default is about 1 GB.
+    It protects you from an error in the protocol that makes rsync request a
+    massive amount of memory.  A transfer with many millions of files can need a
+    higher limit.  This does not limit the total memory that rsync uses.
 
-    Keep in mind that this is not a limit on the total size of allocated
-    memory.  It is a sanity-check value for each individual allocation.
+    SIZE has the same form as in [`--max-size`](#opt).  A value of 0 means the
+    highest limit that each side supports.  Use that if one host is 32-bit and
+    the other is 64-bit because a 32-bit rsync refuses a number that is too
+    large for it.  Rsync 3.5.0 and versions before 3.2.3 do not accept 0.
 
-    See the [`--max-size`](#opt) option for a description of how SIZE can be
-    specified.  The default suffix if none is given is bytes.
+    Set the environment variable [`RSYNC_MAX_ALLOC`](#) to change the default.
+    If that is set and the remote rsync does not know this option, use
+    `--max-alloc=1g`.  Rsync does not send that value to the remote side.
 
-    A value of 0 is an easy way to say "the largest limit this build supports".
-    It resolves to the same ceiling an explicit SIZE is checked against, so it
-    is never a higher limit than one you could have typed out yourself.
-
-    Because the option is passed to the remote rsync as you wrote it, each side
-    resolves a 0 against its own maximum.  That makes 0 the only spelling that
-    is correct for both ends of a transfer between hosts of different word
-    sizes: a literal value large enough to be useful on a 64-bit client is
-    rejected as too large by a 32-bit daemon.
-
-    A value of 0 has been accepted since 3.2.3 except in 3.5.0.
-
-    A daemon administrator who does not want clients to change the configured
-    allocation ceiling can set
-    [`refuse options = max-alloc`](rsyncd.conf.5#refuse_options) in the module's
-    `rsyncd.conf`.  This refuses every client-supplied value, including 0.
-
-    You can set a default value using the environment variable
-    [`RSYNC_MAX_ALLOC`](#) using the same SIZE values as supported by this
-    option.  If the remote rsync doesn't understand the `--max-alloc` option,
-    you can override an environmental value by specifying `--max-alloc=1g`,
-    which will make rsync avoid sending the option to the remote side (because
-    "1G" is the default).
+    A daemon can refuse this option with
+    [`refuse options = max-alloc`](rsyncd.conf.5#refuse_options).
 
 0.  `--block-size=SIZE`, `-B`
 
@@ -4241,29 +4220,19 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--bwlimit=RATE`
 
-    This option allows you to specify the maximum transfer rate for the data
-    sent over the socket, specified in units per second.  The RATE value can be
-    suffixed with a string to indicate a size multiplier, and may be a
-    fractional value (e.g. `--bwlimit=1.5m`).  If no suffix is specified, the
-    value will be assumed to be in units of 1024 bytes (as if "K" or "KiB" had
-    been appended).  See the [`--max-size`](#opt) option for a description of
-    all the available suffixes.  A value of 0 specifies no limit.
+    Limit how much data rsync sends per second.  RATE is in units of 1024 bytes
+    unless you add another unit.  See [`--max-size`](#opt) for the units.  The
+    number can have a fraction, such as `--bwlimit=1.5m`.  A value of 0 means no
+    limit.  Rsync rounds the rate to the nearest KiB and cannot use a rate below
+    1024 bytes per second.
 
-    For backward-compatibility reasons, the rate limit will be rounded to the
-    nearest KiB unit, so no rate smaller than 1024 bytes per second is
-    possible.
+    Rsync sends a block of data and then sleeps to keep the average at the
+    limit.  The rate is therefore not even.  This option also makes the blocks
+    smaller.
 
-    Rsync writes data over the socket in blocks, and this option both limits
-    the size of the blocks that rsync writes, and tries to keep the average
-    transfer rate at the requested limit.  Some burstiness may be seen where
-    rsync writes out a block of data and then sleeps to bring the average rate
-    into compliance.
-
-    Due to the internal buffering of data, the [`--progress`](#opt) option may
-    not be an accurate reflection on how fast the data is being sent.  This is
-    because some files can show up as being rapidly sent when the data is
-    quickly buffered, while others can show up as very slow when the flushing of
-    the output buffer occurs.  This may be fixed in a future version.
+    [`--progress`](#opt) might not show the real rate because of this.  One file
+    can look very fast while its data goes into a buffer and the next one very
+    slow while rsync sends that buffer.
 
     See also [the daemon version of the `--bwlimit` option](#dopt--bwlimit).
 
@@ -4272,11 +4241,10 @@ option and the path.  Your shell might not expand the tilde otherwise.
     This option tells rsync to stop copying when the specified number of
     minutes has elapsed.
 
-    For maximal flexibility, rsync does not communicate this option to the
-    remote rsync since it is usually enough that one side of the connection
-    quits as specified.  This allows the option's use even when only one side
-    of the connection supports it.  You can tell the remote side about the time
-    limit using [`--remote-option`](#opt) (`-M`), should the need arise.
+    Rsync does not send this option to the remote side because it is usually
+    enough if one side stops.  It therefore also works if the remote rsync does
+    not know the option.  Use [`--remote-option`](#opt) (`-M`) if the remote
+    side needs the limit too.
 
     The `--time-limit` version of this option is deprecated.
 
@@ -4284,30 +4252,25 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--stop-at=y-m-dTh:m`
 
-    This option tells rsync to stop copying when the specified point in time
-    has been reached. The date & time can be fully specified in a numeric
-    format of year-month-dayThour:minute (e.g. 2000-12-31T23:59) in the local
-    timezone.  You may choose to separate the date numbers using slashes
-    instead of dashes.
+    Stop copying at a point in time.  The full form is
+    year-month-dayThour:minute in your local timezone, such as 2000-12-31T23:59.
+    You can use slashes instead of dashes and a year with 2 digits.  Rsync exits
+    with an error if the time is now or in the past.
 
-    The value can also be abbreviated in a variety of ways, such as specifying
-    a 2-digit year and/or leaving off various values.  In all cases, the value
-    will be taken to be the next possible point in time where the supplied
-    information matches.  If the value specifies the current time or a past
-    time, rsync exits with an error.
+    You can also leave out parts of the value.  Rsync then uses the next time
+    that matches:
 
-    For example, "1-30" specifies the next January 30th (at midnight local
-    time), "14:00" specifies the next 2 P.M., "1" specifies the next 1st of the
-    month at midnight, "31" specifies the next month where we can stop on its
-    31st day, and ":59" specifies the next 59th minute after the hour.
+    - "14:00" is the next 2 P.M.
+    - ":59" is the next time that an hour is at minute 59.
+    - "1" is the start of the next 1st of a month.
+    - "31" is the start of the next 31st in a month that has one.
+    - "1-30" is the start of the next January 30th.
 
-    For maximal flexibility, rsync does not communicate this option to the
-    remote rsync since it is usually enough that one side of the connection
-    quits as specified.  This allows the option's use even when only one side
-    of the connection supports it.  You can tell the remote side about the time
-    limit using [`--remote-option`](#opt) (`-M`), should the need arise.  Do
-    keep in mind that the remote host may have a different default timezone
-    than your local host.
+    Rsync does not send this option to the remote side because it is usually
+    enough if one side stops.  It therefore also works if the remote rsync does
+    not know the option.  Use [`--remote-option`](#opt) (`-M`) if the remote
+    side needs the limit too.  Keep in mind that the remote host can have
+    another timezone.
 
     See also [`--stop-after`](#opt).
 
@@ -4405,41 +4368,42 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--nice=SETTINGS`
 
-    Adjust the CPU and I/O scheduling priority of the local process, the remote
-    process or both.  SETTINGS is a comma-separated list.  Each setting is
-    `TARGET`, `PRIORITY` or `TARGET:PRIORITY`.  `TARGET` is `local`, `remote` or
-    `all`.  Omitting `TARGET` applies the priority to both processes.  A
-    target-only setting uses `19/idle`.  Target names and I/O values are
-    case-insensitive.
+    Change the CPU and I/O priority of the local process, the remote process or
+    both.  SETTINGS is a list with commas between the settings.  Each setting is
+    `TARGET`, `PRIORITY` or `TARGET:PRIORITY`:
 
-    `PRIORITY` is a CPU nice value from -20 to 19, an I/O value or both
-    separated by `/`.  I/O values are `none`, `idle`, `rt_0` through `rt_7` and
-    `be_0` through `be_7`.  `none` restores the kernel-derived I/O priority.
-    Higher nice values and higher `rt` or `be` suffixes mean lower priority.
-    Raising priority may require additional privilege.
+    - `TARGET` is `local`, `remote` or `all`.  Without it, the setting applies
+      to both processes.
+    - `PRIORITY` is a CPU priority, an I/O priority or both with a `/` between
+      them.  Without it, rsync uses `19/idle`.
 
-    A setting that specifies only CPU or I/O priority leaves the other component
-    unchanged.  For example,
-    `--nice=remote:5 --nice=remote:idle` requests remote CPU priority 5 and
-    remote idle I/O priority.  Later settings replace earlier values for the
-    same component.  [`--no-nice`](#opt) clears all earlier settings.
-
-    Examples:
+    For example:
 
         --nice=19/idle
         --nice=local:10,remote:idle
         --nice=local:19/be_7,remote:5
 
-    The remote rsync must support this option before a remote setting can be
-    used.  Daemon clients may request only CPU nice 19, idle I/O priority or
-    both.  A daemon administrator can also refuse the option with
-    [`refuse options = nice`](rsyncd.conf.5#refuse_options).  When starting a
-    daemon, the local setting is applied before it accepts client settings.  A
-    standalone listener passes that priority to its workers.  A daemon's remote
-    setting has no meaning.
+    The CPU priority is a nice value from -20 to 19.  The I/O priority is
+    `none`, `idle`, `rt_0` to `rt_7` or `be_0` to `be_7`.  A higher number means
+    a lower priority for all of them.  `none` goes back to the I/O priority that
+    the kernel chooses.  You might need more privileges to raise a priority.
+    Upper and lower case mean the same.
 
-    If a priority change is unsupported or fails, rsync warns and continues the
-    transfer.
+    A setting with only one of the two priorities leaves the other one alone.
+    For example, `--nice=remote:5 --nice=remote:idle` sets both for the remote
+    process.  A later setting replaces an earlier one of the same kind and
+    [`--no-nice`](#opt) clears all earlier settings.
+
+    The remote rsync must know this option if you use a remote setting.  The
+    client of a daemon can only ask for a nice value of 19, an I/O priority of
+    `idle` or both.  A daemon can also refuse the option with
+    [`refuse options = nice`](rsyncd.conf.5#refuse_options).
+
+    If you start a daemon with this option, the local setting applies to the
+    daemon and its workers before any setting of a client.  A remote setting has
+    no meaning there.
+
+    If rsync cannot change a priority, it prints a warning and continues.
 
 0.  `--no-nice`
 
