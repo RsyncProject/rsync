@@ -1437,7 +1437,10 @@ static int try_dests_reg(struct file_struct *file, char *fname, int ndx,
 				release_basis_parent(&parent);
 				return -1;
 			}
-			if (make_backups > 0 && !make_backup(fname, True))
+			/* Like a normal transfer, don't back up an unchanged file. */
+			if (make_backups > 0
+			 && !destination_quick_check_ok(fname, file, &real_st, FNAMECMP_FNAME)
+			 && !make_backup(fname, True))
 				goto got_nothing_for_ya;
 			if (do_unlink_at(fname) < 0 && errno != ENOENT)
 				goto got_nothing_for_ya;
