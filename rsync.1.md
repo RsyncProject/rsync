@@ -892,35 +892,32 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--size-only`
 
-    This modifies rsync's "quick check" algorithm for finding files that need
-    to be transferred, changing it from the default of transferring files with
-    either a changed size or a changed last-modified time to just looking for
-    files that have changed in size.  This is useful when starting to use rsync
-    after using another mirroring system which may not preserve timestamps
-    exactly.
+    Only transfer files whose size has changed.  Normally rsync also transfers a
+    file if its modification time differs.  This is useful when you start to use
+    rsync after another tool that did not keep the exact times.
 
     This option takes precedence over [`--ignore-times`](#opt).
     [`--checksum`](#opt) takes precedence over this option.
 
 0.  `--time-only`
 
-    For an existing regular destination file, compare only the modification
-    time when deciding whether to transfer its data. A matching time skips the
-    data even when the sizes differ. Files absent from the destination and
-    alternate [`--link-dest`](#opt), [`--copy-dest`](#opt) or
-    [`--compare-dest`](#opt) candidates are not subject to this option; they
-    keep their existing selection rules. This can preserve a compressed local
-    copy or a zero-byte marker that retains the source's modification time.
+    Skip a file that exists in the destination with the same modification time,
+    even if its size differs. This lets you keep a compressed copy or an empty
+    placeholder in the destination as long as it has the time of the source
+    file.
 
-    Use this only when source modification times reliably identify changes:
-    different content with the same time will be skipped. The option applies
-    to local transfers and pulls. Remote pushes are refused because the option
-    is not sent to the remote receiver. For an existing destination, combining
-    it with [`--size-only`](#opt) requires both size and time to match.
-    `--time-only` cannot be combined with [`--checksum`](#opt),
-    [`--ignore-times`](#opt), [`--hard-links`](#opt),
-    [`--append`](#opt) or [`--remove-source-files`](#opt). A hard-link group
-    could otherwise copy a skipped marker into a missing destination member.
+    Only use this if the time of a source file changes whenever its content
+    does.  Rsync does not notice any other change.
+
+    The option does not apply to files that are missing from the destination or
+    to files in a [`--link-dest`](#opt), [`--copy-dest`](#opt) or
+    [`--compare-dest`](#opt) directory. Together with [`--size-only`](#opt),
+    both the size and the time have to match.
+
+    It works in local copies and when you pull files. Rsync refuses it when you
+    push files. It cannot be combined with [`--checksum`](#opt),
+    [`--ignore-times`](#opt), [`--hard-links`](#opt), [`--append`](#opt) or
+    [`--remove-source-files`](#opt).
 
 0.  `--modify-window=NUM`, `-@`
 
@@ -953,27 +950,17 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--checksum`, `-c`
 
-    This changes the way rsync checks if the files have been changed and are in
-    need of a transfer.  Without this option, rsync uses a "quick check" that
-    (by default) checks if each file's size and time of last modification match
-    between the sender and receiver.  This option changes this to compare a
-    checksum for each file that has a matching size.  Generating the
-    checksums means that both sides will expend a lot of disk I/O reading all
-    the data in the files in the transfer, so this can slow things down
-    significantly (and this is prior to any reading that will be done to
-    transfer changed files)
+    Use a checksum instead of the modification time to decide if a file needs a
+    transfer.  Rsync transfers a file if its size or its checksum differs.
 
-    The sending side generates its checksums while it is doing the file-system
-    scan that builds the list of the available files.  The receiver generates
-    its checksums when it is scanning for changed files, and will checksum any
-    file that has the same size as the corresponding sender's file: files with
-    either a changed size or a changed checksum are selected for transfer.
+    This can be slow because both sides read the files just to compare them.
+    The sender reads every file while it builds the file list.  The receiver
+    reads each file that has the same size as the sender's.  Files that changed
+    are then read again to transfer them.
 
-    Note that rsync normally verifies that each _transferred_ file was correctly
-    reconstructed on the receiving side by checking a whole-file checksum that
-    is generated as the file is transferred, but that automatic
-    after-the-transfer verification has nothing to do with this option's
-    before-the-transfer "Does this file need to be updated?" check.
+    This option only affects which files are transferred.  With or without it,
+    rsync normally verifies each transferred file with a checksum of the whole
+    file.
 
     This option takes precedence over [`--size-only`](#opt) and
     [`--ignore-times`](#opt).
@@ -1046,16 +1033,11 @@ option and the path.  Your shell might not expand the tilde otherwise.
     In order to be compatible with incremental recursion,
     [`--delete-during`](#opt) is the default delete mode for [`--delete`](#opt).
 
-    One side-effect of incremental recursion is that any missing
-    sub-directories inside a recursively-scanned directory are (by default)
-    created prior to recursing into the sub-directories.  This earlier creation point
-    (compared to a non-incremental recursion) allows rsync to then set the
-    modify time of the finished directory right away (without having to delay
-    that until a bunch of recursive copying has finished).  However, these
-    early directories don't yet have their completed mode, mtime, or ownership
-    set -- they have more restrictive rights until the subdirectory's copying
-    actually begins.  This early-creation idiom can be avoided by using the
-    [`--omit-dir-times`](#opt) option.
+    With incremental recursion, rsync creates missing sub-directories before it
+    copies what is in them.  This lets it set the modification time of the
+    parent directory right away.  Until rsync gets to such a sub-directory, it
+    has more restrictive permissions and not yet its final owner and time.  Use
+    [`--omit-dir-times`](#opt) to avoid this early creation.
 
     Incremental recursion can be disabled using the
     [`--no-inc-recursive`](#opt) (`--no-i-r`) option.
@@ -1109,30 +1091,27 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--no-implied-dirs`
 
-    This option affects the default behavior of the [`--relative`](#opt) option.  When
-    it is specified, the attributes of the implied directories from the source
-    names are not included in the transfer.  This means that the corresponding
-    path elements on the destination system are left unchanged if they exist,
-    and any missing implied directories are created with default attributes.
-    This even allows these implied path elements to have big differences, such
-    as being a symlink to a directory on the receiving side.
+    Do not transfer the attributes of the implied directories that
+    [`--relative`](#opt) adds.  Those that exist on the destination stay as they
+    are, even if one is a symlink to a directory.  Missing ones are created with
+    default attributes.
 
-    For instance, if a command-line argument or a files-from entry told rsync to
-    transfer the file "path/foo/file", the directories "path" and "path/foo"
-    are implied when [`--relative`](#opt) is used.  If "path/foo" is a symlink to "bar"
-    on the destination system, the receiving rsync would ordinarily delete
-    "path/foo", recreate it as a directory, and receive the file into the new
-    directory.  With `--no-implied-dirs`, the receiving rsync leaves the
-    existing "path/foo" symlink in place and follows it, so the file is written
-    through the symlink and ends up in "path/bar".  Note the security
-    implication: a pre-existing in-tree symlink-to-directory on the receiving
-    side will redirect where the file is written, so only use
-    `--no-implied-dirs` when you trust the destination's existing path elements.
-    (A symlink whose target is absolute or escapes the destination tree is still
-    refused by the secure path resolver rather than followed.)  Another way to
-    accomplish this link preservation is to use the [`--keep-dirlinks`](#opt)
-    option (which will also affect symlinks to directories in the rest of the
-    transfer).
+    For example, the source path "path/foo/file" implies the directories "path"
+    and "path/foo".  Say that "path/foo" is a symlink to "bar" on the
+    destination:
+
+    - Normally, rsync replaces the symlink with a real directory and puts the
+      file there.
+    - With `--no-implied-dirs`, rsync follows the symlink and the file ends up
+      in "path/bar".
+
+    Only use this option if you trust the directories that exist on the
+    destination because a symlink there changes where the file is written.
+    Rsync still refuses a symlink that is absolute or leads outside the
+    destination.
+
+    [`--keep-dirlinks`](#opt) also keeps such a symlink and does the same for
+    symlinks to directories in the rest of the transfer.
 
     When pulling files from an rsync older than 3.0.0, you may need to use this
     option if the sending side has a symlink in the path you request and you
@@ -1207,23 +1186,18 @@ option and the path.  Your shell might not expand the tilde otherwise.
     Use [`--times`](#opt) with this option.  Without it, a file gets the time of
     the transfer and rsync skips it until the source is newer than that.
 
-    Note that this does not affect the copying of directories, symlinks, or other
-    special files (see [`--update-links`](#opt) for symlinks).  Also, a
-    difference of object type between the sender and receiver is always
-    considered to be important enough for an update, no matter what date is on
-    the objects.  For example, if the source has a
-    directory where the destination has a file, the transfer would occur
-    regardless of the timestamps.
+    This only applies to regular files and not to directories, symlinks or
+    special files (see [`--update-links`](#opt) for symlinks).  If the type
+    differs, rsync updates the destination whatever the times are.  For example,
+    a directory in the source always replaces a file in the destination.
 
     This option is a [TRANSFER RULE](#TRANSFER_RULES), so don't expect any
     exclude side effects.
 
-    A caution for those that choose to combine [`--inplace`](#opt) with
-    `--update`: an interrupted transfer will leave behind a partial file on the
-    receiving side that has a very recent modified time, so re-running the
-    transfer will probably **not** continue the interrupted file.  As such, it
-    is usually best to avoid combining this with [`--inplace`](#opt) unless you
-    have implemented manual steps to handle any interrupted in-progress files.
+    CAUTION: avoid this option together with [`--inplace`](#opt).  A transfer
+    that is interrupted leaves a partial file with a very recent modification
+    time.  The next run probably skips that file because it is newer than the
+    source and you have to repair it yourself.
 
 0.  `--update-links`
 
@@ -2045,19 +2019,22 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--stream-size=SIZE`
 
-    Require exactly `SIZE` bytes from the FIFO when using
-    [`--stream-source`](#opt). This option is mandatory in that mode. It
-    accepts the units described in [`--max-size`](#opt). A size of 0 still
-    requires a writer to open the FIFO and close it without writing data.
-    Rsync attempts to read one byte past this length to detect excess input.
+    The exact amount of data that [`--stream-source`](#opt) has to read from the
+    FIFO. You must give it with that option. SIZE has the same form as in
+    [`--max-size`](#opt).
+
+    Rsync tries to read one more byte to find out if there is too much data.
+    With a size of 0, a program still has to open the FIFO and close it without
+    writing anything.
 
 0.  `--stream-timeout=SECONDS`
 
-    Bound each wait for data or EOF from the FIFO when using
-    [`--stream-source`](#opt). This includes waiting for the first writer
-    and waiting for EOF after the declared byte count. The value must be an
-    integer from 1 to 2147483. The default is 30 seconds. This option does not bound
-    the total duration of the local copy and cannot be combined with
+    How long [`--stream-source`](#opt) waits each time for more data from the
+    FIFO. This includes the wait for a program to open the FIFO and the wait for
+    it to close the FIFO after the last byte. The value is a whole number from 1
+    to 2147483 and the default is 30.
+
+    This does not limit the time of the whole copy. It cannot be combined with
     [`--timeout`](#opt), [`--stop-after`](#opt) or [`--stop-at`](#opt).
 
 0.  `--times`, `-t`
@@ -2310,22 +2287,19 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--one-file-system`, `-x`
 
-    This tells rsync to avoid crossing a filesystem boundary when recursing.
-    This does not limit the user's ability to specify items to copy from
-    multiple filesystems, just rsync's recursion through the hierarchy of each
-    directory that the user specified, and also the analogous recursion on the
-    receiving side during deletion.  Also keep in mind that rsync treats a
-    "bind" mount to the same device as being on the same filesystem.
+    Do not go into directories on another filesystem.  This applies to each
+    source directory and to deletions on the receiving side.  You can still name
+    sources on several filesystems.  A "bind" mount of the same device counts as
+    the same filesystem.
 
-    If this option is repeated, rsync omits all mount-point directories from
-    the copy.  Otherwise, it includes an empty directory at each mount-point it
-    encounters (using the attributes of the mounted directory because those of
-    the underlying mount-point directory are inaccessible).
+    Rsync creates an empty directory for each mount point that it finds.  It
+    gets the attributes of the mounted directory because rsync cannot see those
+    of the directory below it.  Use the option twice to leave out mount points
+    completely.
 
-    If rsync has been told to collapse symlinks (via [`--copy-links`](#opt) or
-    [`--copy-unsafe-links`](#opt)), a symlink to a directory on another device
-    is treated like a mount-point.  Symlinks to non-directories are unaffected
-    by this option.
+    With [`--copy-links`](#opt) or [`--copy-unsafe-links`](#opt), a symlink to a
+    directory on another filesystem counts as a mount point.  Symlinks to
+    anything else are not affected.
 
 0.  `--ignore-non-existing`, `--existing`
 
@@ -2364,14 +2338,11 @@ option and the path.  Your shell might not expand the tilde otherwise.
     This option is a [TRANSFER RULE](#TRANSFER_RULES), so don't expect any
     exclude side effects.
 
-    This option can be useful for those doing backups using the
-    [`--link-dest`](#opt) option when they need to continue a backup run that
-    got interrupted.  Since a [`--link-dest`](#opt) run is copied into a new
-    directory hierarchy (when it is used properly), using [`--ignore-existing`](#opt)
-    will ensure that the already-handled files don't get tweaked (which avoids
-    a change in permissions on the hard-linked files).  This does mean that
-    this option is only looking at the existing files in the destination
-    hierarchy itself.
+    Use this option to continue a [`--link-dest`](#opt) backup that was
+    interrupted.  Rsync then leaves the files alone that the first run already
+    put in the new directory.  Without it, rsync could change the permissions of
+    files that are hard linked to an older backup.  Files that are only in the
+    [`--link-dest`](#opt) directory do not count as existing.
 
     When [`--info=skip2`](#opt) is used rsync will output "FILENAME exists
     (INFO)" messages where the INFO indicates one of "type change", "sum
@@ -2587,55 +2558,50 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--max-size=SIZE`
 
-    This tells rsync to avoid transferring any file that is larger than the
-    specified SIZE.  A numeric value can be suffixed with a string to indicate
-    the numeric units or left unqualified to specify bytes, and the numeric
-    value can have a fractional part, such as `--max-size=1.5m`.
+    This tells rsync to avoid transferring any file that is larger than SIZE.
+    See [`--min-size`](#opt) to skip small files.
 
-    A period always denotes the decimal point. The locale's decimal separator
-    is also accepted. Rsync scales the number to bytes and rounds down before
-    applying a final `+1` or `-1`.
+    SIZE is a number with an optional unit.  Without one, it is in bytes.  Upper
+    and lower case mean the same:
+
+    - `K`, `M`, `G`, `T` and `P` are multiples of 1024.  `KiB`, `MiB`, `GiB`,
+      `TiB` and `PiB` mean the same.
+    - `KB`, `MB`, `GB`, `TB` and `PB` are multiples of 1000.
+    - `B` stands for bytes.
+
+    The number can have a fraction, such as `--max-size=1.5m`.  Use a period or
+    the decimal separator of your locale.
+
+    Add `+1` or `-1` at the end to change the size by one byte.  Rsync does this
+    after it has rounded the size down to whole bytes.  For example,
+    `--max-size=1.5mb-1` is 1499999 bytes and `--max-size=2g+1` is 2147483649
+    bytes.  The largest possible value is usually `8192P-1`.
 
     This option is a [TRANSFER RULE](#TRANSFER_RULES), so don't expect any
     exclude side effects.
 
-    The first letter of a units string can be `B` (bytes), `K` (kilo), `M`
-    (mega), `G` (giga), `T` (tera), or `P` (peta).  If the string is a single
-    char or has "ib" added to it (e.g. "G" or "GiB") then the units are
-    multiples of 1024.  If you use a two-letter suffix that ends with a "B"
-    (e.g. "kb") then you get units that are multiples of 1000.  The string's
-    letters can be any mix of upper and lower-case that you want to use.
-
-    Finally, if the string ends with either "+1" or "-1", it is offset by one
-    byte in the indicated direction.  The largest possible value is usually
-    `8192P-1`.
-
-    Examples: `--max-size=1.5mb-1` is 1499999 bytes, and `--max-size=2g+1` is
-    2147483649 bytes.
-
-    See [`--min-size`](#opt) to skip small files.
-
 0.  `--file-transfer-budget=SIZE`
 
-    Limit the sum of the full lengths of regular files admitted for data
-    transfer in a local copy. The size syntax is the same as for
-    [`--max-size`](#opt). This counts logical file lengths, not socket
-    traffic, bytes written or unmatched delta data. Unchanged files do
-    not count and a retry of an admitted file is not charged again.
+    Stop a local copy before the files that it transfers add up to more than
+    SIZE.  SIZE has the same form as in [`--max-size`](#opt).
 
-    Files that fit exactly are admitted. A zero budget can admit empty
-    files. At the first file that does not fit, rsync leaves that entry
-    alone, stops scheduling new entries and gives exit status 23 after
-    handling work already admitted. Directories entered before refusal
-    still receive their final metadata. Later directories are not created
-    or replaced. Directory or metadata changes already made are not rolled back.
-    A dry run applies the same budget to its proposed file transfers.
-    Admission is accounted for even if a file later fails to transfer.
+    At the first file that no longer fits, rsync stops looking at further files,
+    finishes the transfers it has already started and exits with code 23. It
+    does not create any later directories. Changes that it has already made stay
+    and the directories it has already entered still get their final attributes.
 
-    Use ordinary temporary-file transfers. This option does not combine with
-    deletion, [`--remove-source-files`](#opt), [`--list-only`](#opt),
-    [`--backup`](#opt), [`--inplace`](#opt), [`--partial`](#opt),
-    [`--temp-dir`](#opt),
+    Rsync counts the files like this:
+
+    - A file counts with its full size, even if only part of it changed.
+    - Unchanged files do not count.
+    - A file counts even if its transfer fails. A second try does not count
+      again.
+    - Empty files always fit, even with a SIZE of 0.
+    - A dry run counts the files that it would transfer.
+
+    This option cannot be combined with deletion,
+    [`--remove-source-files`](#opt), [`--list-only`](#opt), [`--backup`](#opt),
+    [`--inplace`](#opt), [`--partial`](#opt), [`--temp-dir`](#opt),
     [`--compare-dest`](#opt) and its variants, [`--fuzzy`](#opt),
     [`--fuzzy-tree`](#opt), [`--copy-devices`](#opt), [`--hard-links`](#opt),
     [`--stream-source`](#opt), [batch mode](#BATCH_MODE) or
@@ -2951,78 +2917,62 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--files-from=FILE`
 
-    Using this option tells rsync to read the exact list of files to transfer
-    from FILE (or standard input if FILE is '`-`').  It also
-    tweaks the default behavior of rsync to make transferring just the
-    specified files and directories easier:
+    Read the list of files to transfer from FILE or from standard input if FILE
+    is '`-`'.  This also changes some defaults:
 
-    - The [`--relative`](#opt) (`-R`) option is implied, which preserves the
-      path information that is specified for each item in the file (use
-      `--no-relative` or `--no-R` if you want to turn that off).
-    - The [`--dirs`](#opt) (`-d`) option is implied, which will create
-      directories specified in the list on the destination rather than noisily
-      skipping them (use `--no-dirs` or `--no-d` if you want to turn that off).
-    - The [`--archive`](#opt) (`-a`) option's behavior does not imply
-      [`--recursive`](#opt) (`-r`), so specify it explicitly, if you want it.
-    - These side-effects change the default state of rsync, so the position of
-      the `--files-from` option on the command-line has no bearing on how other
-      options are parsed (e.g. [`-a`](#opt) works the same before or after
-      `--files-from`, as does `--no-R` and all other options).
+    - [`--relative`](#opt) (`-R`) is on and keeps the path of each entry.  Use
+      `--no-relative` (`--no-R`) to turn it off.
+    - [`--dirs`](#opt) (`-d`) is on and creates the directories in the list
+      instead of skipping them with a message.  Use `--no-dirs` (`--no-d`) to
+      turn it off.
+    - [`--archive`](#opt) (`-a`) does not turn on [`--recursive`](#opt) (`-r`).
+      Add that yourself if you want it.
+
+    It does not matter where you put `--files-from` on the command line.  For
+    example, [`-a`](#opt) and `--no-R` work the same before and after it.
 
     With one source argument and no destination, rsync lists the selected
     source entries instead of copying them.
 
-    Listing individual files with `--files-from` does not make unlisted
-    siblings eligible for deletion.  The [`--delete`](#opt) option only removes
-    entries from directories whose complete contents are being synchronised,
-    so list the directory itself and enable recursion if that deletion scope is
-    intended.
+    [`--delete`](#opt) does not remove a file just because it is not in the
+    list.  It only works in directories that rsync copies as a whole.  If you
+    want that, list the directory itself and use [`--recursive`](#opt).
 
-    The filenames that are read from the FILE are all relative to the source
-    directory: any leading slash is removed, and ".." components are resolved away so
-    an entry cannot rise above the source directory -- e.g. "../foo" is taken as "foo"
-    within the source directory.  An entry that still contains an active ".." after
-    that resolution (one that cannot be collapsed) is rejected with an error.
-    Blank entries are ignored, as are whole-entry comments that start with '`;`'
-    or '`#`'.  For example, take this command:
+    All the names in FILE are relative to the source directory.  Rsync removes a
+    leading slash and any ".." that would lead above the source directory.  For
+    example, "../foo" means "foo" in the source directory.  If a ".." cannot be
+    removed, rsync reports an error.  It ignores empty lines and lines that
+    start with '`;`' or '`#`'.
+
+    For example, take this command:
 
     >     rsync -a --files-from=/tmp/foo /usr remote:/backup
 
-    If /tmp/foo contains the string "bin" (or even "/bin"), the /usr/bin
-    directory will be created as /backup/bin on the remote host.  If it
-    contains "bin/" (note the trailing slash), the immediate contents of the
-    directory would also be sent, without needing to be explicitly mentioned in
-    the file.  In both cases, if the
-    [`-r`](#opt) option was enabled, that directory's entire hierarchy would also be
-    transferred (keep in mind that [`-r`](#opt) needs to be specified
-    explicitly with `--files-from` because [`-a`](#opt) does not imply it).
-    The [`--relative`](#opt) (`-R`) option, implied by `--files-from`, preserves
-    the path from each list entry in the destination. It does not prepend the
-    source directory path (`/usr` in this example).
+    The effect depends on what /tmp/foo contains:
 
-    In addition, the `--files-from` file can be read from the remote host
-    instead of the local host if you specify a "host:" in front of the file
-    (the host must match one end of the transfer).  As a short-cut, you can
-    specify just a prefix of ":" to mean "use the remote end of the transfer".
-    For example:
+    - "bin" or "/bin" creates the directory /backup/bin on the remote host.
+    - "bin/" with a trailing slash also copies the files that are directly in
+      that directory.
+
+    To copy everything below the directory in either case, add [`-r`](#opt).
+    Here [`-a`](#opt) does not imply it.  The destination gets the path from the
+    list but not the path of the source directory (`/usr` in this example).
+
+    Rsync can also read the list from the remote host of the transfer.  Put ":"
+    or the full "host:" in front of the name.  This example reads
+    /path/file-list on the host "src":
 
     >     rsync -a --files-from=:/path/file-list src:/ /tmp/copy
 
-    This would copy all the files specified in the /path/file-list file that
-    was located on the remote "src" host.  If a local FILE has a colon in its
-    name, put `./` in front of it.
+    If a local FILE has a colon in its name, put `./` in front of it.
 
     If the [`--iconv`](#opt) and [`--secluded-args`](#opt) options are specified
     and the `--files-from` filenames are being sent from one host to another,
     the filenames will be translated from the sending host's charset to the
     receiving host's charset.
 
-    NOTE: sorting the list of files in the `--files-from` input helps rsync to
-    be more efficient, as it will avoid re-visiting the path elements that are
-    shared between adjacent entries.  If the input is not sorted, some path
-    elements (implied directories) may end up being scanned multiple times, and
-    rsync will eventually unduplicate them after they get turned into file-list
-    elements.
+    NOTE: sort the list to make rsync faster.  Otherwise it can look at the same
+    parent directories several times.
 
 0.  `--from0`, `-0`
 
@@ -3719,15 +3669,16 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--skip-dir-with=FILE`
 
-    In a recursive local copy with one source directory, omit a directory
-    and its contents if it contains a regular file with the given basename.
-    The source directory itself can be omitted even when it ends in a slash.
-    A symlink or directory with the marker name does not count as a marker.
-    An error checking the marker is reported rather than treated as absence.
+    Skip every directory that has a regular file named FILE in it, together with
+    everything below that directory. This can also skip the source directory
+    itself, even when its name ends in a slash.
 
-    The marker name cannot contain a slash, backslash or colon. This is a
-    filename test, not a test of the marker's contents. The option cannot be
-    used with [`--delete`](#opt), [`--delete-missing-args`](#opt),
+    Only the name of the file matters and not what is in it. The name cannot
+    contain a slash, backslash or colon. A symlink or directory with that name
+    does not count. If rsync cannot check for the file, it reports an error.
+
+    This option only works in a recursive local copy with one source directory.
+    It cannot be used with [`--delete`](#opt), [`--delete-missing-args`](#opt),
     [`--force`](#opt), [`--relative`](#opt), [`--files-from`](#opt),
     [`--remote-option`](#opt) or [batch mode](#BATCH_MODE).
 
@@ -4304,38 +4255,28 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--prune-empty-dirs`, `-m`
 
-    This option tells the receiving rsync to get rid of empty directories from
-    the file-list, including nested directories that have no non-directory
-    children.  This is useful for avoiding the creation of a bunch of useless
-    directories when the sending rsync is recursively scanning a hierarchy of
-    files using include/exclude/filter rules.
+    Leave out directories that are empty or only have empty directories in them.
+    This is useful if your filter rules skip most of the files in a tree.  You
+    can still get empty directories if you use [TRANSFER RULES](#).
 
-    This option can still leave empty directories on the receiving side if you
-    make use of [TRANSFER RULES](#).
+    With [`--delete`](#opt), rsync also deletes these directories from the
+    receiving side.  An exclude rule can prevent that because it protects files
+    on the receiving side from deletion.  See the perishable modifier under
+    [FILTER RULE MODIFIERS](#) for how to avoid this.
 
-    Because the file-list is actually being pruned, this option also affects
-    what directories get deleted when a delete is active.  However, keep in
-    mind that excluded files and directories can prevent existing items from
-    being deleted due to an exclude both hiding source files and protecting
-    destination files.  See the perishable option under [FILTER RULE
-    MODIFIERS](#) for how to avoid this.
-
-    You can prevent the pruning of certain empty directories from the file-list
-    by using a global "protect" filter.  For instance, this option would ensure
-    that the directory "emptydir" was kept in the file-list:
+    To keep a certain empty directory, add a "protect" rule for it:
 
     >     --filter 'protect emptydir/'
 
-    Here's an example that copies all .pdf files in a hierarchy, only creating
-    the necessary destination directories to hold the .pdf files, and ensures
-    that any superfluous files and directories in the destination are removed
-    (note the hide filter of non-directories being used instead of an exclude):
+    This example copies all the .pdf files in a tree.  It only creates the
+    directories that they need and deletes everything else from the destination:
 
     >     rsync -avm --del --include='*.pdf' -f 'hide,! */' src/ dest
 
-    If you didn't want to remove superfluous destination files, the more
-    time-honored options of `--include='*/' --exclude='*'` would work
-    fine in place of the hide-filter (if that is more natural to you).
+    The hide rule applies to everything that is not a directory.  An exclude
+    rule would also protect the other files in the destination from deletion.
+    If that is what you want, use `--include='*/' --exclude='*'` instead of the
+    hide rule.
 
 0.  `--progress`
 
