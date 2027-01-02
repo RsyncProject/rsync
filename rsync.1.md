@@ -766,32 +766,28 @@ option and the path.  Your shell might not expand the tilde otherwise.
     being skipped and slightly more information at the end.  More than two `-v`
     options should only be used if you are debugging rsync.
 
-    The end-of-run summary tells you the number of bytes sent to the remote
-    rsync (which is the receiving side on a local copy), the number of bytes
-    received from the remote host, and the average bytes per second of the
-    transferred data computed over the entire length of the rsync run. The
-    second line shows the total size (in bytes), which is the sum of all the
-    file sizes that rsync considered transferring.  It also shows a "speedup"
-    value, which is a ratio of the total file size divided by the sum of the
-    sent and received bytes (which is really just a feel-good bigger-is-better
-    number).  Note that these byte values can be made more (or less)
-    human-readable by using the [`--human-readable`](#opt) (or
-    `--no-human-readable`) options.
+    The summary at the end has two lines:
 
-    The `-v` option is equivalent to the setting of groups
-    of [`--info`](#opt) and [`--debug`](#opt) options.  You can choose to use
-    these newer options in addition to, or in place of using `--verbose`, as
-    any fine-grained settings override the implied settings of `-v`.  Both
-    [`--info`](#opt) and [`--debug`](#opt) have help texts available that
-    tells you exactly what flags are set for each increase in verbosity
-    (use `--info=help` or `--debug=help` to see them).
+    - The first line shows the bytes sent to the remote rsync, the bytes
+      received from it and the average number of bytes per second over the whole
+      run.  In a local copy, the receiving side counts as the remote one.
+    - The second line shows the total size of all the files that rsync looked at
+      and the "speedup".  This is the total size divided by the bytes sent and
+      received.  It is really just a feel-good bigger-is-better number.
 
-    However, do keep in mind that a daemon's
-    [`max verbosity`](rsyncd.conf.5#max_verbosity) setting will limit how high the
-    various individual flags can be set on the daemon side.  For instance, if
-    the max is 2, then any info and/or debug flag that is set to a higher value
-    than what would be set by `-vv` will be downgraded to the `-vv` level in the
-    daemon's logging.
+    Use [`--human-readable`](#opt) or `--no-human-readable` to change how the
+    numbers look.
+
+    The `-v` option stands for a group of [`--info`](#opt) and
+    [`--debug`](#opt) flags.  Use those options with `-v` or instead of it for
+    finer control.  A flag that you set yourself overrides the one that `-v`
+    sets.  Run `rsync --info=help` or `rsync --debug=help` to see which flags
+    each `-v` adds.
+
+    A daemon limits the level with its
+    [`max verbosity`](rsyncd.conf.5#max_verbosity) setting.  If that is 2, a
+    flag that is higher than `-vv` would set it is lowered to that level on the
+    daemon side.
 
 0.  `--info=FLAGS`
 
@@ -810,10 +806,8 @@ option and the path.  Your shell might not expand the tilde otherwise.
     and [`--itemize-changes`](#opt) (`-i`) options.  See those options for more
     information on what is output and when.
 
-    This option was added to 3.1.0 (released September 2013),
-    so an older rsync on the server side might
-    reject your attempts at fine-grained control.
-    See also the "`max verbosity`" caveat above when dealing with a daemon.
+    A remote rsync that is older than 3.1.0 (September 2013) might refuse this
+    option.  A daemon can limit the levels (see [`--verbose`](#opt)).
 
 0.  `--debug=FLAGS`
 
@@ -842,39 +836,29 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--stderr=errors|all|client`
 
-    This option controls which processes output to stderr, and whether
-    info messages are output to stderr rather than stdout.
-    The mode strings can be abbreviated down as far as a single letter.
-    The 3 possible choices are:
+    Choose how the messages of the rsync processes get to you.  You can shorten
+    each mode to its first letter:
 
-    - `errors` - (the default) causes all the rsync processes to send
-      errors directly to stderr, even if the process is on the remote side of
-      the transfer.  Info messages are sent to the client side via the protocol
-      stream.  If stderr is not available (i.e. when directly connecting with a
-      daemon via a socket) errors fall back to being sent via the protocol
-      stream.
+    - `errors` is the default.  Every process writes its errors directly to
+      stderr, even on the remote side.  Other messages go to the client together
+      with the data of the transfer.  Errors take that way too if there is no
+      stderr, such as when you connect directly to a daemon.
 
-    - `all` - causes all rsync messages (info and error) to be written
-      directly to stderr from all (possible) processes.  This causes stderr to
-      become line-buffered (instead of unbuffered) and eliminates the ability to
-      divide up the info and error messages by file handle.  For those doing
-      debugging or using several levels of verbosity, this option can help to
-      avoid clogging up the transfer stream (which should prevent any chance of
-      a deadlock bug hanging things up).  It also allows [`--debug`](#opt) to
-      enable some extra I/O related messages.
+    - `all` makes every process that can do so write all its messages directly
+      to stderr.  You can then no longer separate errors from other messages.
+      Use it for debugging or with several `-v` options because the messages do
+      not get in the way of the transfer.  [`--debug`](#opt) can also show some
+      extra messages about I/O then.  Stderr is line-buffered in this mode.
 
-    - `client` - causes all rsync messages to be sent to the client side
-      via the protocol stream.  One client process outputs all messages, with
-      errors on stderr and info messages on stdout.  This **was** the default
-      in older rsync versions, but can cause error delays when a lot of
-      transfer data is ahead of the messages.  If you're pushing files to an
-      older rsync, you may want to use `--stderr=all` since that idiom has
-      been around for several releases.
+    - `client` sends all messages to the client together with the data.  One
+      client process prints errors on stderr and the rest on stdout.  An error
+      can appear late if there is a lot of data in front of it.  This was the
+      default in older versions.  Use `--stderr=all` if you push files to an
+      older rsync and want to avoid that.
 
-    Rsync also accepts the old `--msgs2stderr` and `--no-msgs2stderr`
-    options, equivalent to the `all` and `client` settings,
-    respectively, and uses them when forwarding non-default settings
-    to the remote side, in case the remote rsync is an older version.
+    The old options `--msgs2stderr` and `--no-msgs2stderr` mean the same as
+    `all` and `client`.  Rsync sends those to the remote side because an older
+    version does not know this option.
 
 0.  `--quiet`, `-q`
 
@@ -885,13 +869,13 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--no-motd`
 
-    This option affects the information that is output by the client at the
-    start of a daemon transfer.  This suppresses the message-of-the-day (MOTD)
-    text, but it also affects the list of modules that the daemon sends in
-    response to the "rsync host::" request (due to a limitation in the rsync
-    protocol), so omit this option if you want to request the list of modules
-    from the daemon.  The daemon reads the message from its
+    Do not show the message of the day (MOTD) that a daemon sends at the start
+    of a transfer.  The daemon reads it from its
     [`motd file`](rsyncd.conf.5#motd_file).
+
+    Because of a limit in the rsync protocol, this also hides the list of
+    modules that "rsync host::" asks for.  Leave out this option when you want
+    that list.
 
 0.  `--ignore-times`, `-I`
 
@@ -2227,15 +2211,18 @@ option and the path.  Your shell might not expand the tilde otherwise.
     [`--itemize-changes`](#opt) (`-i`) options to see what an rsync command is
     going to do before one actually runs it.
 
-    The output of [`--itemize-changes`](#opt) is supposed to be exactly the
-    same on a dry run and a subsequent real run (barring external changes to
-    the source or destination
-    and system call failures); if it isn't, that's a bug.  Other output should
-    be mostly unchanged, but may differ in some areas.  Notably, a dry run does
-    not send the actual data for file transfers, so [`--progress`](#opt) has no
-    effect, the "bytes sent", "bytes received", "literal data", and "matched
-    data" statistics are too small, and the "speedup" value is equivalent to a
-    run where no file transfers were needed.
+    The output of [`--itemize-changes`](#opt) should be exactly the same as that
+    of a real run right after it.  If it differs and nothing else changed the
+    files or failed in between, that is a bug.
+
+    Some of the other output differs because a dry run does not send the data of
+    the files:
+
+    - [`--progress`](#opt) has no effect.
+    - The "bytes sent", "bytes received", "literal data" and "matched data"
+      statistics are too small.
+    - The "speedup" value is that of a run that did not need to transfer any
+      files.
 
 0.  `--whole-file`, `-W`
 
@@ -3994,30 +3981,22 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--out-format=FORMAT`
 
-    This allows you to specify exactly what the rsync client outputs to the
-    user on a per-update basis.  The format is a text string containing
-    embedded single-character escape sequences prefixed with a percent (%)
-    character.  A default format of "%n%L" is assumed if either
-    [`--info=name`](#opt) or [`-v`](#opt) is specified (this tells you just the
-    name of the file and, if the item is a link, where it points).  For a full
-    list of the possible escape characters, see the [`log
-    format`](rsyncd.conf.5#log_format) setting in the rsyncd.conf manpage.
+    Choose what the client prints for each item that it updates.  FORMAT is text
+    with escapes that start with a percent sign (%).  See the
+    [`log format`](rsyncd.conf.5#log_format) setting in the rsyncd.conf manpage
+    for the full list.  With [`-v`](#opt) or [`--info=name`](#opt) the default
+    is "%n%L".  This prints the name and, for a link, where it points.
 
-    Specifying the `--out-format` option implies the [`--info=name`](#opt)
-    option, which will mention each file, directory, etc. that gets updated in a
-    significant way (a transferred file, a recreated symlink/device, or a
-    touched directory).  In addition, if the itemize-changes escape (%i) is
-    included in the string (e.g. if the [`--itemize-changes`](#opt) option was
-    used), the logging of names increases to mention any item that is changed
-    in any way.  See the
-    [`--itemize-changes`](#opt) option for a description of the output of "%i".
+    This option turns on [`--info=name`](#opt).  Rsync then mentions each
+    transferred file, each symlink or device that it creates again and each
+    directory that it touches.  If FORMAT contains "%i", rsync mentions every
+    item that changes in any way.  See [`--itemize-changes`](#opt) for what "%i"
+    prints.
 
-    Rsync will output the out-format string prior to a file's transfer unless
-    one of the transfer-statistic escapes is requested, in which case the
-    logging is done at the end of the file's transfer.  When this late logging
-    is in effect and [`--progress`](#opt) is also specified, rsync will also
-    output the name of the file being transferred prior to its progress
-    information (followed, of course, by the out-format output).
+    Rsync normally prints the line before it transfers a file.  If FORMAT has an
+    escape for transfer statistics, rsync prints it after the transfer.  With
+    [`--progress`](#opt), it then also prints the name before the progress
+    information.
 
 0.  `--log-file=FILE`
 
@@ -4068,11 +4047,10 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--stats`
 
-    This tells rsync to print a verbose set of statistics on the file transfer,
-    allowing you to tell how effective rsync's delta-transfer algorithm is for
-    your data.  This option is equivalent to [`--info=stats2`](#opt) if
-    combined with 0 or 1 [`-v`](#opt) options, or [`--info=stats3`](#opt) if
-    combined with 2 or more [`-v`](#opt) options.
+    Print detailed statistics about the transfer.  They show how well the
+    delta-transfer algorithm works for your data.  This is the same as
+    [`--info=stats2`](#opt) or, with two or more [`-v`](#opt) options,
+    [`--info=stats3`](#opt).
 
     The current statistics are as follows:
 
@@ -4091,12 +4069,11 @@ option and the path.  Your shell might not expand the tilde otherwise.
       Note that this line is only output if deletions are in effect, and only
       if the negotiated protocol is at least 31 (the default when both sides
       are 3.1.0, September 2013, or newer).
-    - `Number of 4 KiB logical blocks touched` is the number of unique 4 KiB
-      logical file regions covered by rsync's own write operations. This metric
-      decouples network payload from the scope of local file modifications.
-      For example, a small amount of *Literal data* can result in a massive
-      number of touched blocks if the modifications are highly scattered
-      across a file, especially when using [`--inplace`](#opt).
+    - `Number of 4 KiB logical blocks touched` is the number of different 4 KiB
+      blocks of files that rsync wrote to. It shows how much of the files was
+      written and not how much data was sent. For example, a small amount of
+      *Literal data* can touch a great many blocks if the changes are spread
+      over a file, especially with [`--inplace`](#opt).
     - `Number of regular files transferred` is the count of normal files that
       were updated via rsync's delta-transfer algorithm, which does not include
       directories, symlinks, etc.
@@ -4140,32 +4117,24 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--human-readable`, `-h`
 
-    Output numbers in a more human-readable format.  There are 3 possible levels:
+    Print numbers in a form that is easier to read.  For a file of 1234567
+    bytes, the levels look like this if your locale uses a period as the decimal
+    point:
 
-    1. output numbers with a separator between each set of 3 digits (either a
-       comma or a period, depending on if the decimal point is represented by a
-       period or a comma).
-    2. output numbers in units of 1000 (with a character suffix for larger
-       units -- see below).
-    3. output numbers in units of 1024.
+    - Level 0 prints only digits: 1234567
+    - Level 1 puts a separator after every 3 digits: 1,234,567
+    - Level 2 uses units of 1000: 1.23M
+    - Level 3 uses units of 1024 and adds an `i`: 1.18Mi
 
-    The default is human-readable level 1.  Each `-h` option increases the
-    level by one.  You can take the level down to 0 (to output numbers as pure
-    digits) by specifying the `--no-human-readable` (`--no-h`) option.  Progress
-    rates are an exception: the default and `-h` use level 2, `--no-h` uses
-    level 0 and `-hh` uses level 3.
+    The default is level 1.  Each `-h` raises the level by one and
+    `--no-human-readable` (`--no-h`) sets it to 0.  Progress rates are an
+    exception: the default and `-h` use level 2, `--no-h` uses level 0 and `-hh`
+    uses level 3.
 
-    The unit letters that are appended in levels 2 and 3 are: `K` (kilo), `M`
-    (mega), `G` (giga), `T` (tera), `P` (peta) or `E` (exa). For example, a
-    1234567-byte file would output as 1.23M in level-2 (assuming that a
-    period is your local decimal point). Dynamic precision is applied, so the
-    three most-significant digits are shown (for example: 3.45M -> 46.7M ->
-    523M -> 1.24G -> ...).
-    Additionally an `i` is appended in level-3 to indicate the binary base.
-    The same file would output as 1.18Mi in level-3.
-    Counts, such as the number of files, never get a unit suffix: in levels 2
-    and 3 they are shown as in level 1 (for example: 523,297,101 files to
-    consider).
+    The units are `K`, `M`, `G`, `T`, `P` and `E`. A number with a unit is
+    rounded to three digits, such as 3.45M, 46.7M, 523M and 1.24G. Counts, such
+    as the number of files, never get a unit. Levels 2 and 3 print them as in
+    level 1.
 
     The [`--list-only`](#opt) option uses these levels in a slightly different
     way.
@@ -4370,143 +4339,122 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--progress`
 
-    This option tells rsync to print information showing the progress of the
-    transfer.  This gives a bored user something to watch.  With a modern rsync
-    this is the same as specifying [`--info=flist2,name,progress`](#opt), but
-    any user-supplied settings for those info flags takes precedence (e.g.
-    [`--info=flist0 --progress`](#opt)).  For the progress of the whole transfer,
-    use [`--info=progress2`](#opt) instead.  The [`-P`](#opt) option describes its
-    output.
+    Show the progress of each file.  This gives a bored user something to watch.
+    It is the same as [`--info=flist2,name,progress`](#opt) but your own
+    settings for those flags win, as in [`--info=flist0 --progress`](#opt).  For
+    the progress of the whole transfer, use [`--info=progress2`](#opt) instead.
+    The [`-P`](#opt) option describes its output.
 
     While rsync is transferring a regular file, it updates a progress line that
     looks like this:
 
     >     782,448B  63%    113KB/s    0:00:04
 
-    In this example, the receiver has reconstructed 782,448 bytes or 63% of the
-    sender's file, which is being reconstructed at a rate of 113 kilobytes
-    per second, and the transfer will finish in 4 seconds if the current rate
-    is maintained until the end.
+    In this example, the receiver has 782,448 bytes or 63% of the file.  The
+    rate is 113 kilobytes per second and the rest takes 4 seconds if the rate
+    stays the same.
 
-    Progress rates are scaled in decimal units by default.  `--no-h` keeps the
-    rate in bytes per second, while `-hh` uses binary units such as `KiB/s` and
-    `MiB/s`.
+    The rate uses units of 1000 by default.  `--no-h` shows it in bytes per
+    second and `-hh` uses units of 1024 such as `KiB/s` and `MiB/s`.
 
-    These statistics can be misleading if rsync's delta-transfer algorithm is
-    in use.  For example, if the sender's file consists of the basis file
-    followed by additional data, the reported rate will probably drop
-    dramatically when the receiver gets to the literal data, and the transfer
-    will probably take much longer to finish than the receiver estimated as it
-    was finishing the matched part of the file.
+    These numbers can be misleading when rsync only sends the changes of a file.
+    For example, if a file got new data at its end, rsync goes through the old
+    part quickly.  The rate drops when it gets to the new data and the transfer
+    takes much longer than the estimate.
 
-    When the file transfer finishes, rsync replaces the progress line with a
-    summary line that looks like this:
+    When the file is complete, rsync replaces the progress line with a summary
+    line that looks like this:
 
     >     1,238,099B 100%    150KB/s    0:00:08  (xfr#5, to-chk=169/396)
 
-    In this example, the file was 1,238,099 bytes long in total, the average
-    rate of transfer for the whole file was 150 kilobytes per second over the
-    8 seconds that it took to complete, it was the 5th transfer of a
-    regular file during the current rsync session, and there are 169 more files
-    for the receiver to check (to see if they are up-to-date or not) remaining
-    out of the 396 total files in the file-list.
+    This line tells you that:
 
-    In an incremental recursion scan, rsync won't know the total number of
-    files in the file-list until it reaches the ends of the scan, but since it
-    starts to transfer files during the scan, it will display a line with the
-    text "ir-chk" (for incremental recursion check) instead of "to-chk" until
-    the point that it knows the full size of the list, at which point it will
-    switch to using "to-chk".  Thus, seeing "ir-chk" lets you know that the
-    total count of files in the file list is still going to increase (and each
-    time it does, the count of files left to check will increase by the number
-    of the files added to the list).
+    - The file has 1,238,099 bytes.
+    - It took 8 seconds at an average of 150 kilobytes per second.
+    - It is the 5th regular file that rsync transferred in this run.
+    - The receiver still has to check 169 of the 396 files in the file list.
+
+    With incremental recursion, rsync starts to transfer files before it knows
+    how many there are.  Until then it shows "ir-chk" (for incremental recursion
+    check) instead of "to-chk".  Both numbers can still go up as long as you see
+    "ir-chk".
 
 0.  `-P`
 
-    The `-P` option is equivalent to "[`--partial`](#opt)
-    [`--progress`](#opt)".  Its purpose is to make it much easier to specify
-    these two options for a long transfer that may be interrupted.
+    The same as [`--partial`](#opt) [`--progress`](#opt).  Use it for a long
+    transfer that might be interrupted.
 
-    There is also a [`--info=progress2`](#opt) option that outputs statistics
-    based on the whole transfer, rather than individual files.  Use this flag
-    without outputting a filename (e.g. avoid `-v` or specify
-    [`--info=name0`](#opt)) if you want to see how the transfer is doing
-    without scrolling the screen with a lot of names. (You don't need to
-    specify the [`--progress`](#opt) option in order to use
-    [`--info=progress2`](#opt).)
+    For the progress of the whole transfer, use [`--info=progress2`](#opt).  It
+    does not need [`--progress`](#opt).  Leave out `-v` or add
+    [`--info=name0`](#opt) if you do not want to see the names of the files.
 
-    The percentage compares the size of the files transferred so far with the
-    size of the files in the transfer.  Both are full file sizes, not the
-    amount of data sent.  When the whole file list is known before the
-    transfer starts (see [`--no-inc-recursive`](#opt)), a file that needed no
-    transfer is taken out of that total once rsync starts transferring a later
-    file, or once it reaches the end of the list.  Such a file is still in the
-    total while it lies ahead of the current transfer, so the percentage can
-    understate progress and it moves straight to 100% at the end if files
-    needing no transfer follow the last one transferred.  A run that transfers
-    nothing ends at 100%.  A file that has to be sent a second time is added
-    to the total again, which can make the percentage step back.
+    The percentage of [`--info=progress2`](#opt) compares the size of the files
+    that were transferred with the size of all the files in the transfer.  It
+    uses the full size of each file and not the amount of data that was sent.
+    It can be wrong in these ways:
 
-    With incremental recursion the total covers only the part of the file
-    list scanned so far. When pushing with [`--iconv`](#opt), the sender
-    cannot use its file list to infer the receiver's check order. In both
-    cases the estimate keeps files that needed no transfer. The percentage
-    can finish below 100% or exceed it after a retry.
+    - It can be too low and then jump to 100% at the end.  The total includes
+      files that need no transfer until rsync starts to transfer a later file or
+      reaches the end of the list.
+    - It can go down.  This happens if rsync has to send a file a second time
+      and adds it to the total again.
+    - It can end below 100% or go above it after a second try.  This happens
+      with incremental recursion and when you push with [`--iconv`](#opt).
+      Files that need no transfer always stay in the total then.
 
-    The time field estimates how long the remaining data transfer will take.
-    This also applies to intermediate updates with an `xfr#` suffix. In rsync
-    3.5.2, those updates showed elapsed progress time.
+    With incremental recursion, the total also only covers the part of the file
+    list that rsync has scanned so far.  Use [`--no-inc-recursive`](#opt) for a
+    better estimate.  A run that transfers nothing ends at 100%.
 
-    The estimate can change as rsync discovers more files and does not predict
-    when the process will exit. The display uses `??:??:??` when the
-    calculated time is negative or exceeds 9,999 hours. It also uses this
-    value for an ETA when data remains and the measured rate is zero.
+    The time is an estimate of how long the rest of the data will take. It can
+    change as rsync finds more files and does not tell you when rsync will exit.
+    It shows `??:??:??` if the estimate is negative or above 9,999 hours or if
+    the rate is zero while there is still data to send. In rsync 3.5.2, lines
+    with `xfr#` showed the elapsed time instead.
 
-    When the transfer loop finishes, rsync prints a final progress row
-    before it exits. Its time field shows elapsed progress time rather than
-    the total runtime of the process. For example:
+    The last line of a successful run shows the elapsed time of the progress
+    display and not an estimate:
 
     >     1,238,099B 100%    150KB/s    0:00:08 (xfr#5, to-chk=0/396)
 
-    Nothing in the row identifies it as final. Even `to-chk=0/N` can appear
-    on an intermediate update. After a successful run that displayed
-    progress, the last progress row is the elapsed one. A failed or
-    interrupted run can end without it. Use the exit status to determine
-    success and measure the total process runtime separately.
+    Nothing marks this line as the last one. Even `to-chk=0/N` can appear on an
+    earlier line and a run that fails or is interrupted can end without the last
+    line. Use the exit status to find out if rsync succeeded and measure the
+    total run time yourself if you need it.
 
-    Finally, you can get an instant progress report by sending rsync a signal
-    of either SIGINFO or SIGVTALRM.  On BSD systems, a SIGINFO is generated by
-    typing a Ctrl+T (Linux doesn't currently support a SIGINFO signal).  When
-    the client-side process receives one of those signals, it sets a flag to
-    output a single progress report which is output when the current file
-    transfer finishes (so it may take a little time if a big file is being
-    handled when the signal arrives).  A filename is output (if needed)
-    followed by the [`--info=progress2`](#opt) format of progress info.  If you
-    don't know which of the 3 rsync processes is the client process, it's OK to
-    signal all of them (since the non-client processes ignore the signal).
+    Send a SIGINFO or SIGVTALRM signal to rsync to get a single progress report
+    in the format of [`--info=progress2`](#opt).  On BSD systems, Ctrl+T sends
+    SIGINFO.  Linux does not have that signal.  The report appears when the
+    current file is complete and includes a filename if needed.  You can send
+    the signal to all 3 rsync processes because only the client reacts to it.
 
-    CAUTION: sending SIGVTALRM to an older rsync (pre-3.2.0, June 2020) will kill it.
+    CAUTION: SIGVTALRM kills an rsync that is older than 3.2.0 (June 2020).
 
 0.  `--placement-log=FILE`
 
-    Create a separate event log on the receiver of a local copy or pull.
-    Give an absolute path outside the destination directory or, for a
-    single renamed file, outside its parent directory. The path must not
-    already exist. A dry run does not create the log.
+    Write the name of each transferred file to FILE as soon as the file is
+    verified and has its final name. This works on the receiver of a local copy
+    or a pull.  The normal logs do not change.
 
-    Each record is the file's final pathname relative to that directory
-    followed by one NUL byte. A record is written only after verified
-    regular-file transfer data reaches that name. With
-    [`--delay-updates`](#opt), this is after the final rename. Unchanged files,
-    metadata-only updates, links and local copies from an alternate destination
-    produce no record.  Ordinary logs are unchanged.
+    FILE must be an absolute path that does not exist yet. It must be outside
+    the destination directory or, if you copy a single file to a new name,
+    outside the directory of that file. A dry run does not create it.
 
-    A record does not promise durability or successful application of
-    all metadata. A log write failure makes rsync report a failed transfer
-    without rolling back files already installed. Consumers must ignore
-    an unterminated final record.
+    Each record is the path of a file relative to that directory followed by a
+    NUL byte. With [`--delay-updates`](#opt), rsync writes it after the final
+    rename.  There is no record for unchanged files, files where only the
+    attributes changed, links and local copies from an alternate destination.
 
-    This option requires confined temporary-file output. It does not work with
+    A program that reads FILE has to allow for these cases:
+
+    - The last record is incomplete if it does not end with a NUL byte. Ignore
+      it.
+    - A record does not mean that the data is safely on the disk or that all the
+      attributes of the file could be set.
+    - If rsync cannot write to FILE, it reports a failed transfer but keeps the
+      files that are already in place.
+
+    This option does not work with
     [`--inplace`](#opt), [`--write-devices`](#opt), [`--temp-dir`](#opt),
     [`--backup-dir`](#opt), [`--partial-dir`](#opt), [`--keep-dirlinks`](#opt),
     [`--insecure-links`](#opt), [`--confine-root`](#opt), [`--list-only`](#opt)
@@ -4543,34 +4491,28 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--list-only`
 
-    This option will cause the source files to be listed instead of
-    transferred.  This option is inferred if there is a single source argument and
-    no destination specified, so its main uses are:
+    List the source files instead of copying them.  Rsync also does this without
+    the option if you give one source and no destination.  Use the option to
+    list the files of a command that has a destination or more than one source.
+    With more than one source you also have to give a destination.
 
-    1. to turn a copy command that includes a destination argument into a
-       file-listing command, or
-    2. to be able to specify more than one source argument.  Note: be sure to
-       include the destination.
-
-    CAUTION: keep in mind that a source argument with a wild-card is expanded by the
-    shell into multiple arguments, so it is never safe to try to specify a single
-    wild-card argument to try to infer this option. A safe example is:
+    CAUTION: always give this option and a destination if the source has a
+    wildcard.  The shell turns the wildcard into several arguments and without
+    the option rsync would copy files to the last one.  This command is safe:
 
     >     rsync -av --list-only foo* dest/
 
     Add [`--recursive`](#opt) to list the contents of subdirectories too.
 
-    This option always uses an output format that looks similar to this:
+    The output looks similar to this:
 
     >     drwxrwxr-x          4,096 2022/09/30 12:53:11 support
     >     -rw-rw-r--             80 2005/01/11 10:37:37 support/Makefile
 
-    The only option that affects this output style is the
-    [`--human-readable`](#opt) (`-h`) option.  The default is to output sizes
-    as byte counts with digit separators (in a 14-character-width column).
-    Specifying at least one `-h` option makes the sizes output with unit
-    suffixes.  If you want old-style bytecount sizes without digit separators
-    (and an 11-character-width column) use `--no-h`.
+    Only [`--human-readable`](#opt) changes this format.  The default is a size
+    in bytes with separators in a column of 14 characters.  With `-h`, the size
+    has a unit.  With `--no-h`, it has no separators and the column has 11
+    characters.
 
 0.  `--bwlimit=RATE`
 
