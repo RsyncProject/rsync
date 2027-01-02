@@ -5,6 +5,9 @@
 ### BUG FIXES:
 - Fixed `--update` with `--modify-window=-1` overwriting a destination file which
   is up to two seconds newer than the source. Regression in 3.2.0.
+- Fixed an upload with `--iconv` to a daemon without chroot stopping at a file
+  name which it cannot convert. That file is skipped and the exit code is 23 as
+  in other transfers. Regression in 3.2.8 and 3.5.0.
 - Fixed the message about a file which failed verification. It said that the
   update was discarded when `--partial` or `--partial-dir` had kept it.
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the

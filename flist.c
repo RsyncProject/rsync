@@ -1100,7 +1100,8 @@ static struct file_struct *recv_file_entry(int f, struct file_list *flist, int x
 		exit_cleanup(RERR_UNSUPPORTED);
 	}
 
-	if (sanitize_paths)
+	/* An empty name is skipped later, but sanitize_path() turns it into "." */
+	if (sanitize_paths && *thisname)
 		sanitize_path(thisname, thisname, "", 0, SP_DEFAULT);
 
 	if ((basename = strrchr(thisname, '/')) != NULL) {
