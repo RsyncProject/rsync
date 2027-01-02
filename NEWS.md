@@ -5,12 +5,18 @@
 ### BUG FIXES:
 - Fixed `--update` with `--modify-window=-1` overwriting a destination file which
   is up to two seconds newer than the source. Regression in 3.2.0.
+- Fixed the message about a file which failed verification. It said that the
+  update was discarded when `--partial` or `--partial-dir` had kept it.
 - Fixed a 60-second wait at the end of some transfers. The receiver missed the
   generator's SIGUSR2 when it arrived just before `poll()`. Regression in
   3.5.0.
+- Fixed `--acls` removing the owning group's access from the ACL of a new sticky
+  directory or of a file which loses its set-id bit.
 - Fixed the two sides of a transfer picking different algorithms when
   `RSYNC_CHECKSUM_LIST` or `RSYNC_COMPRESS_LIST` gave them a different order.
   Both use the client's order again. Regression in 3.5.0.
+- Fixed `--backup-dir` with `--xattrs` creating directories without their extended
+  attributes.
 - Applied daemon filter rules on macOS to the name stored on disk as well as the
   requested name. On a filesystem which ignores case or Unicode form, another
   spelling of an excluded name could bypass the rule. Other platforms still
@@ -21,6 +27,9 @@
 - Made the `--backup` copy of an existing file which is replaced by a
   `--link-dest` hard link or removed for an exact `--compare-dest` match. The
   old file was deleted without a backup.
+- Fixed `--log-file` leaving out the transferred and deleted files on a dry run.
+- Fixed `--dry-run` with `--delete` listing directories which a real run cannot
+  delete and leaving out directories whose time `--delete-before` changes.
 
 # NEWS for rsync 3.5.3 (29 Dec 2026)
 

@@ -1204,7 +1204,7 @@ void log_delete(const char *fname, int mode)
 		}
 	}
 
-	if (!logfile_name || dry_run || !logfile_format)
+	if (!logfile_name || (dry_run && am_server) || !logfile_format)
 		return;
 
 	fmt = logfile_format_has_o_or_i ? logfile_format : "deleting %n";

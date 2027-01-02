@@ -696,7 +696,8 @@ void send_files(int f_in, int f_out)
 		remember_initial_stats();
 
 		if (!do_xfers) { /* log the transfer */
-			log_item(FCLIENT, file, iflags, NULL);
+			if (!am_server)
+				log_item(FINFO, file, iflags, NULL);
 			write_ndx_and_attrs(f_out, ndx, iflags, fname, file, fnamecmp_type, xname, xlen);
 			continue;
 		}
