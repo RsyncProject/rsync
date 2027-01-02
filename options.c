@@ -3496,8 +3496,9 @@ void server_options(char **args, int *argc_p)
 		ADD_SERVER_ARG("--specials");
 
 	/* The server side doesn't use our log-format, but in certain
-	 * circumstances they need to know a little about the option. */
-	if (stdout_format && am_sender) {
+	 * circumstances they need to know a little about the option.  The receiver
+	 * also needs it to report deletions, which our log file lists */
+	if ((stdout_format || logfile_format) && am_sender) {
 		/* Use --log-format, not --out-format, for compatibility. */
 		if (stdout_format_has_i > 1)
 			ADD_SERVER_ARG("--log-format=%i%I");
