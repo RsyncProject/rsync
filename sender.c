@@ -39,6 +39,7 @@ extern int copy_unsafe_links;
 extern int copy_dirlinks;
 extern int insecure_links;
 extern int io_error;
+extern int ignore_errors;
 extern int flist_eof;
 extern int whole_file;
 extern int stream_source;
@@ -908,7 +909,7 @@ void send_files(int f_in, int f_out)
 		make_backups = -make_backups;
 
 	if (io_error != save_io_error && protocol_version >= 30)
-		send_msg_int(MSG_IO_ERROR, io_error);
+		send_msg_int(MSG_IO_ERROR, ignore_errors ? io_error & ~IOERR_GENERAL : io_error);
 
 	if (DEBUG_GTE(SEND, 1))
 		rprintf(FINFO, "send files finished\n");
