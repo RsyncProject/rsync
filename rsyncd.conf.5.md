@@ -358,10 +358,11 @@ in the values of parameters.  See that section for details.
       out of the module then.
     - It is on without a chroot and if the "[path](#)" has a "/./" in it.
 
-    Rsync refuses to run a module if "/rsyncd-munged/" exists in it as a
-    directory or a symlink to one.  If you turn this parameter on for a module
-    that is the root of its chroot, add "/rsyncd-munged/" to "[exclude](#)".  No
-    user can create it then.
+    With this on, rsync refuses to run a module if "/rsyncd-munged" is a
+    directory or a symlink to one.  It looks for it at the top of the chroot or,
+    without a chroot, at the top of the filesystem.  If you turn this parameter
+    on for a module that is the root of its chroot, add "/rsyncd-munged/" to
+    "[exclude](#)".  No user can create it then.
 
     If you turn this parameter off where it is on by default, a writable module
     still changes incoming symlinks.  Rsync removes a slash at the start of the
@@ -1212,8 +1213,8 @@ The file `SECURITY.md` in the source code describes the threats in detail.
 
 0.  **Keep symlink handling safe.**
 
-    Do not turn off "[munge symlinks](#)" for a writable module.  An uploaded
-    symlink could then lead a later transfer outside the module.  Do **not** set
+    If "[munge symlinks](#)" is on by default for a writable module, do not turn
+    it off.  It makes uploaded symlinks unusable on the server.  Do **not** set
     "[insecure links](#) = yes" on a host with untrusted local users.  It brings
     back vulnerabilities such as CVE-2026-53797 and CVE-2026-53801.
 
