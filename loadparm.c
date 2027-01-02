@@ -616,7 +616,12 @@ static BOOL do_section(char *sectionname)
 	if (*sectionname == ']') { /* A special push/pop/reset directive from params.c */
 		bInGlobalSection = 1;
 		if (strcmp(sectionname+1, "push") == 0) {
-			all_vars *vp = EXPAND_ITEM_LIST(&Vars_stack, all_vars, 2);
+			all_vars *vp;
+			/* The included file may define the first module, and the
+			 * pop must not lose the --dparam items */
+			if (!section_list.count)
+				set_dparams(0);
+			vp = EXPAND_ITEM_LIST(&Vars_stack, all_vars, 2);
 			memcpy(vp, &Vars, sizeof Vars);
 		} else if (strcmp(sectionname+1, "pop") == 0
 		 || strcmp(sectionname+1, "reset") == 0) {
