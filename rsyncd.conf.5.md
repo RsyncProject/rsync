@@ -398,18 +398,16 @@ in the values of parameters.  See that section for details.
 
 0.  `charset`
 
-    This specifies the name of the character set in which the module's
-    filenames are stored.  If the client uses an [`--iconv`](rsync.1#opt) option,
-    the daemon will use the value of the "charset" parameter regardless of the
-    character set the client actually passed.  This allows the daemon to support
-    charset conversion in a chroot module without extra files in the chroot area, and
-    also ensures that name-translation is done in a consistent manner.  If the
-    "charset" parameter is not set, the `--iconv` option is refused, just as if
-    "iconv" had been specified via "[refuse options](#)".  This is the default.
+    The character set of the filenames in the module.  If a client uses
+    [`--iconv`](rsync.1#opt), the daemon uses this value and ignores the remote
+    character set that the client gives.  This works in a chroot without any
+    extra files there.
 
-    If you wish to force users to always use `--iconv` for a particular module,
-    add "no-iconv" to the "[refuse options](#)" parameter.  Keep in mind that this
-    will restrict access to your module to very new rsync clients.
+    If you do not set this parameter, the daemon refuses `--iconv`.  This is the
+    default.
+
+    To make every client use `--iconv`, add "no-iconv" to "[refuse options](#)".
+    A client that does not support the option cannot use the module then.
 
 0.  `max connections`
 
@@ -437,12 +435,12 @@ in the values of parameters.  See that section for details.
     syslog and output an error about the failure.  (Note that the failure to
     open the specified log file used to be a fatal error.)
 
-    This setting can be overridden by using the
-    [`--log-file=FILE`](rsync.1#dopt) or
-    [`--dparam=logfile=FILE`](rsync.1#dopt) command-line options.  The former
-    overrides all the log-file parameters of the daemon and all module settings.
-    The latter sets the daemon's log file and the default for all the modules,
-    which still allows modules to override the default setting.
+    Two command-line options override this setting:
+
+    - [`--log-file=FILE`](rsync.1#dopt) sets the log file of the daemon and of
+      every module.
+    - [`--dparam=logfile=FILE`](rsync.1#dopt) sets the log file of the daemon
+      and the default for the modules.  A module can still set its own.
 
 0.  `syslog facility`
 
@@ -897,17 +895,14 @@ in the values of parameters.  See that section for details.
 
 0.  `log format`
 
-    This parameter allows you to specify the format used for logging file
-    transfers when "[transfer logging](#)" is enabled.  The format is a text string
-    containing embedded single-character escape sequences prefixed with a
-    percent (%) character.  An optional numeric field width may also be
-    specified between the percent and the escape letter (e.g.
-    "`%-50n %8l %07p`").  In addition, one or more apostrophes may be specified
-    prior to a numerical escape to indicate that the numerical value should be
-    made more human-readable.  The 3 supported levels are the same as for the
-    [`--human-readable`](rsync.1#opt) command-line option, though the default is
-    for human-readability to be off.  Each added apostrophe increases the level
-    (e.g. "`%''l %'b %f`").
+    The format of the lines that "[transfer logging](#)" writes for each file.
+    It is text with escapes that start with a percent sign (%).  You can put
+    these between the percent sign and the letter of an escape:
+
+    - A field width, as in "`%-50n %8l %07p`".
+    - One to three apostrophes for a number, as in "`%''l %'b %f`".  They choose
+      the level of [`--human-readable`](rsync.1#opt).  Without them, rsync only
+      prints digits.
 
     The default log format is "`%o %h [%a] %m (%u) %f %l`", and a "`%t [%p] `"
     is always prefixed when using the "[log file](#)" parameter.  (A perl script
@@ -921,13 +916,11 @@ in the values of parameters.  See that section for details.
     - %B the permission bits of the file (e.g. rwxrwxrwt)
     - %c the total size of the block checksums received for the basis file
       (only when sending)
-    - %C the full-file checksum if it is known for the file. For older rsync
-      protocols/versions, the checksum was salted, and is thus not a useful
-      value (and is not displayed when that is the case). For the checksum to
-      output for a file, either the [`--checksum`](rsync.1#opt) option must be
-      in-effect or the file must have been transferred without a salted checksum
-      being used.  See the [`--checksum-choice`](rsync.1#opt) option for a way to
-      choose the algorithm.
+    - %C the checksum of the whole file if rsync knows it.  This is the case
+      with [`--checksum`](rsync.1#opt) or if the file was transferred.  Older
+      versions add a salt to the checksum of a transfer and rsync does not show
+      it then.  See [`--checksum-choice`](rsync.1#opt) for how to choose the
+      algorithm.
     - %f the filename (long form on sender; no trailing "/")
     - %G the gid of the file (decimal) or "DEFAULT"
     - %h the remote host name (only available for a daemon)
@@ -1056,33 +1049,31 @@ in the values of parameters.  See that section for details.
 
 0.  `early exec`, `pre-xfer exec`, `post-xfer exec`
 
-    You may specify a command to be run in the early stages of the connection,
-    or right before and/or after the transfer.  If the `early exec` or
-    `pre-xfer exec` command returns an error code, the transfer is aborted
-    before it begins.  Any output from the `pre-xfer exec` command on stdout
-    (up to several KB) will be displayed to the user when aborting, but is
-    _not_ displayed if the script returns success.  The other programs cannot
-    send any text to the user.  All output except for the `pre-xfer exec`
-    stdout goes to the corresponding daemon's stdout/stderr, which is typically
-    discarded.  See the [`--no-detach`](rsync.1#dopt) option for a way to see the
-    daemon's output, which can assist with debugging.
+    Commands that the daemon runs for each connection to the module.  None of
+    them is set by default.
 
-    Note that the `early exec` command runs before any part of the transfer
-    request is known except for the module name.  This helper script can be
-    used to setup a disk mount or decrypt some data into a module dir, but you
-    may need to use "[lock file](#)" and "[max connections](#)" to avoid
-    concurrency issues.  If the client rsync specified the
-    [`--early-input=FILE`](rsync.1#opt) option, it can send up to about 5K of
-    data to the stdin of the early script.  The stdin will otherwise be empty.
+    - `early exec` runs first.  Only the name of the module is known at this
+      time.  You can use it to mount a disk or to decrypt the data of the
+      module.  Set "[lock file](#)" and "[max connections](#)" if it must not
+      run twice at the same time.  A client can send it up to about 5K of data
+      with [`--early-input`](rsync.1#opt).  Otherwise its standard input is
+      empty.
+    - `pre-xfer exec` runs right before the transfer.  If it fails, the client
+      sees what it wrote to stdout (up to several KB).
+    - `post-xfer exec` runs after the transfer.  It also runs if one of the
+      others failed.
 
-    None of the three commands are set by default.
+    If `early exec` or `pre-xfer exec` returns an error, the transfer does not
+    start.  If `early exec` fails, `pre-xfer exec` does not run.
 
-    Note that the `post-xfer exec` command is still run even if one of the
-    other scripts returns an error code. The `pre-xfer exec` command will _not_
-    be run, however, if the `early exec` command fails.
+    Clients do not see any other output of the commands.  It goes to the stdout
+    and stderr of the daemon and is usually lost.  Use
+    [`--no-detach`](rsync.1#dopt) to see it when you look for a problem.
 
-    The following environment variables will be set, though some are specific
-    to the pre-xfer or the post-xfer environment:
+    The commands run as the user that started the daemon and not as the
+    "[uid](#)" and "[gid](#)" of the module.  They do not run in a chroot.
+
+    They get these environment variables:
 
     - `RSYNC_MODULE_NAME`: The name of the module being accessed.
     - `RSYNC_MODULE_PATH`: The path configured for the module.
@@ -1090,67 +1081,47 @@ in the values of parameters.  See that section for details.
     - `RSYNC_HOST_NAME`: The accessing host's name.
     - `RSYNC_USER_NAME`: The accessing user's name (empty if no user).
     - `RSYNC_PID`: A unique number for this transfer.
-    - `RSYNC_REQUEST`: (pre-xfer only) The module/path info specified by the
-      user.  Note that the user can specify multiple source files, so the
-      request can be something like "mod/path1 mod/path2", etc.
-    - `RSYNC_ARG#`: (pre-xfer only) The pre-request arguments are set in these
-      numbered values. RSYNC_ARG0 is always "rsyncd", followed by the options
-      that were used in RSYNC_ARG1, and so on.  There will be a value of "."
-      indicating that the options are done and the path args are beginning --
-      these contain similar information to RSYNC_REQUEST, but with values
-      separated and the module name stripped off.
-    - `RSYNC_EXIT_STATUS`: (post-xfer only) the server side's exit value.  This
-      will be 0 for a successful run, a positive value for an error that the
-      server generated, or a -1 if rsync failed to exit properly.  Note that an
-      error that occurs on the client side does not currently get sent to the
-      server side, so this is not the final exit status for the whole transfer.
+    - `RSYNC_REQUEST`: (pre-xfer only) The module and path that the client asked
+      for.  If there are several, this is for example "mod/path1 mod/path2".
+    - `RSYNC_ARG#`: (pre-xfer only) The arguments of the request with a number
+      for each.  RSYNC_ARG0 is always "rsyncd" and the options start at
+      RSYNC_ARG1.  A "." comes after the last option.  The paths after it are
+      those of RSYNC_REQUEST without the name of the module.
+    - `RSYNC_EXIT_STATUS`: (post-xfer only) The exit status of the server side.
+      It is 0 for success, a positive number for an error and -1 if rsync did
+      not exit properly.  The server does not know about an error that only
+      happened on the client.
     - `RSYNC_RAW_STATUS`: (post-xfer only) the raw exit value from
       **waitpid()**.
 
-    A `%VAR%` reference expanded into one of these commands is escaped for the
-    quoting context it appears in, which is correct for the single shell that
-    runs the command.  It is not correct for a command that starts a SECOND
-    shell, such as `sh -c '... %RSYNC_USER_NAME% ...'`: the outer shell consumes
-    the escaping, and the inner one sees the value bare.  A value of `touc?`
-    would then be glob-expanded against `/usr/bin/`, so the substitution is not
-    data any more -- it chooses the command.
+    You can use these variables in a command in two ways.
 
-    Because rsync cannot escape for an unknown number of shell passes, a value
-    carrying any character that a shell could act on is refused outright, and
-    the transfer is aborted with
+    The best way is to read them from the environment, such as
+    `"$RSYNC_MODULE_PATH"` in a script.  This works with every value.  Put the
+    variable in double quotes as shown.
+
+    You can also write `%RSYNC_MODULE_PATH%` in the command itself.  Rsync then
+    puts the value into the command and escapes it for the shell that runs the
+    command.  This is not enough if the command starts another shell, such as
+    `sh -c '... %RSYNC_USER_NAME% ...'`.  The second shell would interpret the
+    value and a client could choose what it runs.  For this reason, rsync
+    refuses a value that has a special character in it and stops the transfer
+    with this error:
 
     >     refusing to run shell hook: %VAR% holds a shell metacharacter
 
-    The refused characters are whitespace, the quoting and expansion characters
-    `'` `"` `` ` `` `$` `\`, the separators `;` `&` `|`, redirections `<` `>`,
-    parentheses, the pattern characters `*` `?` `[` `]`, `#`, `!`, `~`, `{` `}`,
-    and any control character.  Some of those are harmless on their own and are
-    refused for what a *second* shell would do with them -- `!` negates in
-    command position, so a hook written as an access check can be turned from a
-    denial into an approval, and `~` is tilde-expanded.
+    The special characters are whitespace, control characters, parentheses and
+    `'` `"` `` ` `` `$` `\` `;` `&` `|` `<` `>` `*` `?` `[` `]` `#` `!` `~` `{`
+    `}`.
 
-    This applies to EVERY `%RSYNC_*%` value, including ones you supplied
-    yourself.  In particular a module whose `path` contains any of them cannot
-    be interpolated into one of these commands: `path = /srv/My Backups` with a command mentioning
-    `%RSYNC_MODULE_PATH%` will refuse every transfer of that module, not just a
-    hostile one.  The restriction is deliberate -- rsync cannot tell your space
-    from an attacker's once both are inside the same string, and `path` itself
-    may be built from a peer value such as `path = /home/%RSYNC_USER_NAME%`.
+    This also applies to values that you set yourself.  For example, if a module
+    has `path = /srv/My Backups` and a command with `%RSYNC_MODULE_PATH%` in it,
+    every transfer of the module fails because of the space.
 
-    If you need such a value in a hook, pass it through the environment instead
-    of interpolating it: the same names are exported to the command, so
-    `"$RSYNC_MODULE_PATH"` inside your script is unrestricted by this check.
-    Quote it there as shown -- rsync no longer has any say in how your script
-    splits the value.
-
-    Even though the commands can be associated with a particular module, they
-    are run using the permissions of the user that started the daemon (not the
-    module's uid/gid setting) without any chroot restrictions.
-
-    These settings honor 2 environment variables: use RSYNC_SHELL to set a
-    shell to use when running the command (which otherwise uses your
-    **system()** call's default shell), and use RSYNC_NO_XFER_EXEC to disable
-    all three commands and the "[name converter](#)" completely.
+    Two environment variables of the daemon change how it runs the commands.
+    RSYNC_SHELL is the shell for them instead of the default shell of
+    **system()**.  RSYNC_NO_XFER_EXEC turns off all three commands and the
+    "[name converter](#)".
 
 0.  `temp dir`
 
@@ -1164,47 +1135,30 @@ in the values of parameters.  See that section for details.
 
 ## CONFIG DIRECTIVES
 
-There are currently two config directives available that allow a config file to
-incorporate the contents of other files:  `&include` and `&merge`.  Both allow
-a reference to either a file or a directory.  They differ in how segregated the
-file's contents are considered to be.
+Use `&include` and `&merge` to read other config files:
 
-The `&include` directive treats each file as more distinct, with each one
-inheriting the defaults of the parent file, starting the parameter parsing as
-globals/defaults, and leaving the defaults unchanged for the parsing of the
-rest of the parent file.
+- `&include` keeps the file separate.  The file starts with the defaults that
+  are set at this point.  A default that it changes does not apply to the rest
+  of the config.  Use it for files that define one or more modules.
+- `&merge` works as if the contents of the file were in place of the directive.
+  The file can set parameters of the current module and change the defaults for
+  the rest of the config.  Use it for settings that several modules share and
+  for global parameters such as `motd file`.
 
-The `&merge` directive, on the other hand, treats the file's contents as if it
-were simply inserted in place of the directive, and thus it can set parameters
-in a module started in another file, can affect the defaults for other files,
-etc.
-
-When an `&include` or `&merge` directive refers to a directory, it will read in
-all the `*.conf` or `*.inc` files (respectively) that are contained inside that
-directory (without any recursive scanning), with the files sorted into alpha
-order.  So, if you have a directory named "rsyncd.d" with the files "foo.conf",
-"bar.conf", and "baz.conf" inside it, this directive:
+Both can also read a directory.  `&include` reads all the `*.conf` files in it
+and `&merge` all the `*.inc` files.  They read the files in alphabetical order
+and do not look in subdirectories.  For example, if the directory "rsyncd.d" has
+the files "foo.conf", "bar.conf" and "baz.conf" in it, this directive:
 
 >     &include /path/rsyncd.d
 
-would be the same as this set of directives:
+is the same as these:
 
 >     &include /path/rsyncd.d/bar.conf
 >     &include /path/rsyncd.d/baz.conf
 >     &include /path/rsyncd.d/foo.conf
 
-except that it adjusts as files are added and removed from the directory.
-
-The advantage of the `&include` directive is that you can define one or more
-modules in a separate file without worrying about unintended side-effects
-between the self-contained module files.
-
-The advantage of the `&merge` directive is that you can load config snippets
-that can be included into multiple module definitions, and you can also set
-global values that will affect connections (such as `motd file`), or globals
-that will affect other include files.
-
-For example, this is a useful /etc/rsyncd.conf file:
+This is a useful /etc/rsyncd.conf file:
 
 >     port = 873
 >     log file = /var/log/rsync.log
@@ -1213,9 +1167,9 @@ For example, this is a useful /etc/rsyncd.conf file:
 >     &merge /etc/rsyncd.d
 >     &include /etc/rsyncd.d
 
-This would merge any `/etc/rsyncd.d/*.inc` files (for global values that should
-stay in effect), and then include any `/etc/rsyncd.d/*.conf` files (defining
-modules without any global-value cross-talk).
+It first merges the `/etc/rsyncd.d/*.inc` files with the global parameters and
+then includes the `/etc/rsyncd.d/*.conf` files that each define their own
+modules.
 
 ## SECURITY
 
@@ -1345,8 +1299,8 @@ the proxy listen on port 873 as well and let it handle both streams.
 
 ## DAEMON CONFIG EXAMPLES
 
-A simple rsyncd.conf file that allows anonymous rsync to an ftp area at
-`/home/ftp` would be:
+This simple rsyncd.conf file allows anonymous rsync to an ftp area at
+`/home/ftp`:
 
 > ```
 > [ftp]
