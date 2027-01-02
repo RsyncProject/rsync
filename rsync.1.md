@@ -4289,22 +4289,18 @@ option and the path.  Your shell might not expand the tilde otherwise.
 
 0.  `--only-write-batch=FILE`
 
-    Works like [`--write-batch`](#opt), except that no updates are made on the
-    destination system when creating the batch.  This lets you transport the
-    changes to the destination system via some other means and then apply the
-    changes via [`--read-batch`](#opt).
+    Like [`--write-batch`](#opt) but do not change the destination.  You can
+    then take the batch file to the destination in some other way and apply it
+    with [`--read-batch`](#opt).
 
-    Note that you can feel free to write the batch directly to some portable
-    media: if this media fills to capacity before the end of the transfer, you
-    can just apply that partial transfer to the destination and repeat the
-    whole process to get the rest of the changes (as long as you don't mind a
-    partially updated destination system while the multi-update cycle is
-    happening).
+    You can write the batch file directly to portable media.  If the media is
+    full before the transfer ends, apply what you have to the destination and
+    repeat the whole process for the rest.  The destination is only partly
+    updated in the meantime.
 
-    Also note that you only save bandwidth when pushing changes to a remote
-    system because this allows the batched data to be diverted from the sender
-    into the batch file without having to flow over the wire to the receiver
-    (when pulling, the sender is remote, and thus can't write the batch).
+    This only saves bandwidth when you push files.  The sender then writes the
+    data to the batch file instead of sending it.  When you pull files, the
+    sender is remote and still has to send the data to you.
 
 0.  `--read-batch=FILE`
 
@@ -5012,34 +5008,18 @@ exist on the receiving side.
 
 ## BATCH MODE
 
-Batch mode can be used to apply the same set of updates to many identical
-systems.  Suppose one has a tree which is replicated on a number of hosts.  Now
-suppose some changes have been made to this source tree and those changes need
-to be propagated to the other hosts.  In order to do this using batch mode,
-rsync is run with the [`--write-batch`](#opt) option to apply the changes made
-to the source tree to one of the destination trees.  The write-batch option causes the
-rsync client to store in a "batch file" all the information needed to repeat
-this operation against other, identical destination trees.
+Use batch mode to make the same changes on many identical systems.  Rsync then
+only has to compare the files once.  You can also send the result to many hosts
+at the same time, for example with a multicast protocol.
 
-Generating the batch file once saves having to perform the file status,
-checksum, and data block generation more than once when updating multiple
-destination trees.  Multicast transport protocols can be used to transfer the
-batch update files in parallel to many hosts at once, instead of sending the
-same data to every host individually.
+With [`--write-batch`](#opt), rsync updates one destination as usual and stores
+everything that it needs to repeat the update in a batch file.  With
+[`--read-batch`](#opt), rsync applies the batch file to another destination.
 
-To apply the recorded changes to another destination tree, run rsync with the
-[`--read-batch`](#opt) option, specifying the name of the same batch file, and the
-destination tree.  Rsync updates the destination tree using the information
-stored in the batch file.
-
-For your convenience, a script file is also created when the write-batch option
-is used: it will be named the same as the batch file with ".sh" appended.  This
-script file contains a command line suitable for updating a destination tree
-using the associated batch file.  It can be executed using a Bourne (or
-Bourne-like) shell, optionally passing in an alternate destination tree
-pathname which is then used instead of the original destination path.  This is
-useful when the destination tree path on the current host differs from the one
-used to create the batch file.
+Rsync also creates a shell script with the name of the batch file and ".sh" at
+the end.  The script runs rsync with the right options to apply the batch file.
+Give it the path of the destination as an argument if that is different on the
+other system.
 
 Examples:
 
@@ -5050,59 +5030,44 @@ Examples:
 >     $ rsync --write-batch=foo -a /source/dir/ /adest/dir/
 >     $ ssh remote rsync --read-batch=- -a /bdest/dir/ <foo
 
-In these examples, rsync is used to update /adest/dir/ from /source/dir/ and
-the information to repeat this operation is stored in "foo" and "foo.sh".  The
-host "remote" is then updated with the batched data going into the directory
-/bdest/dir.  The differences between the two examples reveals some of the
-flexibility you have in how you deal with batches:
+Both examples update /adest/dir/ from /source/dir/ and store the batch in "foo"
+and "foo.sh".  They then apply it to the directory /bdest/dir on the host
+"remote":
 
-- The first example shows that the initial copy doesn't have to be local -- you
-  can push or pull data to/from a remote host using either the remote-shell
-  syntax or rsync daemon syntax, as desired.
-- The first example uses the created "foo.sh" file to get the right rsync
-  options when running the read-batch command on the remote host.
-- The second example reads the batch data via standard input so that the batch
-  file doesn't need to be copied to the remote machine first.  This example
-  avoids the foo.sh script because it needed to use a modified
-  [`--read-batch`](#opt) option, but you could edit the script file if you
-  wished to make use of it (just be sure that no other option is trying to use
-  standard input, such as the [`--exclude-from=-`](#opt) option).
+- The first example copies both files to "remote" and runs the script there.  It
+  also shows that the source can be on another host.  You can push or pull files
+  and use a remote shell or a daemon.
+- The second example sends the batch through standard input.  You do not have to
+  copy the batch file first.  The script cannot do this because it needs
+  [`--read-batch=-`](#opt) instead.  You can change that in the script if no
+  other option reads standard input, such as [`--exclude-from=-`](#opt).
 
-Caveats:
+Keep this in mind when you use a batch file:
 
-The read-batch option expects the destination tree that it is updating to be
-identical to the destination tree that was used to create the batch update
-fileset.  When a difference between the destination trees is encountered the
-update might be discarded with a warning (if the file appears to be up-to-date
-already) or the file-update may be attempted and then, if the file fails to
-verify, the update discarded with an error.  This means that it should be safe
-to re-run a read-batch operation if the command got interrupted.  If you wish
-to force the batched-update to always be attempted regardless of the file's
-size and date, use the [`-I`](#opt) option (when reading the batch).  If an
-error occurs, the destination tree will probably be in a partially updated
-state.  In that case, rsync can be used in its regular (non-batch) mode of
-operation to fix up the destination tree.
+- Every destination must be the same as the first one was before its update.  If
+  a file differs but already looks up to date, rsync skips it with a warning.
+  Otherwise rsync tries to update it and drops the result with an error if it
+  cannot verify it.
+- You can run the same [`--read-batch`](#opt) again if it was interrupted.  Add
+  [`-I`](#opt) to update every file whatever its size and time are.
+- After an error, the destination is probably only partly updated.  Run rsync
+  without a batch file to repair it.
+- The rsync that reads the batch file must be at least as new as the one that
+  wrote it.  Otherwise it can exit with an error because it does not know the
+  protocol version.  Use [`--protocol`](#opt) to write a batch file for an older
+  rsync.
 
-The rsync version used on all destinations must be at least as new as the one
-used to generate the batch file.  Rsync will die with an error if the protocol
-version in the batch file is too new for the batch-reading rsync to handle.
-See also the [`--protocol`](#opt) option for a way to have the creating rsync
-generate a batch file that an older rsync can understand.
+If you write the command yourself instead of using the script:
 
-When reading a batch file, rsync will force the value of certain options to
-match the data in the batch file if you didn't set them to the same as the
-batch-writing command.  Other options can (and should) be changed.  For
-instance [`--write-batch`](#opt) changes to [`--read-batch`](#opt),
-[`--files-from`](#opt) is dropped, and the [`--filter`](#opt) /
-[`--include`](#opt) / [`--exclude`](#opt) options are not needed unless one of
-the [`--delete`](#opt) options is specified.
+- Use the same options as for [`--write-batch`](#opt).  Rsync corrects some of
+  them to match the batch file.
+- Replace [`--write-batch`](#opt) with [`--read-batch`](#opt) and leave out
+  [`--files-from`](#opt).
+- Only give filter, include and exclude rules if you use a [`--delete`](#opt)
+  option.
 
-The code that creates the BATCH.sh file transforms any filter/include/exclude
-options into a single list that is appended as a "here" document to the shell
-script file.  An advanced user can use this to modify the exclude list if a
-change in what gets deleted by [`--delete`](#opt) is desired.  A normal user
-can ignore this detail and just use the shell script as an easy way to run the
-appropriate [`--read-batch`](#opt) command for the batched data.
+The script has all these rules in one list at its end.  You can edit that list
+to change what [`--delete`](#opt) deletes.
 
 ## SYMBOLIC LINKS
 
