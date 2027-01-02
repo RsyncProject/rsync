@@ -9,10 +9,15 @@ short_no_arg = { }
 short_with_num = { '@': 1 }
 long_opts = { # These include some extra long-args that BackupPC uses:
         'block-size': 1,
+        'compare-dest': 2,
+        'compress-threads': 1,
+        'copy-dest': 2,
         'daemon': -1,
-        'debug': 1,
+        'debug': -1,
+        'dirs': 0,
         'fake-super': 0,
         'fuzzy': 0,
+        'fuzzy-tree': -1,
         'group': 0,
         'hard-links': 0,
         'ignore-times': 0,
@@ -50,7 +55,7 @@ def main():
                 last_long_opt = None
                 continue
 
-            m = re.search(r'args\[ac\+\+\] = "--([^"=]+)"', line)
+            m = re.search(r'ADD_SERVER_ARG\("--([^"=]+)"', line)
             if m:
                 last_long_opt = m.group(1)
                 if last_long_opt not in long_opts:
@@ -60,12 +65,12 @@ def main():
                 continue
 
             if last_long_opt:
-                m = re.search(r'args\[ac\+\+\] = safe_arg\("", ([^[("\s]+)\);', line)
+                m = re.search(r'ADD_SERVER_ARG\(safe_arg\("", ([^[("\s]+)\)\);', line)
                 if m:
                     long_opts[last_long_opt] = 2
                     last_long_opt = None
                     continue
-                if 'args[ac++] = ' in line:
+                if 'ADD_SERVER_ARG(' in line:
                     last_long_opt = None
 
             m = re.search(r'return "--([^"]+-dest)";', line)
@@ -76,9 +81,9 @@ def main():
 
             m = re.search(r'asprintf\([^,]+, "--([^"=]+)=', line)
             if not m:
-                m = re.search(r'args\[ac\+\+\] = "--([^"=]+)=', line)
+                m = re.search(r'ADD_SERVER_ARG\("--([^"=]+)=', line)
                 if not m:
-                    m = re.search(r'args\[ac\+\+\] = safe_arg\("--([^"=]+)"', line)
+                    m = re.search(r'ADD_SERVER_ARG\(safe_arg\("--([^"=]+)"', line)
                     if not m:
                         m = re.search(r'fmt = .*: "--([^"=]+)=', line)
             if m:
