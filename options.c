@@ -3712,12 +3712,12 @@ void server_options(char **args, int *argc_p)
 		if (filesfrom_host) {
 			ADD_SERVER_ARG("--files-from");
 			ADD_SERVER_ARG(safe_arg("", files_from));
-			if (eol_nulls)
-				ADD_SERVER_ARG("--from0");
-		} else {
+		} else
 			ADD_SERVER_ARG("--files-from=-");
+		/* The names we send always end with a null, which the server knows.
+		 * This option would also change how it reads per-directory filter files */
+		if (eol_nulls)
 			ADD_SERVER_ARG("--from0");
-		}
 		if (!relative_paths)
 			ADD_SERVER_ARG("--no-relative");
 	}
