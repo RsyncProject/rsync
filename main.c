@@ -1624,6 +1624,7 @@ static int start_client(int argc, char *argv[])
 			else if (check_for_hostspec(*argv, &dummy_host, &dummy_port)) {
 				rprintf(FERROR,
 					"The source and destination cannot both be remote.\n");
+				rprintf(FERROR, "If a local file/dir has a colon in its name, prefix it with \"./\".\n");
 				exit_cleanup(RERR_SYNTAX);
 			} else {
 				remote_argc--; /* don't count dest */
@@ -1770,6 +1771,7 @@ static int start_client(int argc, char *argv[])
 			}
 			if (check_for_hostspec(argv[i], &dummy_host, &dummy_port)) {
 				rprintf(FERROR, "Unexpected remote arg: %s\n", argv[i]);
+				rprintf(FERROR, "If arg is a local file/dir, prefix it with \"./\".\n");
 				exit_cleanup(RERR_SYNTAX);
 			}
 		}

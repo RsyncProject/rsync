@@ -2150,6 +2150,14 @@ static void recv_generator(char *fname, struct file_struct *file, int ndx,
 #endif
 		statret = gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir);
 		stat_errno = errno;
+		if (statret < 0 && stat_errno == ELOOP && keep_dirlinks && secure_relpath_active()) {
+			static BOOL explained = False;
+			if (!explained) {
+				explained = True;
+				rprintf(FERROR, "--keep-dirlinks only follows relative symlinks that stay"
+					" inside the destination (see the rsync manpage)\n");
+			}
+		}
 	}
 
 	if (missing_args == 2 && file->mode == 0) {

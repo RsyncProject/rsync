@@ -55,23 +55,19 @@ Run `make check` from a configured build directory. See the [testsuite README](h
 SETUP
 -----
 
-Rsync normally uses ssh or rsh for communication with remote systems.
-It does not need to be setuid and requires no special privileges for
-installation.  You must, however, have a working ssh or rsh system.
-Using ssh is recommended for its security features.
+Rsync normally uses ssh for communication with remote systems.  You need a
+working ssh setup for that.  Rsync does not need to be setuid and requires no
+special privileges for installation.
 
-Alternatively, rsync can run in `daemon' mode, listening on a socket.
+Alternatively, rsync can run in "daemon" mode, listening on a socket.
 This is generally used for public file distribution, although
 authentication and access control are available.
 
 To install rsync, first run the "configure" script.  This will create a
 Makefile and config.h appropriate for your system.  Then type "make".
 
-Note that on some systems you will have to force configure not to use
-gcc because gcc may not support some features (such as 64 bit file
-offsets) that your system may support.  Set the environment variable CC
-to the name of your native compiler before running configure in this
-case.
+To build with a particular compiler, set the environment variable CC to
+its name before running configure.
 
 Once built put a copy of rsync in your search path on the local and
 remote systems (or use "make install").  That's it!
@@ -82,7 +78,7 @@ RSYNC DAEMONS
 
 Rsync can also talk to "rsync daemons" which can provide anonymous or
 authenticated rsync.  See the rsyncd.conf(5) manpage for details on how
-to setup an rsync daemon.  See the rsync(1) manpage for info on how to
+to set up an rsync daemon.  See the rsync(1) manpage for info on how to
 connect to an rsync daemon.
 
 
