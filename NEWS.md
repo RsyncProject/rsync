@@ -3,6 +3,9 @@
 ## Changes in this version:
 
 ### BUG FIXES:
+- Fixed `--partial` replacing a finished file with a partial one. This happened
+  when a second run completed the file before the remote rsync of an interrupted
+  run noticed its lost connection.
 - Fixed `--update` with `--modify-window=-1` overwriting a destination file which
   is up to two seconds newer than the source. Regression in 3.2.0.
 - Fixed the message about a file which failed verification. It said that the

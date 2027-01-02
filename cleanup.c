@@ -91,6 +91,7 @@ static const char *cleanup_fname;
 static const char *cleanup_new_fname;
 static struct file_struct *cleanup_file;
 static int cleanup_fd_r = -1, cleanup_fd_w = -1;
+static STRUCT_STAT cleanup_dest_st; /* all zeros if the file did not exist */
 static pid_t cleanup_pid = 0;
 
 pid_t cleanup_child_pid = -1;
@@ -109,6 +110,25 @@ int check_vanished_status(int code)
 	if (code == RERR_VANISHED && ((io_error & IOERR_GENERAL) || got_xfer_error))
 		return RERR_PARTIAL;
 	return code;
+}
+
+static void stat_dest(const char *fname, STRUCT_STAT *stp)
+{
+	if (do_lstat_at(fname, stp) < 0)
+		memset(stp, 0, sizeof *stp);
+}
+
+/* After a lost connection another rsync may have finished the file before this
+ * one notices.  A partial file must not replace that one */
+static BOOL dest_changed(void)
+{
+	STRUCT_STAT st;
+
+	if (partial_dir)
+		return False;
+	stat_dest(cleanup_new_fname, &st);
+	return st.st_dev != cleanup_dest_st.st_dev || st.st_ino != cleanup_dest_st.st_ino
+	    || st.st_size != cleanup_dest_st.st_size || st.st_mtime != cleanup_dest_st.st_mtime;
 }
 
 /**
@@ -185,7 +205,7 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 				close(cleanup_fd_w);
 				cleanup_fd_w = -1;
 			}
-			if (cleanup_fname && cleanup_new_fname && keep_partial
+			if (cleanup_fname && cleanup_new_fname && keep_partial && !dest_changed()
 			 && handle_partial_dir(cleanup_new_fname, PDIR_CREATE)) {
 				int tweak_modtime = 0;
 				const char *fname = cleanup_fname;
@@ -320,6 +340,8 @@ void cleanup_set(const char *fnametmp, const char *fname, struct file_struct *fi
 	cleanup_file = file;
 	cleanup_fd_r = fd_r;
 	cleanup_fd_w = fd_w;
+	if (fname && keep_partial && !partial_dir)
+		stat_dest(fname, &cleanup_dest_st);
 }
 
 void cleanup_set_pid(pid_t pid)
